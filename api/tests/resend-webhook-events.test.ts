@@ -24,14 +24,17 @@ import { app, prisma } from '../src/index.js'
 // ---------------------------------------------------------------------------
 
 const TEST_DB = Boolean(process.env.DATABASE_URL)
-const SECRET = 'whsec_test_signing_secret'
+// Resend issues signing secrets as `whsec_<base64>`. The base64 part is the raw
+// HMAC key, so the test secret mirrors that shape rather than an arbitrary string.
+const SECRET_KEY = Buffer.from('resend-webhook-test-key-0123456789ab').toString('base64')
+const SECRET = `whsec_${SECRET_KEY}`
 const SUFFIX = `webhook-${Date.now()}`
 
 let previousSecret: string | undefined
 
 function sign(msgId: string, timestamp: string, body: string) {
   const signed = `${msgId}.${timestamp}.${body}`
-  return createHmac('sha256', SECRET).update(signed).digest('base64')
+  return createHmac('sha256', Buffer.from(SECRET_KEY, 'base64')).update(signed).digest('base64')
 }
 
 describe.runIf(TEST_DB)('provider webhook', () => {
@@ -151,6 +154,26 @@ describe.runIf(TEST_DB)('provider webhook', () => {
       .set('svix-id', `msg-${SUFFIX}-unsigned`)
       .set('svix-timestamp', String(Math.floor(Date.now() / 1000)))
       .set('svix-signature', 'v1,totallywrong')
+      .set('Content-Type', 'application/json')
+      .send(body)
+
+    expect(res.status).toBe(401)
+  })
+
+  it('rejects a signature made with the literal secret instead of the decoded key', async () => {
+    // This is the exact bug that stopped every event: the secret was used as a
+    // literal string rather than base64-decoded into the raw HMAC key, so the
+    // computed signature never matched what the provider sent.
+    const msgId = `msg-${SUFFIX}-literalsecret`
+    const timestamp = String(Math.floor(Date.now() / 1000))
+    const body = JSON.stringify({ type: 'email.delivered', data: { email_id: `msg-${SUFFIX}` } })
+    const wrongSignature = createHmac('sha256', SECRET).update(`${msgId}.${timestamp}.${body}`).digest('base64')
+
+    const res = await request(app)
+      .post('/api/webhooks/resend')
+      .set('svix-id', msgId)
+      .set('svix-timestamp', timestamp)
+      .set('svix-signature', `v1,${wrongSignature}`)
       .set('Content-Type', 'application/json')
       .send(body)
 

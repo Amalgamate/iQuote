@@ -4840,11 +4840,31 @@ app.post('/api/webhooks/resend', async (req, res) => {
     return res.status(401).json({ message: 'Missing Svix signature headers.' })
   }
 
-  // Verify the signature
-  // Format: signed_content = `${msg_id}.${timestamp}.${raw_body}`
-  // Then compare each signature in the header (space-separated, prefixed with "v1,")
-  const signedContent = `${svixMsgId}.${svixTimestamp}.${rawBody.toString()}`
-  const expectedSignature = createHmac('sha256', webhookSecret).update(signedContent).digest('base64')
+  // Verify the signature.
+  //
+  // Svix signs `${msg_id}.${timestamp}.${raw_body}` with HMAC-SHA256 and sends
+  // the result base64-encoded in the `svix-signature` header, prefixed with the
+  // key version ("v1,"). Several signatures may be listed, space separated.
+  //
+  // The signing secret is delivered as `whsec_<base64>`. The base64 part is the
+  // actual key: it must be decoded and used as the raw HMAC key, not passed
+  // through as a literal string. Using the literal string produced a different
+  // signature on every request, so every event was rejected and the app never
+  // learned the fate of any email.
+  const signedContent = Buffer.from(`${svixMsgId}.${svixTimestamp}.${rawBody.toString()}`, 'utf8')
+
+  let signingKey: Buffer
+  try {
+    const secretBody = webhookSecret.startsWith('whsec_') ? webhookSecret.slice('whsec_'.length) : webhookSecret
+    const decoded = Buffer.from(secretBody, 'base64')
+    // A valid base64 secret decodes to bytes. If it does not (an unexpected
+    // format), fall back to the literal secret so verification can still run.
+    signingKey = decoded.length > 0 ? decoded : Buffer.from(webhookSecret, 'utf8')
+  } catch {
+    signingKey = Buffer.from(webhookSecret, 'utf8')
+  }
+
+  const expectedSignature = createHmac('sha256', signingKey).update(signedContent).digest('base64')
 
   const signatures = svixSignature.split(' ').map((sig) => {
     const parts = sig.split(',')
@@ -4852,23 +4872,14 @@ app.post('/api/webhooks/resend', async (req, res) => {
   }).filter((sig): sig is string => sig !== null)
 
   const signatureMatches = signatures.some((sig) => {
-    try {
-      // Use timing-safe comparison
-      const a = Buffer.from(sig)
-      const b = Buffer.from(expectedSignature)
-      if (a.length !== b.length) return false
-      return createHash('sha256').update(a).digest('hex') === createHash('sha256').update(b).digest('hex')
-    } catch {
-      return false
-    }
+    // Timing-safe comparison of the provided signature against the expected one.
+    const a = Buffer.from(sig, 'utf8')
+    const b = Buffer.from(expectedSignature, 'utf8')
+    if (a.length !== b.length) return false
+    return timingSafeEqual(a, b)
   })
 
   if (!signatureMatches) {
-    console.error('[webhook-debug] sig-header:', JSON.stringify(svixSignature))
-    console.error('[webhook-debug] msg-id:', svixMsgId, 'ts:', svixTimestamp)
-    console.error('[webhook-debug] raw-body:', JSON.stringify(rawBody.toString()))
-    console.error('[webhook-debug] expected:', expectedSignature)
-    console.error('[webhook-debug] secret-prefix:', webhookSecret.slice(0, 10), 'len:', webhookSecret.length)
     return res.status(401).json({ message: 'Invalid webhook signature.' })
   }
 
