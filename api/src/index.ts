@@ -4864,6 +4864,11 @@ app.post('/api/webhooks/resend', async (req, res) => {
   })
 
   if (!signatureMatches) {
+    console.error('[webhook-debug] sig-header:', JSON.stringify(svixSignature))
+    console.error('[webhook-debug] msg-id:', svixMsgId, 'ts:', svixTimestamp)
+    console.error('[webhook-debug] raw-body:', JSON.stringify(rawBody.toString()))
+    console.error('[webhook-debug] expected:', expectedSignature)
+    console.error('[webhook-debug] secret-prefix:', webhookSecret.slice(0, 10), 'len:', webhookSecret.length)
     return res.status(401).json({ message: 'Invalid webhook signature.' })
   }
 
