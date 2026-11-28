@@ -57,6 +57,12 @@ LOG_FILE="/var/log/iquote-backup.log"
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+# The scheduled run is root, but a manual run is usually as `deploy`, which cannot
+# append to /var/log. Fall back to a user-writable log instead of letting tee fail.
+if ! touch "${LOG_FILE}" 2>/dev/null || [ ! -w "${LOG_FILE}" ]; then
+    LOG_FILE="${HOME:-/tmp}/iquote-backup.log"
+fi
+
 log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" | tee -a "${LOG_FILE}"
 }
