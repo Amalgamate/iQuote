@@ -125,8 +125,12 @@ fi
 
 # Fail loudly if a migration was reported pending but not applied. This is the
 # exact silent-failure mode that previously let a release ship without its schema.
-if echo "$MIGRATE_OUTPUT" | grep -qiE "migration[s]? (have|has) not yet been applied|following migration"; then
+# Only the failure wording counts: the success banner also reads "The following
+# migration(s) have been applied", so a looser match fails every real migration.
+if echo "$MIGRATE_OUTPUT" | grep -qiE "following migrations? (have|has) not yet been applied"; then
     echo "  FATAL: pending migrations remain after migrate deploy."
+    echo "  Already-applied migrations are listed under the banner; a pending one is named"
+    echo "  after 'not yet been applied'. Re-run the step and read the output above."
     exit 1
 fi
 echo "  Database migrations applied."
