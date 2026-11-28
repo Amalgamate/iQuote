@@ -251,18 +251,24 @@ app.use((req, res, next) => {
 // ---- Trust proxy: needed behind Nginx for correct req.ip, secure cookies ----
 app.set('trust proxy', isProduction ? 1 : false)
 
-app.use(express.json({ limit: '10mb' }))
-app.use(cookieParser())
-
 // ---- Webhook raw body capture for signature verification ----
 // The webhook endpoint needs the raw body to verify the Svix/Resend signature.
 // We store it on the request object for later use.
+//
+// This parser must be registered BEFORE the generic express.json() below. The
+// generic parser consumes the request stream, so by the time a later parser
+// runs the body is already drained and `rawBody` is never captured. That made
+// every webhook fail with "Missing request body" and no delivery event was
+// ever processed.
 app.use('/api/webhooks/resend', express.json({
   limit: '1mb',
   verify: (req: Request & { rawBody?: Buffer }, _res, buf) => {
     req.rawBody = buf
   },
 }))
+
+app.use(express.json({ limit: '10mb' }))
+app.use(cookieParser())
 
 // ---- Logo uploads: static serving ----
 const uploadsDir = process.env.UPLOADS_DIR ?? join(process.cwd(), 'uploads')
@@ -4823,10 +4829,12 @@ app.post('/api/webhooks/resend', async (req, res) => {
     return res.status(400).json({ message: 'Missing request body.' })
   }
 
-  // Svix signature headers (Resend uses Svix under the hood)
+  // Svix signature headers (Resend uses Svix under the hood).
+  // Svix sends the message id in `svix-id`; some versions also send
+  // `svix-msg-id`. Accept either so the event id is never missed.
   const svixSignature = req.headers['svix-signature'] as string | undefined
   const svixTimestamp = req.headers['svix-timestamp'] as string | undefined
-  const svixMsgId = req.headers['svix-msg-id'] as string | undefined
+  const svixMsgId = (req.headers['svix-id'] ?? req.headers['svix-msg-id']) as string | undefined
 
   if (!svixSignature || !svixTimestamp || !svixMsgId) {
     return res.status(401).json({ message: 'Missing Svix signature headers.' })
