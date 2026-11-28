@@ -811,6 +811,32 @@ async function reserveTrialSlot(tx: PrismaTypes.TransactionClient, organisationI
 }
 
 /**
+ * Give the owner a clean trial slot after their workspace is permanently deleted.
+ *
+ * Counters live on the Subscription, which cascades away with the organisation, so a
+ * new workspace already starts at zero. This covers the gap that leaves behind: a
+ * deleted workspace whose owner still has a surviving subscription row keyed to the
+ * same organisation (a re-created workspace), where stale usage would otherwise carry
+ * over. TRIALING subscriptions only — a paid customer keeps their billing history.
+ */
+async function resetOwnerTrialAfterDeletion(
+  tx: PrismaTypes.TransactionClient,
+  ownerId: string,
+  subscription: { plan: string; status: string; trialEndsAt: Date | null },
+) {
+  if (subscription.status !== 'TRIALING') return
+  const surviving = await tx.subscription.findFirst({
+    where: { organisation: { ownerId }, status: 'TRIALING' },
+    select: { id: true },
+  })
+  if (!surviving) return
+  await tx.subscription.update({
+    where: { id: surviving.id },
+    data: { trialQuotesUsed: 0, trialInvoicesUsed: 0 },
+  })
+}
+
+/**
  * Create the once-only marker for a trial cap or expiry notice.
  * Returns true when this call created the marker (so the caller owns the email).
  *
@@ -1898,6 +1924,49 @@ function addOneMonth(from: Date) {
   return result
 }
 
+/**
+ * Reopen a workspace that billing, not policy, put on hold.
+ *
+ * A confirmed payment means the customer is current again, so a suspension or an
+ * archive that happened for non-payment should not survive it. A workspace held
+ * for any other reason (policy review, abuse, manual hold) stays closed until a
+ * super-admin clears it, and a PENDING workspace still needs approval.
+ */
+async function reopenWorkspaceAfterPayment(
+  tx: PrismaTypes.TransactionClient,
+  organisationId: string,
+  source: 'PAYMENT' | 'SUPERADMIN',
+): Promise<{ reopenedFrom: 'SUSPENDED' | 'ARCHIVED' | null }> {
+  const organisation = await tx.organisation.findUnique({
+    where: { id: organisationId },
+    select: { status: true, suspensionCode: true, statusBeforeArchive: true },
+  })
+  if (!organisation) return { reopenedFrom: null }
+  const billingHold = organisation.suspensionCode === 'BILLING'
+  if (organisation.status === 'SUSPENDED' && billingHold) {
+    await tx.organisation.update({
+      where: { id: organisationId },
+      data: {
+        status: 'ACTIVE',
+        suspensionCode: null,
+        restoredAt: new Date(),
+        restoredByEmail: source === 'PAYMENT' ? 'billing@system' : null,
+      },
+    })
+    return { reopenedFrom: 'SUSPENDED' }
+  }
+  // Archiving clears statusBeforeArchive only through unarchive, so a BILLING
+  // marker there is the same signal as suspensionCode.
+  if (organisation.status === 'ARCHIVED' && organisation.statusBeforeArchive === 'SUSPENDED' && billingHold) {
+    await tx.organisation.update({
+      where: { id: organisationId },
+      data: { status: 'ACTIVE', statusBeforeArchive: null, suspensionCode: null, unarchivedAt: new Date(), unarchivedByEmail: source === 'PAYMENT' ? 'billing@system' : null },
+    })
+    return { reopenedFrom: 'ARCHIVED' }
+  }
+  return { reopenedFrom: null }
+}
+
 async function activateSubscriptionFromPayment(paymentId: string, providerStatus: string, description: string | null) {
   return prisma.$transaction(async (tx) => {
     const payment = await tx.billingPayment.findUnique({ where: { id: paymentId } })
@@ -1925,6 +1994,7 @@ async function activateSubscriptionFromPayment(paymentId: string, providerStatus
       where: { organisationId: payment.organisationId },
       data: { plan: payment.plan, status: 'ACTIVE', simulated: false, currentPeriodEndsAt: periodEndsAt },
     })
+    await reopenWorkspaceAfterPayment(tx, payment.organisationId, 'PAYMENT')
     return updated
   })
 }
@@ -3967,7 +4037,9 @@ app.get('/api/superadmin/revenue', requireSuperadmin, async (req, res) => {
   const days = Number(range.slice(0, -1))
   const from = new Date(Date.now() - days * 24 * 60 * 60 * 1000)
   const now = new Date()
-  const realSubscriberPayment = { organisation: { is: { subscription: { is: { simulated: false } } } } }
+  // Admin-recorded payments (idempotency key prefixed MANUAL:) are reported to the customer but
+  // were not collected by NCBA, so platform revenue counts provider-confirmed money only.
+  const realSubscriberPayment = { organisation: { is: { subscription: { is: { simulated: false } } } }, idempotencyKey: { not: { startsWith: 'MANUAL:' } } }
   const [paymentsByCurrency, paymentStates, subscriptionsByStatus, activeUserIds, deviceCounts, failedWebhooks, deliveryIssues, recentPayments] = await Promise.all([
     prisma.billingPayment.groupBy({ by: ['currency'], where: { ...realSubscriberPayment, status: 'PAID', paidAt: { gte: from } }, _sum: { amount: true }, _count: { _all: true } }),
     prisma.billingPayment.groupBy({ by: ['status'], where: { ...realSubscriberPayment, createdAt: { gte: from } }, _count: { _all: true } }),
@@ -4184,7 +4256,7 @@ app.get('/api/superadmin/workspaces/:id', requireSuperadmin, async (req, res) =>
   const organisation = await prisma.organisation.findUnique({
     where: { id },
     select: {
-      id: true, name: true, email: true, phone: true, country: true, businessType: true, currency: true, website: true, status: true, suspendedAt: true, suspendedByEmail: true, suspensionReason: true, restoredAt: true, restoredByEmail: true, archivedAt: true, archivedByEmail: true, archiveReason: true, statusBeforeArchive: true, unarchivedAt: true, unarchivedByEmail: true, createdAt: true,
+      id: true, name: true, email: true, phone: true, country: true, businessType: true, currency: true, website: true, status: true, suspendedAt: true, suspendedByEmail: true, suspensionReason: true, suspensionCode: true, restoredAt: true, restoredByEmail: true, archivedAt: true, archivedByEmail: true, archiveReason: true, statusBeforeArchive: true, unarchivedAt: true, unarchivedByEmail: true, createdAt: true,
       owner: { select: { id: true, name: true, email: true, createdAt: true, mfaEnabled: true } },
       subscription: { select: { plan: true, status: true, trialEndsAt: true, simulated: true, billingInterval: true } },
       members: { select: { id: true, name: true, email: true, role: true, teamRole: true, createdAt: true }, orderBy: { createdAt: 'asc' } },
@@ -4229,10 +4301,73 @@ app.post('/api/superadmin/workspaces/:id/plan', requireSuperadmin, async (req, r
   res.json({ subscription: { plan: subscription.plan, status: subscription.status, updatedAt: subscription.updatedAt } })
 })
 
+/**
+ * Record a payment that arrived outside NCBA (bank transfer, cash, or a provider
+ * callback that never came through) and give the workspace its next month.
+ *
+ * A BillingPayment row is written so the customer's payment history explains why
+ * the period was extended. Its idempotency key is prefixed MANUAL: so the revenue
+ * report can tell admin-recorded money apart from provider-collected money.
+ */
+app.post('/api/superadmin/workspaces/:id/mark-paid', requireSuperadmin, async (req, res) => {
+  const user = getRequestUser(req)
+  const id = String(req.params.id ?? '')
+  const plan = String(req.body?.plan ?? '').trim().toUpperCase()
+  const reason = String(req.body?.reason ?? '').trim().slice(0, 500)
+  const reopen = req.body?.reopen !== false
+  const extendFrom = String(req.body?.extendFrom ?? 'LATEST').trim().toUpperCase()
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  if (!BILLING_PLANS.includes(plan as typeof BILLING_PLANS[number])) return res.status(400).json({ message: 'Choose a valid subscription package.' })
+  if (reason.length < 5) return res.status(400).json({ message: 'Enter a reason for recording this payment (at least 5 characters).' })
+  if (!['LATEST', 'NOW'].includes(extendFrom)) return res.status(400).json({ message: 'Choose whether to extend from the current period end or from today.' })
+
+  const existing = await prisma.organisation.findUnique({
+    where: { id },
+    select: { id: true, name: true, status: true, subscription: { select: { id: true, plan: true, status: true, currentPeriodEndsAt: true, trialEndsAt: true } } },
+  })
+  if (!existing) return res.status(404).json({ message: 'Workspace not found.' })
+  if (existing.status === 'ARCHIVED') return res.status(409).json({ message: 'Restore this workspace from archive before recording a payment.' })
+  if (!existing.subscription) return res.status(409).json({ message: 'This workspace has no subscription record yet.' })
+
+  const amount = await platformPlanPrice(plan)
+  const now = new Date()
+  const subscription = existing.subscription
+  const startFrom = extendFrom === 'NOW'
+    ? now
+    : [now, subscription.currentPeriodEndsAt, subscription.trialEndsAt].filter((date): date is Date => Boolean(date)).reduce((latest, date) => date > latest ? date : latest, now)
+  const periodEndsAt = addOneMonth(startFrom)
+
+  const result = await prisma.$transaction(async (transaction) => {
+    const payment = await transaction.billingPayment.create({
+      data: {
+        organisationId: id, plan, amount: amount ?? 0, currency: 'KES', phone: 'manual', idempotencyKey: `MANUAL:${id}:${now.toISOString()}:${randomBytes(6).toString('hex')}`,
+        status: 'PAID', statusDescription: `Recorded manually by ${user.email}: ${reason}`, paidAt: now, periodEndsAt,
+      },
+      select: { id: true, plan: true, amount: true, paidAt: true, periodEndsAt: true },
+    })
+    await transaction.subscription.update({ where: { organisationId: id }, data: { plan, status: 'ACTIVE', simulated: false, currentPeriodEndsAt: periodEndsAt } })
+    const access = reopen
+      ? await reopenWorkspaceAfterPayment(transaction, id, 'SUPERADMIN')
+      : { reopenedFrom: null }
+    await writeSuperadminAudit(req, user, 'WORKSPACE_MARKED_PAID', 'WORKSPACE', id, `Recorded a manual payment for ${existing.name ?? 'workspace'} on the ${plan} package.`, { reason, plan, previousPlan: subscription.plan, previousStatus: subscription.status, amount: amount ?? 0, extendFrom, periodEndsAt: periodEndsAt.toISOString(), reopenedFrom: access.reopenedFrom, paymentId: payment.id }, transaction)
+    const workspace = await transaction.organisation.findUnique({ where: { id }, select: { id: true, status: true } })
+    return { payment, workspaceStatus: workspace?.status ?? existing.status, reopenedFrom: access.reopenedFrom }
+  })
+
+  res.json({
+    payment: { ...result.payment, amount: Number(result.payment.amount) },
+    subscription: { plan, status: 'ACTIVE', currentPeriodEndsAt: periodEndsAt },
+    workspaceStatus: result.workspaceStatus,
+    reopenedFrom: result.reopenedFrom,
+  })
+})
+
 app.post('/api/superadmin/workspaces/:id/suspend', requireSuperadmin, async (req, res) => {
   const user = getRequestUser(req)
   const id = String(req.params.id ?? '')
   const reason = String(req.body?.reason ?? '').trim().slice(0, 500)
+  // BILLING holds are lifted by a confirmed payment; everything else needs a super-admin.
+  const suspensionCode = req.body?.code === 'BILLING' ? 'BILLING' : 'POLICY'
   if (!reason || reason.length < 5) return res.status(400).json({ message: 'Enter a suspension reason (at least 5 characters).' })
   const existing = await prisma.organisation.findUnique({ where: { id }, select: { id: true, status: true } })
   if (!existing) return res.status(404).json({ message: 'Workspace not found.' })
@@ -4240,8 +4375,8 @@ app.post('/api/superadmin/workspaces/:id/suspend', requireSuperadmin, async (req
   if (existing.status === 'SUSPENDED') return res.status(409).json({ message: 'This workspace is already suspended.' })
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
   const workspace = await prisma.$transaction(async (transaction) => {
-    const updated = await transaction.organisation.update({ where: { id }, data: { status: 'SUSPENDED', suspendedAt: new Date(), suspendedByEmail: user.email, suspensionReason: reason, restoredAt: null, restoredByEmail: null }, select: { id: true, status: true, suspendedAt: true, suspendedByEmail: true, suspensionReason: true } })
-    await writeSuperadminAudit(req, user, 'WORKSPACE_SUSPENDED', 'WORKSPACE', id, `Suspended workspace ${id}.`, { reason }, transaction)
+    const updated = await transaction.organisation.update({ where: { id }, data: { status: 'SUSPENDED', suspendedAt: new Date(), suspendedByEmail: user.email, suspensionReason: reason, suspensionCode, restoredAt: null, restoredByEmail: null }, select: { id: true, status: true, suspendedAt: true, suspendedByEmail: true, suspensionReason: true, suspensionCode: true } })
+    await writeSuperadminAudit(req, user, 'WORKSPACE_SUSPENDED', 'WORKSPACE', id, `Suspended workspace ${id}.`, { reason, code: suspensionCode }, transaction)
     return updated
   })
   res.json({ workspace })
@@ -4328,6 +4463,7 @@ app.post('/api/superadmin/workspaces/:id/permanent-delete', requireSuperadmin, a
       id: true, name: true, status: true, ownerId: true, logoUrl: true,
       members: { select: { id: true } },
       jobs: { select: { attachments: { select: { storageKey: true } } } },
+      subscription: { select: { plan: true, status: true, trialEndsAt: true, trialQuotesUsed: true, trialInvoicesUsed: true } },
     },
   })
   if (!organisation) return res.status(404).json({ message: 'Workspace not found.' })
@@ -4358,7 +4494,12 @@ app.post('/api/superadmin/workspaces/:id/permanent-delete', requireSuperadmin, a
     await transaction.job.deleteMany({ where: { organisationId: id } })
     await transaction.customer.deleteMany({ where: { organisationId: id } })
 
-    await writeSuperadminAudit(req, user, 'WORKSPACE_PERMANENTLY_DELETED', 'WORKSPACE', id, `Permanently deleted archived workspace ${expectedName}.`, { reason, confirmName, ownerId: organisation.ownerId, quotes, invoices, payments, jobs, customers }, transaction)
+    // The trial counter is monotonic so deletes cannot reopen quota. Permanent deletion is the
+    // exception: the documents it counted are gone, so the owner starts clean instead of
+    // holding a spent trial on the workspace they create next.
+    if (organisation.subscription) await resetOwnerTrialAfterDeletion(transaction, organisation.ownerId, organisation.subscription)
+
+    await writeSuperadminAudit(req, user, 'WORKSPACE_PERMANENTLY_DELETED', 'WORKSPACE', id, `Permanently deleted archived workspace ${expectedName}.`, { reason, confirmName, ownerId: organisation.ownerId, quotes, invoices, payments, jobs, customers, trialReset: Boolean(organisation.subscription) }, transaction)
     await transaction.organisation.delete({ where: { id } })
     return { quotes, invoices, payments, jobs, customers }
   })

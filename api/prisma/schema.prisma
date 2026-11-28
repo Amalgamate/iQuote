@@ -81,6 +81,9 @@ model Organisation {
   suspendedAt         DateTime?
   suspendedByEmail    String?
   suspensionReason    String?
+  /// Why the workspace is on hold: BILLING (automatic, cleared by a confirmed payment) or
+  /// POLICY (manual super-admin hold, only cleared by a super-admin).
+  suspensionCode      String?
   restoredAt          DateTime?
   restoredByEmail     String?
   archivedAt          DateTime?

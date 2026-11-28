@@ -36,6 +36,10 @@ concurrent creates cannot overrun the cap. Because the counters only increment, 
 does **not** restore a slot. The migration `20261126120000_trial_usage_counters` backfills the
 counters from existing rows for `TRIALING` workspaces.
 
+The one exception is a super-admin **permanent deletion**: the workspace and its documents are gone, so
+the owner does not inherit a spent trial on whatever they create next. The reset only touches
+`TRIALING` subscriptions; a paid customer keeps their billing history.
+
 The limits live in `TRIAL_LIMITS` in `plans.ts`, are returned by `GET /api/public/plans` and
 `GET /api/billing/status`, and are shown on the pricing page. The workspace header shows a
 "Quotes n/7 · Invoices n/7" chip while on trial. Sign-up may seed starter service items and quote
@@ -93,6 +97,22 @@ Rules that keep this fair and simple:
 3. **Revisions count** as quotes (owner decision, 26 Nov 2026). A revision is a new `Quote` row and consumes a slot, on both the trial cap and the monthly plan limit, so a workspace cannot revise its way around a limit. Idempotent invoice conversions of an existing invoice still do not count.
 4. **Use 403 with a code**, not 402. `402` is already used for "subscription ended, workspace locked", and the web app may treat it as a full lock.
 5. Show limits **before** users hit them (a "12 of 30 quotes used" meter), and always name the plan that unlocks the thing.
+
+## Workspace holds and payments (added 28 Nov 2026)
+
+Two things can close a workspace and they behave differently on payment:
+
+| Field | Meaning | Cleared by |
+|---|---|---|
+| `Organisation.status = SUSPENDED` + `suspensionCode = BILLING` | Automatic hold for non-payment (or set manually by a super-admin who passes `code: 'BILLING'`) | A confirmed payment, or a super-admin restore |
+| `Organisation.status = SUSPENDED` + `suspensionCode = POLICY` (or null on workspaces suspended before this column) | Manual hold for policy, abuse, or a review | A super-admin only |
+| `Organisation.status = ARCHIVED` with `statusBeforeArchive = SUSPENDED` and a BILLING code | Billing hold that was later archived | A confirmed payment (reopens and clears the archive), or unarchive |
+
+`activateSubscriptionFromPayment` (NCBA callback or poll) and
+`POST /api/superadmin/workspaces/:id/mark-paid` both call `reopenWorkspaceAfterPayment`, so a customer
+who pays regains access without an admin step. `PENDING` (awaiting approval) is never touched by a
+payment. `mark-paid` writes a `BillingPayment` with an idempotency key prefixed `MANUAL:`; the revenue
+report excludes those rows, because no money reached NCBA.
 
 ## Where the code can enforce each rule
 

@@ -32,6 +32,7 @@ type WorkspaceDetailData = {
     suspendedAt: string | null
     suspendedByEmail: string | null
     suspensionReason: string | null
+    suspensionCode?: string | null
     restoredAt: string | null
     restoredByEmail: string | null
     subscription: (NonNullable<WorkspaceRow['subscription']> & { billingInterval: string }) | null
@@ -136,6 +137,7 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
   const [workspaceDetail, setWorkspaceDetail] = useState<WorkspaceDetailData | null>(null)
   const [workspaceDetailLoading, setWorkspaceDetailLoading] = useState(false)
   const [workspaceDrawerOpen, setWorkspaceDrawerOpen] = useState(false)
+  const [paymentMessage, setPaymentMessage] = useState('')
   useEffect(() => {
     if (!workspaceDrawerOpen) return
     const previousOverflow = document.body.style.overflow
@@ -403,8 +405,22 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
     } finally { setWorkspaceActionBusy(false) }
   }
 
-  const approveWorkspace = async (id: string, reason: string) => {
+  const markWorkspacePaid = async (id: string, input: { plan: string; reason: string; extendFrom: 'LATEST' | 'NOW'; reopen: boolean }) => {
     setWorkspaceActionBusy(true)
+    setError('')
+    try {
+      const result = await apiRequest<{ subscription: { currentPeriodEndsAt: string }; workspaceStatus: string; reopenedFrom: 'SUSPENDED' | 'ARCHIVED' | null }>(`/api/superadmin/workspaces/${encodeURIComponent(id)}/mark-paid`, { method: 'POST', body: JSON.stringify(input) })
+      await loadAll()
+      await openWorkspace(id, true)
+      const ends = new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium' }).format(new Date(result.subscription.currentPeriodEndsAt))
+      const reopened = result.reopenedFrom ? ` Workspace access reopened (was ${result.reopenedFrom.toLowerCase()}).` : result.workspaceStatus !== 'ACTIVE' ? ` Workspace access is still ${result.workspaceStatus.toLowerCase()}; restore it from the access panel.` : ''
+      setPaymentMessage(`Payment recorded. Access runs to ${ends}.${reopened}`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not record the payment.')
+    } finally { setWorkspaceActionBusy(false) }
+  }
+
+  const approveWorkspace = async (id: string, reason: string) => {    setWorkspaceActionBusy(true)
     setError('')
     try {
       await apiRequest(`/api/superadmin/workspaces/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify({ reason }) })
@@ -709,7 +725,7 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
           {workspaceDrawerOpen && <div className="workspace-drawer-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setWorkspaceDrawerOpen(false); setWorkspaceDetail(null) } }}>
             <aside className="workspace-drawer" role="dialog" aria-modal="true" aria-label={workspaceDetail ? `${workspaceDetail.workspace.name} workspace controls` : 'Workspace controls'}>
               <button type="button" className="workspace-drawer-close" aria-label="Close workspace controls" onClick={() => { setWorkspaceDrawerOpen(false); setWorkspaceDetail(null) }}>×</button>
-              {workspaceDetailLoading || !workspaceDetail ? <div className="workspace-loading">Loading workspace controls…</div> : <WorkspaceDetailView data={workspaceDetail} actionBusy={workspaceActionBusy} onApprove={(reason) => approveWorkspace(workspaceDetail.workspace.id, reason)} onSuspend={(reason) => updateWorkspaceLifecycle(workspaceDetail.workspace.id, 'suspend', reason)} onRestore={() => updateWorkspaceLifecycle(workspaceDetail.workspace.id, 'restore')} onArchive={(reason) => updateWorkspaceLifecycle(workspaceDetail.workspace.id, 'archive', reason)} onUnarchive={() => updateWorkspaceLifecycle(workspaceDetail.workspace.id, 'unarchive')} onChangePlan={(plan, reason) => updateWorkspacePlan(workspaceDetail.workspace.id, plan, reason)} onDelete={(confirmName, reason) => permanentlyDeleteWorkspace(workspaceDetail.workspace.id, confirmName, reason)} onBack={() => { setWorkspaceDrawerOpen(false); setWorkspaceDetail(null) }} />}
+              {workspaceDetailLoading || !workspaceDetail ? <div className="workspace-loading">Loading workspace controls…</div> : <WorkspaceDetailView data={workspaceDetail} actionBusy={workspaceActionBusy} onApprove={(reason) => approveWorkspace(workspaceDetail.workspace.id, reason)} onSuspend={(reason) => updateWorkspaceLifecycle(workspaceDetail.workspace.id, 'suspend', reason)} onRestore={() => updateWorkspaceLifecycle(workspaceDetail.workspace.id, 'restore')} onArchive={(reason) => updateWorkspaceLifecycle(workspaceDetail.workspace.id, 'archive', reason)} onUnarchive={() => updateWorkspaceLifecycle(workspaceDetail.workspace.id, 'unarchive')} onChangePlan={(plan, reason) => updateWorkspacePlan(workspaceDetail.workspace.id, plan, reason)} onMarkPaid={(input) => markWorkspacePaid(workspaceDetail.workspace.id, input)} paymentMessage={paymentMessage} onDelete={(confirmName, reason) => permanentlyDeleteWorkspace(workspaceDetail.workspace.id, confirmName, reason)} onBack={() => { setWorkspaceDrawerOpen(false); setWorkspaceDetail(null) }} />}
             </aside>
           </div>}
           </>
@@ -831,12 +847,16 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
   )
 }
 
-function WorkspaceDetailView({ data, actionBusy, onApprove, onSuspend, onRestore, onArchive, onUnarchive, onChangePlan, onDelete, onBack }: { data: WorkspaceDetailData; actionBusy: boolean; onApprove: (reason: string) => void; onSuspend: (reason: string) => void; onRestore: () => void; onArchive: (reason: string) => void; onUnarchive: () => void; onChangePlan: (plan: string, reason: string) => void; onDelete: (confirmName: string, reason: string) => void; onBack: () => void }) {
+function WorkspaceDetailView({ data, actionBusy, paymentMessage, onApprove, onSuspend, onRestore, onArchive, onUnarchive, onChangePlan, onMarkPaid, onDelete, onBack }: { data: WorkspaceDetailData; actionBusy: boolean; paymentMessage: string; onApprove: (reason: string) => void; onSuspend: (reason: string) => void; onRestore: () => void; onArchive: (reason: string) => void; onUnarchive: () => void; onChangePlan: (plan: string, reason: string) => void; onMarkPaid: (input: { plan: string; reason: string; extendFrom: 'LATEST' | 'NOW'; reopen: boolean }) => void; onDelete: (confirmName: string, reason: string) => void; onBack: () => void }) {
   const [suspensionReason, setSuspensionReason] = useState('')
   const [archiveReason, setArchiveReason] = useState('')
   const [approvalReason, setApprovalReason] = useState('')
   const [selectedPlan, setSelectedPlan] = useState(data.workspace.subscription?.plan ?? 'STARTER')
   const [planReason, setPlanReason] = useState('')
+  const [paidPlan, setPaidPlan] = useState(data.workspace.subscription?.plan ?? 'STARTER')
+  const [paidReason, setPaidReason] = useState('')
+  const [paidExtendFrom, setPaidExtendFrom] = useState<'LATEST' | 'NOW'>('LATEST')
+  const [paidReopen, setPaidReopen] = useState(true)
   const [deleteName, setDeleteName] = useState('')
   const [deleteReason, setDeleteReason] = useState('')
   const { workspace, recentQuotes, recentJobs, recentInvoices } = data
@@ -867,6 +887,23 @@ function WorkspaceDetailView({ data, actionBusy, onApprove, onSuspend, onRestore
         <input id="workspace-plan-reason" className="input-control" minLength={5} maxLength={500} required value={planReason} onChange={(event) => setPlanReason(event.target.value)} placeholder="For example: approved package change" />
         <button type="submit" className="quiet-button" disabled={actionBusy || data.workspace.status === 'ARCHIVED' || selectedPlan === data.workspace.subscription?.plan || planReason.trim().length < 5}>{actionBusy ? 'Updating…' : 'Apply package'}</button>
       </form>
+    </section>
+
+    <section className="workspace-panel workspace-plan-control">
+      <h3>Record a payment</h3>
+      <p>For money that arrived outside the NCBA prompt, such as a bank transfer or cash, or for a payment NCBA confirmed but the app never saw. This sets the package, marks the subscription active, and runs access to one month later. A workspace suspended for billing reopens automatically; one suspended for policy only reopens if you tick the box below. Archived workspaces must be restored first.</p>
+      <p>Billing status: <strong>{workspace.subscription ? `${workspace.subscription.plan} · ${workspace.subscription.status}${workspace.subscription.simulated ? ' · simulated' : ''}` : 'No subscription record'}</strong>{workspace.suspensionCode ? ` · Held for ${workspace.suspensionCode === 'BILLING' ? 'billing' : 'policy'}` : ''}</p>
+      <form className="workspace-suspend-form" onSubmit={(event) => { event.preventDefault(); if (window.confirm(`Record a payment on the ${paidPlan} package for ${workspace.name}?`)) onMarkPaid({ plan: paidPlan, reason: paidReason, extendFrom: paidExtendFrom, reopen: paidReopen }) }}>
+        <label htmlFor="workspace-paid-plan">Package paid for</label>
+        <select id="workspace-paid-plan" className="input-control" value={paidPlan} onChange={(event) => setPaidPlan(event.target.value)}><option value="STARTER">Starter</option><option value="GROWTH">Growth</option><option value="TEAM">Team</option></select>
+        <label htmlFor="workspace-paid-extend">New period starts from</label>
+        <select id="workspace-paid-extend" className="input-control" value={paidExtendFrom} onChange={(event) => setPaidExtendFrom(event.target.value === 'NOW' ? 'NOW' : 'LATEST')}><option value="LATEST">Current period end (no lost days)</option><option value="NOW">Today (discard remaining days)</option></select>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}><input type="checkbox" checked={paidReopen} onChange={(event) => setPaidReopen(event.target.checked)} /> Reopen the workspace if it is suspended or archived</label>
+        <label htmlFor="workspace-paid-reason">Reason required</label>
+        <input id="workspace-paid-reason" className="input-control" minLength={5} maxLength={500} required value={paidReason} onChange={(event) => setPaidReason(event.target.value)} placeholder="For example: KES 3,500 received by bank transfer, ref 88214" />
+        <button type="submit" className="quiet-button" disabled={actionBusy || workspace.status === 'ARCHIVED' || !workspace.subscription || paidReason.trim().length < 5}>{actionBusy ? 'Recording…' : 'Record payment and extend access'}</button>
+      </form>
+      {paymentMessage && <p role="status">{paymentMessage}</p>}
     </section>
 
     <section className="workspace-panel workspace-permanent-delete-note">
