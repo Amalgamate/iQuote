@@ -228,6 +228,10 @@ app.use((req, res, next) => {
   // NCBA posts provider-signed payment notifications from its servers without a browser Origin.
   // The callback handler validates its per-merchant credentials and signed hash before applying money.
   if (req.method === 'POST' && req.path === '/api/webhooks/ncba/customer-payment') return next()
+  // Resend posts delivery events from its servers without a browser Origin too. The
+  // handler verifies the Svix signature against the raw body before touching any
+  // delivery record, so the request cannot be forged.
+  if (req.method === 'POST' && req.path === '/api/webhooks/resend') return next()
   const origin = req.headers.origin
   // If no Origin header, check Referer as fallback
   const referer = req.headers.referer

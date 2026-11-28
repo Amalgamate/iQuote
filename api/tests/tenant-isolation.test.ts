@@ -382,6 +382,24 @@ describe('Stage 8 — Security & Tenant Isolation', { skip: !TEST_DB && 'No DATA
       // re-point the shared fixture cookie at the session this call just created.
       if (res.status === 200) tenantA.cookie = authCookie(res)
     })
+
+    it('Lets the provider webhook through the Origin check', async () => {
+      // Resend posts delivery events from its own servers, with no browser Origin.
+      // The CSRF guard used to answer 403 "Missing Origin header", so the app
+      // never learned that a delivery was bounced or suppressed and a send the
+      // provider accepted but never delivered stayed marked "Sent" forever.
+      // The handler verifies the Svix signature before acting on the payload.
+      const res = await request(app)
+        .post('/api/webhooks/resend')
+        .set('svix-id', 'msg_test_no_origin')
+        .set('svix-timestamp', String(Math.floor(Date.now() / 1000)))
+        .set('svix-signature', 'v1,notarealsignature')
+        .send({ type: 'email.delivered', data: { email_id: 'missing' } })
+      // Must not be the CSRF rejection. A signature failure (401) is correct,
+      // and 503 means the signing secret is not configured in this environment.
+      expect(res.status).not.toBe(403)
+      expect([200, 202, 401, 400, 404, 500, 503]).toContain(res.status)
+    })
   })
 
   // -------------------------------------------------------------------------
