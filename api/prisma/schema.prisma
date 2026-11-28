@@ -441,6 +441,9 @@ model QuoteDelivery {
   sentAt            DateTime?
   deliveredAt       DateTime?
   bouncedAt         DateTime?
+  /// Set when the provider accepted the message but never sent it, usually
+  /// because the address is on a suppression list after an earlier bounce.
+  suppressedAt      DateTime?
   createdAt         DateTime  @default(now())
 
   @@index([quoteId, createdAt])
@@ -734,6 +737,9 @@ model ReceiptDelivery {
   attachmentError   String?
   sentAt            DateTime?
   deliveredAt       DateTime?
+  /// Set when the provider accepted the message but never sent it, usually
+  /// because the address is on a suppression list after an earlier bounce.
+  suppressedAt      DateTime?
   createdAt         DateTime  @default(now())
 
   @@index([paymentId, createdAt])
@@ -758,6 +764,9 @@ model InvoiceDelivery {
   sentAt            DateTime?
   deliveredAt       DateTime?
   bouncedAt         DateTime?
+  /// Set when the provider accepted the message but never sent it, usually
+  /// because the address is on a suppression list after an earlier bounce.
+  suppressedAt      DateTime?
   createdAt         DateTime     @default(now())
 
   @@index([invoiceId, createdAt])

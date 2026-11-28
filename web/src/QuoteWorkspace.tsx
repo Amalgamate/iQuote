@@ -68,7 +68,7 @@ type EmailSettings = { provider: 'PLATFORM' | 'CUSTOM'; senderName: string; send
 type EmailSettingsForm = { provider: 'PLATFORM' | 'CUSTOM'; senderName: string; senderEmail: string; customDomain: string; apiKey: string }
 type PaymentSettings = { merchantType: 'TILL' | 'PAYBILL'; tillNumber: string; paybillNumber: string; enabled: boolean; stkCredentialsSet: boolean; notificationCredentialsSet: boolean; encryptionReady: boolean }
 type PaymentSettingsForm = { merchantType: 'TILL' | 'PAYBILL'; tillNumber: string; paybillNumber: string; stkUsername: string; stkSecret: string; notificationUsername: string; notificationPassword: string; notificationSecret: string; enabled: boolean }
-type DeliveryStatus = 'PENDING' | 'SENT' | 'DELIVERED' | 'BOUNCED' | 'FAILED'
+type DeliveryStatus = 'PENDING' | 'SENT' | 'DELIVERED' | 'BOUNCED' | 'SUPPRESSED' | 'FAILED'
 type QuoteDelivery = {
   id: string
   status: DeliveryStatus

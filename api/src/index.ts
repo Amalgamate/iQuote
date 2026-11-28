@@ -384,6 +384,17 @@ function platformEmailReady() {
   return Boolean(process.env.RESEND_API_KEY && platformSenderEmail())
 }
 
+/**
+ * Work out the delivery status for a failed send. A suppressed recipient is
+ * reported as SUPPRESSED so the user can see that the address itself is the
+ * problem, which is a different fix from a generic send failure.
+ */
+function deliveryFailureStatus(error: unknown): { status: 'SUPPRESSED' | 'FAILED'; message: string } {
+  const message = error instanceof Error ? error.message : 'Email delivery failed.'
+  if (error instanceof SuppressedRecipientError) return { status: 'SUPPRESSED', message }
+  return { status: 'FAILED', message }
+}
+
 async function checkResendProviderHealth(): Promise<string> {
   const apiKey = process.env.RESEND_API_KEY
   if (!apiKey) return 'NOT_CONFIGURED'
@@ -404,7 +415,58 @@ async function checkResendProviderHealth(): Promise<string> {
   }
 }
 
+/**
+ * Check whether the provider has an address on its suppression list.
+ *
+ * Resend accepts a send request for a suppressed address, returns a message id,
+ * and then never actually sends the message. The delivery looks "Sent" in our
+ * records while the customer never receives anything, and the only sign is the
+ * `email.suppressed` webhook, which may not be configured. Checking before the
+ * send turns a silent no-op into a clear error the user can act on.
+ *
+ * Returns the suppression reason when the address is suppressed, or null when
+ * the address is fine or the check could not be completed (never block a send
+ * on a lookup failure).
+ */
+async function findProviderSuppression(email: string, apiKey: string): Promise<string | null> {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 5000)
+  try {
+    const response = await fetch(`https://api.resend.com/suppressions?email=${encodeURIComponent(email)}&limit=10`, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: controller.signal,
+    })
+    if (!response.ok) return null
+    const body = await response.json().catch(() => ({})) as { data?: Array<{ email?: string; origin?: string; created_at?: string }> }
+    const match = body.data?.find((row) => row.email?.toLowerCase() === email.toLowerCase())
+    if (!match) return null
+    const origin = match.origin ?? 'unknown'
+    return origin === 'bounce'
+      ? 'This address bounced on an earlier email and the provider has blocked further sends to it. Check the address, then remove it from the provider suppression list before resending.'
+      : 'The email provider has blocked sends to this address. Verify the address before resending.'
+  } catch {
+    // A lookup failure must never stop a legitimate send.
+    return null
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
 type SendEmailResult = { success: true; messageId: string | null }
+
+/**
+ * Raised when the provider accepted the request but will not actually deliver
+ * the message because the recipient address is on its suppression list.
+ * Carries a distinct marker so delivery records can show SUPPRESSED rather than
+ * a generic failure.
+ */
+class SuppressedRecipientError extends Error {
+  readonly suppressed = true
+  constructor(message: string) {
+    super(message)
+    this.name = 'SuppressedRecipientError'
+  }
+}
 
 async function sendEmail(
   to: string,
@@ -424,6 +486,12 @@ async function sendEmail(
     ? `${tenantSettings.senderName || 'iQuote'} <${tenantSettings.senderEmail}>`
     : senderEmail ? `${platformSenderName()} <${senderEmail}>` : ''
   if (!apiKey || !from) return false
+
+  // The provider accepts sends to a suppressed address and returns a message id,
+  // but never delivers the message. Fail here so the user sees the real reason
+  // instead of a delivery that silently shows "Sent".
+  const suppression = await findProviderSuppression(to, apiKey)
+  if (suppression) throw new SuppressedRecipientError(suppression)
 
   // Replies go to the sending business when one is supplied, otherwise to platform support.
   const replyTo = (replyToOverride && isValidEmail(replyToOverride) ? replyToOverride : process.env.SUPPORT_EMAIL) || undefined
@@ -3116,12 +3184,12 @@ app.post('/api/quotes/:id/send', requireAuth, async (req, res) => {
       customerUpdated: syncCustomerEmail,
     })
   } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : 'Email delivery failed.'
+    const failure = deliveryFailureStatus(error)
     await prisma.quoteDelivery.update({
       where: { id: delivery.id },
-      data: { status: 'FAILED', errorMessage, attachedPdf: false, pdfBytes: null, attachmentError: attachment.attachmentError },
+      data: { status: failure.status, errorMessage: failure.message, attachedPdf: false, pdfBytes: null, attachmentError: attachment.attachmentError, suppressedAt: failure.status === 'SUPPRESSED' ? new Date() : null },
     })
-    res.status(502).json({ message: errorMessage, deliveryId: delivery.id })
+    res.status(502).json({ message: failure.message, deliveryId: delivery.id })
   }
 })
 
@@ -3260,12 +3328,12 @@ app.post('/api/quotes/:id/resend', requireAuth, async (req, res) => {
       quote: { id: quote.id, publicToken },
     })
   } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : 'Email delivery failed.'
+    const failure = deliveryFailureStatus(error)
     await prisma.quoteDelivery.update({
       where: { id: delivery.id },
-      data: { status: 'FAILED', errorMessage, attachmentError: attachment.attachmentError },
+      data: { status: failure.status, errorMessage: failure.message, attachmentError: attachment.attachmentError, suppressedAt: failure.status === 'SUPPRESSED' ? new Date() : null },
     })
-    res.status(502).json({ message: errorMessage, deliveryId: delivery.id })
+    res.status(502).json({ message: failure.message, deliveryId: delivery.id })
   }
 })
 
@@ -3298,6 +3366,7 @@ app.get('/api/quotes/:id/deliveries', requireAuth, async (req, res) => {
       sentAt: d.sentAt,
       deliveredAt: d.deliveredAt,
       bouncedAt: d.bouncedAt,
+      suppressedAt: d.suppressedAt,
       attachedPdf: d.attachedPdf,
       pdfBytes: d.pdfBytes,
       attachmentError: d.attachmentError,
@@ -3956,7 +4025,7 @@ app.get('/api/superadmin/operations', requireSuperadmin, async (req, res) => {
     prisma.quoteDelivery.groupBy({ by: ['status'], where: { createdAt: { gte: dayAgo } }, _count: { _all: true }, orderBy: { status: 'asc' } }),
     prisma.quoteDelivery.groupBy({ by: ['status'], where: { createdAt: { gte: weekAgo } }, _count: { _all: true }, orderBy: { status: 'asc' } }),
     prisma.quoteDelivery.findMany({
-      where: { createdAt: { gte: weekAgo }, OR: [{ status: { in: ['FAILED', 'BOUNCED'] } }, { status: 'PENDING', createdAt: { lt: stalePendingBefore } }] },
+      where: { createdAt: { gte: weekAgo }, OR: [{ status: { in: ['FAILED', 'BOUNCED', 'SUPPRESSED'] } }, { status: 'PENDING', createdAt: { lt: stalePendingBefore } }] },
       orderBy: { createdAt: 'desc' }, take: 40,
       select: { id: true, status: true, recipientEmail: true, errorMessage: true, createdAt: true, quote: { select: { id: true, documentNumber: true, organisation: { select: { id: true, name: true } } } } },
     }),
@@ -4267,7 +4336,7 @@ app.get('/api/superadmin/workspaces/:id', requireSuperadmin, async (req, res) =>
 
   const [quoted, latestQuotes, latestJobs, latestInvoices] = await Promise.all([
     prisma.quote.aggregate({ where: { organisationId: id }, _sum: { total: true } }),
-    prisma.quote.findMany({ where: { organisationId: id }, orderBy: { updatedAt: 'desc' }, take: 8, select: { id: true, documentNumber: true, status: true, currency: true, total: true, updatedAt: true, customer: { select: { name: true } }, deliveries: { orderBy: { createdAt: 'desc' }, take: 1, select: { status: true, sentAt: true, deliveredAt: true, bouncedAt: true, errorMessage: true } } } }),
+    prisma.quote.findMany({ where: { organisationId: id }, orderBy: { updatedAt: 'desc' }, take: 8, select: { id: true, documentNumber: true, status: true, currency: true, total: true, updatedAt: true, customer: { select: { name: true } }, deliveries: { orderBy: { createdAt: 'desc' }, take: 1, select: { status: true, sentAt: true, deliveredAt: true, bouncedAt: true, suppressedAt: true, errorMessage: true } } } }),
     prisma.job.findMany({ where: { organisationId: id }, orderBy: { updatedAt: 'desc' }, take: 6, select: { id: true, title: true, status: true, currency: true, updatedAt: true } }),
     prisma.invoice.findMany({ where: { organisationId: id }, orderBy: { updatedAt: 'desc' }, take: 6, select: { id: true, invoiceNumber: true, status: true, currency: true, total: true, amountPaid: true, balanceDue: true, updatedAt: true } }),
   ])
@@ -4710,6 +4779,17 @@ async function applyResendWebhookEvent(webhookEventId: string, payload: ResendWe
               : delivery === invoiceDelivery
                 ? prisma.invoiceDelivery.update({ where: { id: delivery.id }, data: { status: 'BOUNCED', bouncedAt: now, errorMessage: 'Email bounced.' } })
                 : prisma.receiptDelivery.update({ where: { id: delivery.id }, data: { status: 'BOUNCED', errorMessage: 'Email bounced.' } }))
+            break
+          // The provider accepted the request but never sent the message, usually
+          // because the address is on a suppression list after an earlier bounce.
+          // Without this the delivery sits on "Sent" forever and the customer
+          // never hears anything, with nothing on screen to explain why.
+          case 'email.suppressed':
+            updates.push(delivery === quoteDelivery
+              ? prisma.quoteDelivery.update({ where: { id: delivery.id }, data: { status: 'SUPPRESSED', suppressedAt: now, errorMessage: 'The email provider did not send this message because the recipient address is on a suppression list, usually after an earlier bounce. Verify the address and resend.' } })
+              : delivery === invoiceDelivery
+                ? prisma.invoiceDelivery.update({ where: { id: delivery.id }, data: { status: 'SUPPRESSED', suppressedAt: now, errorMessage: 'The email provider did not send this message because the recipient address is on a suppression list, usually after an earlier bounce. Verify the address and resend.' } })
+                : prisma.receiptDelivery.update({ where: { id: delivery.id }, data: { status: 'SUPPRESSED', suppressedAt: now, errorMessage: 'The email provider did not send this message because the recipient address is on a suppression list, usually after an earlier bounce. Verify the address and resend.' } }))
             break
           default:
             break
@@ -5765,9 +5845,9 @@ app.post('/api/invoices/:id/send', requireTeamRole('OWNER', 'ADMIN'), async (req
       invoice: { ...updated, subtotal: Number(updated.subtotal), taxTotal: Number(updated.taxTotal), total: Number(updated.total), amountPaid: Number(updated.amountPaid), balanceDue: Number(updated.balanceDue), depositRequired: updated.depositRequired ? Number(updated.depositRequired) : null, depositPaid: Number(updated.depositPaid) },
     })
   } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : 'Invoice email delivery failed.'
-    await prisma.invoiceDelivery.update({ where: { id: delivery.id }, data: { status: 'FAILED', errorMessage, attachedPdf: false, pdfBytes: null, attachmentError: attachment.attachmentError } })
-    return res.status(502).json({ message: errorMessage })
+    const failure = deliveryFailureStatus(error)
+    await prisma.invoiceDelivery.update({ where: { id: delivery.id }, data: { status: failure.status, errorMessage: failure.message, attachedPdf: false, pdfBytes: null, attachmentError: attachment.attachmentError, suppressedAt: failure.status === 'SUPPRESSED' ? new Date() : null } })
+    return res.status(502).json({ message: failure.message })
   }
 })
 
@@ -6340,12 +6420,12 @@ app.post('/api/payments/:paymentId/send-receipt', requireTeamRole('OWNER', 'ADMI
       },
     })
   } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : 'Receipt delivery failed.'
+    const failure = deliveryFailureStatus(error)
     await prisma.receiptDelivery.update({
       where: { id: delivery.id },
-      data: { status: 'FAILED', errorMessage, attachedPdf: false, pdfBytes: null, attachmentError: attachment.attachmentError },
+      data: { status: failure.status, errorMessage: failure.message, attachedPdf: false, pdfBytes: null, attachmentError: attachment.attachmentError, suppressedAt: failure.status === 'SUPPRESSED' ? new Date() : null },
     })
-    res.status(502).json({ message: errorMessage, deliveryId: delivery.id })
+    res.status(502).json({ message: failure.message, deliveryId: delivery.id })
   }
 })
 
@@ -6379,7 +6459,7 @@ app.get('/api/export/workspace.json', requireTeamRole('OWNER', 'ADMIN'), async (
     prisma.customer.findMany({ where: { organisationId }, orderBy: { createdAt: 'asc' }, select: { id: true, name: true, phone: true, email: true, archivedAt: true, createdAt: true, updatedAt: true } }),
     prisma.quote.findMany({ where: { organisationId }, orderBy: { createdAt: 'asc' }, select: { id: true, documentNumber: true, status: true, currency: true, validUntil: true, notes: true, terms: true, subtotal: true, taxTotal: true, total: true, viewedAt: true, decisionComment: true, decidedAt: true, tokenRevokedAt: true, version: true, parentQuoteId: true, createdAt: true, updatedAt: true, customerId: true, lines: { orderBy: { position: 'asc' }, select: { id: true, description: true, quantity: true, unit: true, unitPrice: true, taxRate: true, position: true } } } }),
     prisma.job.findMany({ where: { organisationId }, orderBy: { createdAt: 'asc' }, select: { id: true, quoteId: true, ownerId: true, owner: { select: { id: true, name: true, email: true } }, customerId: true, title: true, description: true, status: true, currency: true, startDate: true, endDate: true, acceptedQuoteSnapshot: true, createdAt: true, updatedAt: true, milestones: { orderBy: { position: 'asc' }, select: { id: true, title: true, description: true, dueDate: true, completedAt: true, position: true, customerVisible: true, createdAt: true } }, costs: { orderBy: { incurredAt: 'asc' }, select: { id: true, category: true, description: true, amount: true, currency: true, incurredBy: true, incurredAt: true, createdAt: true } }, activities: { orderBy: { createdAt: 'asc' }, select: { id: true, actorId: true, actorName: true, action: true, details: true, createdAt: true } }, attachments: { orderBy: { createdAt: 'asc' }, select: { id: true, originalFilename: true, mimeType: true, sizeBytes: true, uploadedBy: true, uploaderName: true, createdAt: true } } } }),
-    prisma.invoice.findMany({ where: { organisationId }, orderBy: { createdAt: 'asc' }, select: { id: true, jobId: true, sourceQuoteId: true, lineItems: true, customerId: true, invoiceNumber: true, status: true, currency: true, subtotal: true, taxTotal: true, total: true, amountPaid: true, balanceDue: true, depositRequired: true, depositPaid: true, sentAt: true, issueDate: true, dueDate: true, notes: true, createdAt: true, updatedAt: true, deliveries: { orderBy: { createdAt: 'asc' }, select: { id: true, recipientEmail: true, recipientName: true, providerMessageId: true, status: true, errorMessage: true, attachedPdf: true, pdfBytes: true, attachmentError: true, sentAt: true, deliveredAt: true, bouncedAt: true, createdAt: true } }, payments: { orderBy: { paymentDate: 'asc' }, select: { id: true, amount: true, currency: true, method: true, reference: true, isDeposit: true, paymentDate: true, receivedBy: true, createdAt: true, refunds: { select: { id: true, amount: true, currency: true, method: true, reference: true, reason: true, refundedAt: true, recordedByName: true, createdAt: true } }, receiptDeliveries: { orderBy: { createdAt: 'asc' }, select: { id: true, recipientEmail: true, recipientName: true, status: true, providerMessageId: true, errorMessage: true, attachedPdf: true, pdfBytes: true, attachmentError: true, sentAt: true, createdAt: true } } } }, paymentAllocations: { orderBy: { createdAt: 'asc' }, select: { id: true, paymentId: true, eventType: true, amount: true, currency: true, idempotencyKey: true, reason: true, actorId: true, actorName: true, createdAt: true } }, reconciliations: { orderBy: { createdAt: 'asc' }, select: { id: true, actorId: true, actorName: true, reason: true, previousAmountPaid: true, previousBalanceDue: true, correctedAmountPaid: true, correctedBalanceDue: true, createdAt: true } } } }),
+    prisma.invoice.findMany({ where: { organisationId }, orderBy: { createdAt: 'asc' }, select: { id: true, jobId: true, sourceQuoteId: true, lineItems: true, customerId: true, invoiceNumber: true, status: true, currency: true, subtotal: true, taxTotal: true, total: true, amountPaid: true, balanceDue: true, depositRequired: true, depositPaid: true, sentAt: true, issueDate: true, dueDate: true, notes: true, createdAt: true, updatedAt: true, deliveries: { orderBy: { createdAt: 'asc' }, select: { id: true, recipientEmail: true, recipientName: true, providerMessageId: true, status: true, errorMessage: true, attachedPdf: true, pdfBytes: true, attachmentError: true, sentAt: true, deliveredAt: true, bouncedAt: true, suppressedAt: true, createdAt: true } }, payments: { orderBy: { paymentDate: 'asc' }, select: { id: true, amount: true, currency: true, method: true, reference: true, isDeposit: true, paymentDate: true, receivedBy: true, createdAt: true, refunds: { select: { id: true, amount: true, currency: true, method: true, reference: true, reason: true, refundedAt: true, recordedByName: true, createdAt: true } }, receiptDeliveries: { orderBy: { createdAt: 'asc' }, select: { id: true, recipientEmail: true, recipientName: true, status: true, providerMessageId: true, errorMessage: true, attachedPdf: true, pdfBytes: true, attachmentError: true, sentAt: true, createdAt: true } } } }, paymentAllocations: { orderBy: { createdAt: 'asc' }, select: { id: true, paymentId: true, eventType: true, amount: true, currency: true, idempotencyKey: true, reason: true, actorId: true, actorName: true, createdAt: true } }, reconciliations: { orderBy: { createdAt: 'asc' }, select: { id: true, actorId: true, actorName: true, reason: true, previousAmountPaid: true, previousBalanceDue: true, correctedAmountPaid: true, correctedBalanceDue: true, createdAt: true } } } }),
     prisma.invoicePaymentAttempt.findMany({ where: { organisationId }, orderBy: { createdAt: 'asc' }, select: { id: true, invoiceId: true, requestedBy: true, provider: true, merchantType: true, merchantCode: true, invoiceNumber: true, transactionId: true, providerReference: true, phone: true, amount: true, currency: true, status: true, statusDescription: true, createdAt: true, updatedAt: true, completedAt: true } }),
     prisma.serviceItem.findMany({ where: { organisationId }, orderBy: { createdAt: 'asc' }, select: { id: true, name: true, category: true, kind: true, description: true, unit: true, defaultPrice: true, defaultTaxRate: true, active: true, isStarter: true, createdAt: true, updatedAt: true } }),
     prisma.quoteTemplate.findMany({ where: { organisationId }, orderBy: { createdAt: 'asc' }, select: { id: true, name: true, description: true, workflow: true, lineItems: true, defaultNotes: true, defaultTerms: true, isStarter: true, version: true, createdAt: true, updatedAt: true } }),

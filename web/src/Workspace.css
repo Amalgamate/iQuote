@@ -506,6 +506,11 @@
 .status-badge.status-paid,.status-badge.status-success { background: #eaf5ee; color: #176b4b; }
 .status-badge.status-pending,.status-badge.status-review,.status-badge.status-unknown { background: #fff6e5; color: #946815; }
 .status-badge.status-failed,.status-badge.status-cancelled { background: #fbefed; color: #a7473d; }
+/* Email delivery states: sent/delivered are good, bounced and suppressed mean
+   the customer never received the message and need a corrected address. */
+.status-badge.status-sent { background: #eaf5ee; color: #176b4b; }
+.status-badge.status-delivered { background: #eaf5ee; color: #176b4b; }
+.status-badge.status-bounced,.status-badge.status-suppressed { background: #fff6e5; color: #946815; }
 .payment-callback-details { margin: 0 22px 18px; padding: 12px 14px; border: 1px solid #e2e9e3; border-radius: 8px; background: #f8faf8; color: #526158; font-size: 11px; }
 .payment-callback-details summary { color: #355242; cursor: pointer; font-size: 12px; font-weight: 600; }
 .payment-callback-details > p { margin: 9px 0 12px; color: #77857c; line-height: 1.5; }

@@ -54,6 +54,11 @@ services:
       EMAIL_FROM: ${EMAIL_FROM:-}
       SMTP_FROM: ${SMTP_FROM:-}
       RESEND_FROM_NAME: ${RESEND_FROM_NAME:-}
+      # Signing secret for the provider webhook. Without it the app never learns
+      # that a delivery was bounced or suppressed, so a send that was accepted
+      # but never delivered stays marked "Sent". Set it with
+      # deploy/setup-resend-webhook.sh.
+      RESEND_WEBHOOK_SECRET: ${RESEND_WEBHOOK_SECRET:-}
       BILLING_FROM_NAME: ${BILLING_FROM_NAME:-}
       EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-}
       EMAIL_SETTINGS_ENCRYPTION_KEY: ${EMAIL_SETTINGS_ENCRYPTION_KEY:-}
