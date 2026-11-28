@@ -81,6 +81,11 @@ Thumbs.db
 api/uploads/
 uploads/
 
+# Backups written next to the checkout. The scheduled job writes to
+# /srv/iquote-backups; an older manual script wrote here instead, so a stray
+# archive used to block deploys by looking like an uncommitted change.
+backups/
+
 # WorkBuddy AI workspace data (local only)
 .workbuddy-ai/
 .workbuddy/

@@ -33,7 +33,63 @@ echo "[1/6] Fetching latest code..."
 if [ -d "$REPO_DIR/.git" ]; then
     cd "$REPO_DIR"
     git fetch origin "$BRANCH"
-    git reset --hard "origin/$BRANCH"
+
+    # Never discard work sitting on the server. A hard reset here used to wipe
+    # hand-edits and hotfixes with no warning; instead we refuse, back up whatever
+    # is dirty, and tell the operator exactly how to reconcile it.
+    #
+    # Ignored files (.env.prod and friends) are never touched by any of this —
+    # deploy.sh only ever changes tracked files.
+    if [ -n "$(git status --porcelain)" ]; then
+        DIRTY_STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+        DIRTY_ARCHIVE="/srv/iquote-dirty-${DIRTY_STAMP}.tar.gz"
+        echo "  ERROR: $REPO_DIR has uncommitted changes on the server."
+        echo ""
+        git status --short | sed 's/^/    /'
+        echo ""
+        # Capture the diff and the untracked files so nothing is lost even if the
+        # operator wipes the checkout to recover. Paths are NUL-separated so names
+        # with spaces survive.
+        git diff > "/tmp/iquote-dirty-${DIRTY_STAMP}.patch" 2>/dev/null || true
+        git ls-files --others --exclude-standard -z > "/tmp/iquote-untracked-${DIRTY_STAMP}.list" 2>/dev/null || true
+        if tar --null -czf "$DIRTY_ARCHIVE" \
+                --files-from="/tmp/iquote-untracked-${DIRTY_STAMP}.list" 2>/dev/null; then
+            echo "  Backup written to $DIRTY_ARCHIVE (plus /tmp/iquote-dirty-${DIRTY_STAMP}.patch)"
+        else
+            echo "  Backup written to /tmp/iquote-dirty-${DIRTY_STAMP}.patch"
+        fi
+        echo "  Refusing to deploy: a hard reset would destroy these changes."
+        echo ""
+        echo "  To keep them, commit and push from the server, then deploy again:"
+        echo "    git -C $REPO_DIR add -A && git -C $REPO_DIR commit -m 'hotfix: describe it'"
+        echo "    git -C $REPO_DIR push origin $BRANCH"
+        echo ""
+        echo "  To discard them once the backup above is safe:"
+        echo "    git -C $REPO_DIR reset --hard origin/$BRANCH && git -C $REPO_DIR clean -fd"
+        echo ""
+        echo "  Nothing was built or restarted; the current release is still serving."
+        exit 1
+    fi
+
+    # Clean tree: fast-forward only. If local commits exist (someone committed
+    # straight on the server), a merge would silently rewrite history, so stop.
+    # The ancestry check is needed because a fast-forward also succeeds when HEAD
+    # is already ahead of origin; that would deploy an unpushed server commit.
+    if ! git merge-base --is-ancestor HEAD "origin/$BRANCH" || ! git merge --ff-only "origin/$BRANCH" 2>/dev/null; then
+        echo "  ERROR: $REPO_DIR has commits that are not on origin/$BRANCH."
+        echo "  Deploying them would ship code nobody reviewed and then lose it on the next deploy."
+        echo "  Unpushed commits on this server:"
+        git log --oneline "origin/$BRANCH..HEAD" 2>/dev/null | sed 's/^/    /' || true
+        echo ""
+        echo "  Push them so the deploy has a record, then run this script again:"
+        echo "    git -C $REPO_DIR push origin $BRANCH"
+        echo ""
+        echo "  To drop them deliberately:"
+        echo "    git -C $REPO_DIR reset --hard origin/$BRANCH"
+        echo ""
+        echo "  Nothing was built or restarted; the current release is still serving."
+        exit 1
+    fi
     echo "  Updated existing repo at $REPO_DIR"
 else
     git clone -b "$BRANCH" "$REPO_URL" "$REPO_DIR"
