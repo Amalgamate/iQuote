@@ -111,3 +111,34 @@ describe('startOfMonthEAT', () => {
     expect(startOfMonthEAT(new Date('2026-11-30T20:00:00Z')).toISOString()).toBe('2026-10-31T21:00:00.000Z')
   })
 })
+
+describe('plan enforcement gates', () => {
+  it('Starter plan blocks jobs, reports, and customerMpesa', () => {
+    expect(featureAllowed(PLAN_ENTITLEMENTS.STARTER, 'jobs')).toBe(false)
+    expect(featureAllowed(PLAN_ENTITLEMENTS.STARTER, 'reports')).toBe(false)
+    expect(featureAllowed(PLAN_ENTITLEMENTS.STARTER, 'customerMpesa')).toBe(false)
+  })
+
+  it('Growth plan allows jobs, reports, and customerMpesa', () => {
+    expect(featureAllowed(PLAN_ENTITLEMENTS.GROWTH, 'jobs')).toBe(true)
+    expect(featureAllowed(PLAN_ENTITLEMENTS.GROWTH, 'reports')).toBe(true)
+    expect(featureAllowed(PLAN_ENTITLEMENTS.GROWTH, 'customerMpesa')).toBe(true)
+  })
+
+  it('Team plan allows jobs', () => {
+    expect(featureAllowed(PLAN_ENTITLEMENTS.TEAM, 'jobs')).toBe(true)
+  })
+
+  it('TRIALING Starter workspace gets Growth entitlements (all three features pass)', () => {
+    const ent = entitlementsFor('STARTER', 'TRIALING')
+    expect(featureAllowed(ent, 'jobs')).toBe(true)
+    expect(featureAllowed(ent, 'reports')).toBe(true)
+    expect(featureAllowed(ent, 'customerMpesa')).toBe(true)
+  })
+
+  it('featureUnavailableMessage names the Growth plan for jobs, reports, and customerMpesa', () => {
+    expect(featureUnavailableMessage('jobs', 'Jobs')).toContain('Growth')
+    expect(featureUnavailableMessage('reports', 'Reports')).toContain('Growth')
+    expect(featureUnavailableMessage('customerMpesa', 'M-Pesa customer collection')).toContain('Growth')
+  })
+})

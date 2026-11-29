@@ -15,7 +15,7 @@ import { getIndustryPack } from './industry-packs.js'
 import { initiateNcbaStkPush, ncbaPlanPrice, ncbaStkConfigured, normalizeKenyanPhone, queryNcbaStkPush, setPlatformNcbaConfig } from './ncba-client.js'
 import { initiateMerchantStkPush, NcbaMerchantRequestError, normalizeCustomerPhone, normalizeMerchantCode, queryMerchantStkPush, verifyNotificationHash } from './customer-mpesa.js'
 import { verificationEmailHtml, welcomeEmailHtml, quoteDecisionEmailHtml, quoteDeliveryEmailHtml, invoiceDeliveryEmailHtml, receiptDeliveryEmailHtml, trialLimitEmailHtml, trialEndedEmailHtml, emailSubjects } from './email-templates.js'
-import { entitlementsFor, limitReachedMessage, quotaState, startOfMonthEAT, templateAllowed, trialLimitReachedMessage, PLAN_ENTITLEMENTS, PLAN_FEATURE_CODE, PLAN_LIMIT_CODE, TRIAL_LIMITS, type DocumentTemplateKey } from './plans.js'
+import { entitlementsFor, featureAllowed, featureUnavailableMessage, limitReachedMessage, quotaState, startOfMonthEAT, templateAllowed, trialLimitReachedMessage, PLAN_ENTITLEMENTS, PLAN_FEATURE_CODE, PLAN_LIMIT_CODE, TRIAL_LIMITS, type DocumentTemplateKey } from './plans.js'
 import { applyPlanLimits, defaultDesignFor, resolveDesign, validateDocumentDesign, TEMPLATE_KEYS, DEFAULT_TEMPLATE, type DocumentDesign } from './document-design.js'
 import { documentFlags } from './feature-flags.js'
 import { freezePdfSnapshot, freezeReceiptBalance, loadPdfLogo, pdfFilename, quotePdfLineAmounts, readReceiptBalance, renderDocumentPdf, resolveEffectiveDesign, resolvePdfSnapshot, withLogo } from './pdf-service.js'
@@ -5064,6 +5064,8 @@ app.post('/api/jobs', requireAuth, async (req, res) => {
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
   const organisationId = await getOrganisationId(user.id)
   if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const entJobs = await getEntitlements(organisationId)
+  if (!featureAllowed(entJobs, 'jobs')) { return res.status(403).json({ message: featureUnavailableMessage('jobs', 'Jobs'), code: PLAN_FEATURE_CODE }) }
 
   const title = String(req.body?.title ?? '').trim()
   const customerId = String(req.body?.customerId ?? '').trim()
@@ -5166,6 +5168,8 @@ app.get('/api/jobs', requireAuth, async (req, res) => {
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
   const organisationId = await getOrganisationId(user.id)
   if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const entJobsList = await getEntitlements(organisationId)
+  if (!featureAllowed(entJobsList, 'jobs')) { return res.status(403).json({ message: featureUnavailableMessage('jobs', 'Jobs'), code: PLAN_FEATURE_CODE }) }
 
   const statusFilter = req.query?.status ? String(req.query.status).toUpperCase().split(',') : undefined
   const customerFilter = req.query?.customerId ? String(req.query.customerId) : undefined
@@ -6282,6 +6286,8 @@ app.post('/api/invoices/:id/mpesa/stk', requireTeamRole('OWNER', 'ADMIN'), async
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
   const organisationId = await getOrganisationId(user.id)
   if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const entMpesa = await getEntitlements(organisationId)
+  if (!featureAllowed(entMpesa, 'customerMpesa')) { return res.status(403).json({ message: featureUnavailableMessage('customerMpesa', 'M-Pesa customer collection'), code: PLAN_FEATURE_CODE }) }
   const invoice = await prisma.invoice.findFirst({ where: { id: String(req.params.id ?? ''), organisationId }, include: { customer: { select: { phone: true } } } })
   if (!invoice) return res.status(404).json({ message: 'Invoice not found.' })
   if (invoice.status === 'DRAFT' || invoice.status === 'CANCELLED' || invoice.status === 'PAID') return res.status(409).json({ message: 'Send the invoice first and make sure it has a balance due.' })
@@ -6818,12 +6824,17 @@ app.get('/api/reports', requireAuth, async (req, res) => {
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
   const organisationId = await getOrganisationId(user.id)
   if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const entReports = await getEntitlements(organisationId)
+  if (!featureAllowed(entReports, 'reports')) { return res.status(403).json({ message: featureUnavailableMessage('reports', 'Reports'), code: PLAN_FEATURE_CODE }) }
+  const RANGE_DAYS: Record<string, number> = { '30d': 30, '90d': 90, '1y': 365 }
+  const rangeDays = RANGE_DAYS[String(req.query?.range ?? '').toLowerCase()] ?? 90
+  const rangeStart = new Date(Date.now() - rangeDays * 24 * 60 * 60 * 1000)
 
   const [allQuotes, allCustomers, allJobs, allInvoices] = await Promise.all([
-    prisma.quote.findMany({ where: { organisationId }, include: { customer: { select: { id: true, name: true } }, deliveries: { select: { status: true } } } }),
-    prisma.customer.findMany({ where: { organisationId, archivedAt: null }, select: { id: true, name: true, createdAt: true } }),
-    prisma.job.findMany({ where: { organisationId }, include: { costs: true, quote: { select: { total: true, currency: true } }, invoices: { select: { total: true, amountPaid: true, currency: true } } } }),
-    prisma.invoice.findMany({ where: { organisationId }, select: { status: true, total: true, amountPaid: true, balanceDue: true, currency: true } }),
+    prisma.quote.findMany({ where: { organisationId, createdAt: { gte: rangeStart } }, include: { customer: { select: { id: true, name: true } }, deliveries: { select: { status: true } } } }),
+    prisma.customer.findMany({ where: { organisationId, archivedAt: null, createdAt: { gte: rangeStart } }, select: { id: true, name: true, createdAt: true } }),
+    prisma.job.findMany({ where: { organisationId, createdAt: { gte: rangeStart } }, include: { costs: true, quote: { select: { total: true, currency: true } }, invoices: { select: { total: true, amountPaid: true, currency: true } } } }),
+    prisma.invoice.findMany({ where: { organisationId, createdAt: { gte: rangeStart } }, select: { status: true, total: true, amountPaid: true, balanceDue: true, currency: true } }),
   ])
 
   // Quote funnel
@@ -6876,6 +6887,7 @@ app.get('/api/reports', requireAuth, async (req, res) => {
     repeatCustomers,
     revenueByCurrency: Object.fromEntries(revenueByCurrency),
     jobProfitability,
+    rangeStart: rangeStart.toISOString(),
   })
 })
 

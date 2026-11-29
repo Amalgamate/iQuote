@@ -1,0 +1,40 @@
+{
+  "id": "FEAT-001",
+  "type": "feat",
+  "description": "Add hard entitlement gates to POST /api/jobs, GET /api/jobs, POST /api/invoices/:id/mpesa/stk, and GET /api/reports in api/src/index.ts. Add reports date-range scoping (?range= parameter, default 90d). Extend api/tests/plans.test.ts with gate unit tests. Add new api/tests/plan-enforcement.test.ts with HTTP-level route tests using supertest.",
+  "status": "completed",
+  "steps": [
+    "1. In api/src/index.ts line 18, add featureAllowed and featureUnavailableMessage to the existing import from './plans.js'. The full import becomes: import { entitlementsFor, featureAllowed, featureUnavailableMessage, limitReachedMessage, quotaState, startOfMonthEAT, templateAllowed, trialLimitReachedMessage, PLAN_ENTITLEMENTS, PLAN_FEATURE_CODE, PLAN_LIMIT_CODE, TRIAL_LIMITS, type DocumentTemplateKey } from './plans.js'",
+
+    "2. In api/src/index.ts at POST /api/jobs (line 5062), insert after the getOrganisationId null-check (after 'if (!organisationId) return res.status(409)...' at ~line 5066): const entJobs = await getEntitlements(organisationId); if (!featureAllowed(entJobs, 'jobs')) { return res.status(403).json({ message: featureUnavailableMessage('jobs', 'Jobs'), code: PLAN_FEATURE_CODE }) }",
+
+    "3. In api/src/index.ts at GET /api/jobs (line 5164), insert the same gate after the getOrganisationId null-check (~line 5168): const entJobsList = await getEntitlements(organisationId); if (!featureAllowed(entJobsList, 'jobs')) { return res.status(403).json({ message: featureUnavailableMessage('jobs', 'Jobs'), code: PLAN_FEATURE_CODE }) }",
+
+    "4. In api/src/index.ts at POST /api/invoices/:id/mpesa/stk (line 6280), insert after the getOrganisationId null-check (~line 6284): const entMpesa = await getEntitlements(organisationId); if (!featureAllowed(entMpesa, 'customerMpesa')) { return res.status(403).json({ message: featureUnavailableMessage('customerMpesa', 'M-Pesa customer collection'), code: PLAN_FEATURE_CODE }) }",
+
+    "5. In api/src/index.ts at GET /api/reports (line 6816), insert after the getOrganisationId null-check (~line 6820): (a) the entitlement gate: const entReports = await getEntitlements(organisationId); if (!featureAllowed(entReports, 'reports')) { return res.status(403).json({ message: featureUnavailableMessage('reports', 'Reports'), code: PLAN_FEATURE_CODE }) }  (b) the range calculation: const RANGE_DAYS: Record<string, number> = { '30d': 30, '90d': 90, '1y': 365 }; const rangeDays = RANGE_DAYS[String(req.query?.range ?? '').toLowerCase()] ?? 90; const rangeStart = new Date(Date.now() - rangeDays * 24 * 60 * 60 * 1000);  (c) add createdAt: { gte: rangeStart } to each of the four findMany where-clauses (quotes, customers, jobs, invoices);  (d) add rangeStart: rangeStart.toISOString() to the final res.json({ funnel, repeatCustomers, revenueByCurrency, jobProfitability, rangeStart: rangeStart.toISOString() })",
+
+    "6. In api/tests/plans.test.ts, add a describe('plan enforcement gates') block after the existing tests with these assertions: featureAllowed(PLAN_ENTITLEMENTS.STARTER, 'jobs') === false, featureAllowed(PLAN_ENTITLEMENTS.STARTER, 'reports') === false, featureAllowed(PLAN_ENTITLEMENTS.STARTER, 'customerMpesa') === false, featureAllowed(PLAN_ENTITLEMENTS.GROWTH, 'jobs') === true, featureAllowed(PLAN_ENTITLEMENTS.GROWTH, 'reports') === true, featureAllowed(PLAN_ENTITLEMENTS.GROWTH, 'customerMpesa') === true, featureAllowed(PLAN_ENTITLEMENTS.TEAM, 'jobs') === true, entitlementsFor('STARTER','TRIALING') gives Growth entitlements so featureAllowed for all three is true, featureUnavailableMessage('jobs','Jobs') contains 'Growth', featureUnavailableMessage('reports','Reports') contains 'Growth', featureUnavailableMessage('customerMpesa','M-Pesa customer collection') contains 'Growth'",
+
+    "7. Create api/tests/plan-enforcement.test.ts following the supertest pattern from api/tests/tenant-isolation.test.ts. Import { app, prisma } from '../src/index.js'. Skip block when no DATABASE_URL. beforeAll: create a Starter-plan ACTIVE (non-TRIALING) workspace with user+login, and a Growth-plan ACTIVE workspace. Tests: POST /api/jobs with Starter cookie → 403 + body.code === 'PLAN_FEATURE_UNAVAILABLE'; GET /api/jobs with Starter cookie → 403 + same code; GET /api/reports with Starter cookie → 403 + same code; GET /api/jobs with Growth cookie → 200; GET /api/reports with Growth cookie → 200; GET /api/reports?range=30d with Growth cookie → 200 + body.rangeStart is a valid ISO string; GET /api/reports with no range param with Growth cookie → 200 + body.rangeStart present. For the M-Pesa test: an invoice row must exist on the Starter org; POST /api/invoices/:id/mpesa/stk → 403 + PLAN_FEATURE_UNAVAILABLE. afterAll: delete all TEST-PLANTEST- prefixed rows in reverse FK order."
+  ],
+  "acceptance_criteria": [
+    "cd api && npm run build exits 0 with no TypeScript errors after all changes",
+    "cd api && npm test passes all tests in plans.test.ts including the new 'plan enforcement gates' describe block",
+    "cd api && npm test passes all tests in plan-enforcement.test.ts (or skips cleanly when DATABASE_URL is absent)",
+    "POST /api/jobs with a Starter-plan ACTIVE session returns HTTP 403 with body { code: 'PLAN_FEATURE_UNAVAILABLE' }",
+    "GET /api/jobs with a Starter-plan ACTIVE session returns HTTP 403 with body { code: 'PLAN_FEATURE_UNAVAILABLE' }",
+    "GET /api/reports with a Starter-plan ACTIVE session returns HTTP 403 with body { code: 'PLAN_FEATURE_UNAVAILABLE' }",
+    "POST /api/invoices/:id/mpesa/stk with a Starter-plan ACTIVE session returns HTTP 403 with body { code: 'PLAN_FEATURE_UNAVAILABLE' }",
+    "GET /api/jobs with a Growth-plan session returns HTTP 200",
+    "GET /api/reports with a Growth-plan session returns HTTP 200 with rangeStart in body",
+    "GET /api/reports?range=30d returns rangeStart approximately 30 days ago",
+    "TRIALING workspaces (any plan) pass all gates (entitlementsFor returns GROWTH for TRIALING)"
+  ],
+  "verification": [
+    "cd api && npm run build",
+    "cd api && npm test"
+  ],
+  "blocked_reason": null,
+  "findings": "All four entitlement gates implemented in api/src/index.ts. featureAllowed and featureUnavailableMessage added to plans.js import. Reports route now scopes all four findMany calls with createdAt: { gte: rangeStart } and returns rangeStart in the response. Plans.test.ts extended with plan enforcement gates describe block (5 tests). New plan-enforcement.test.ts adds 8 HTTP-level tests (all passing with DATABASE_URL present). Build exits 0, all 174 tests pass. FEAT-002 (frontend upgrade banners) and later steps are not yet implemented."
+}
