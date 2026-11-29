@@ -1,0 +1,23 @@
+{
+  "project_type": "Express API (TypeScript, ESM) + Vite/React frontend, PostgreSQL via Prisma",
+  "language": "TypeScript (strict, ESM — `\"type\": \"module\"` in api/package.json)",
+  "build_system": "api: `tsc` (tsconfig in api/); web: Vite. No monorepo tool — each package is standalone.",
+  "test_framework": "vitest + supertest in api/tests/. Tests import `{ app, prisma }` from `../src/index.js` (note .js extension, required for ESM). Tests skip automatically when DATABASE_URL is absent.",
+  "build_command": "cd api && npx tsc --noEmit   |   cd web && npx tsc --noEmit",
+  "test_command": "cd api && npm test   (runs `vitest run`)",
+  "verification_instructions": "1. cd api && npx tsc --noEmit — must produce zero errors. 2. cd api && npm test — all tests pass (or skip when no DATABASE_URL). 3. cd web && npx tsc --noEmit — must produce zero errors.",
+  "snapshot_or_generated_files": "api/prisma/migrations/* — migration SQL files must be authored manually; `npx prisma migrate dev` applies them and updates the generated client.",
+  "environment_constraints": "ESM imports inside api/src must use `.js` extension. Tests conditionally skip: `{ skip: !TEST_DB && '…' }`. Never push git commits.",
+  "contribution_requirements": "No AGENTS.md found. Follow existing code patterns exactly. All routes must use `requireAuth` middleware. Org scoping done via `getOrganisationId(user.id)`. Auth guard: `const user = getRequestUser(req); if (!user) return res.status(401).json({ message: 'Unauthorized' })`.",
+  "key_patterns": "Customer CRUD in api/src/index.ts lines 2197–2367 is the canonical pattern to replicate for Supplier routes. Panel components in web/src/ (TeamPanel.tsx, JobsPanel.tsx) show the self-contained panel component pattern. QuoteWorkspace.tsx sidebar nav uses literal string page identifiers ('customers', 'jobs', etc.) and renders panels inline with `{page === 'suppliers' && <SuppliersPanel ... />}`. No plan-gating on existing customer/jobs API endpoints — suppliers follow the same open-to-all-authenticated approach. `isValidEmail()` is defined at line 3010 of index.ts (after the supplier routes will be inserted, so it must be referenced carefully — it is a hoisted function declaration, so order doesn't matter). Supplier model already has `name`, `contactName`, `email`, `phone`, `address`, `website`, `notes`, `active` — `archivedAt DateTime?` must be added.",
+  "relevant_files": [
+    "api/src/index.ts — add 6 supplier route handlers after the customer routes (~line 2368)",
+    "api/prisma/schema.prisma — add archivedAt to Supplier model",
+    "api/prisma/migrations/20261130010000_supplier_archived_at/migration.sql — new migration SQL",
+    "api/tests/suppliers.test.ts — new test file following tenant-isolation.test.ts pattern",
+    "web/src/SuppliersPanel.tsx — new component following TeamPanel.tsx / JobsPanel.tsx pattern",
+    "web/src/QuoteWorkspace.tsx — add Page type entry, import, nav button, heading, and render",
+    "api/tests/tenant-isolation.test.ts — reference for test setup pattern"
+  ],
+  "directory_structure": "api/src/index.ts — single-file Express server with all routes. api/prisma/schema.prisma — Prisma schema. api/prisma/migrations/ — migration SQL files. api/tests/ — vitest test files. web/src/ — React components. web/src/QuoteWorkspace.tsx — main authenticated shell."
+}

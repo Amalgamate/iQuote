@@ -1,0 +1,7 @@
+{
+  "task_id": "task-iquote-phase-1.4",
+  "task_description": "Phase 1.4: Supplier Contact Management — add archivedAt migration, 6 supplier API routes, supplier tests, SuppliersPanel.tsx, and QuoteWorkspace nav wiring.",
+  "status": "pending",
+  "feature_order": ["FEAT-001", "FEAT-002"],
+  "blocked_reason": null
+}

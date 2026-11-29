@@ -1,0 +1,28 @@
+{
+  "id": "FEAT-001",
+  "type": "feat",
+  "description": "Backend: add archivedAt to Supplier model, run migration, add 6 supplier API routes in api/src/index.ts, and write supplier tests in api/tests/suppliers.test.ts.",
+  "status": "pending",
+  "steps": [
+    "1. In api/prisma/schema.prisma, add `archivedAt DateTime?` to the Supplier model, after the `active Boolean` field. Also add `@@index([organisationId, archivedAt, name])` on the Supplier model to match the Customer index pattern.",
+    "2. Create api/prisma/migrations/20261130010000_supplier_archived_at/migration.sql with exactly: `ALTER TABLE \"Supplier\" ADD COLUMN \"archivedAt\" TIMESTAMP(3);`",
+    "3. Run `npx prisma migrate dev --name supplier_archived_at` from the api/ directory, then run `npx prisma generate` to regenerate the client. If the DATABASE_URL is unavailable, run only `npx prisma generate --schema=prisma/schema.prisma` to validate the schema compiles.",
+    "4. Add the following 6 route handlers to api/src/index.ts, inserted directly after the `app.post('/api/customers/:id/restore', ...)` handler (after line ~2367). Follow the customer route pattern exactly:\n\n   a. GET /api/suppliers — list suppliers for the caller's org. Query params: search (string), page (default 1), limit (default 20, max 200), archived ('true'/'false'). Filter by archivedAt null unless archived=true. Search on name, contactName, email, phone using `contains` + `mode: 'insensitive'`. Select: id, name, contactName, email, phone, address, website, notes, active, archivedAt, createdAt, updatedAt. Return { suppliers, totalCount, page, limit, hasMore }.\n\n   b. POST /api/suppliers — create supplier. Required: name (max 200 chars, return 400 if missing or empty). Optional: contactName, email (validate with isValidEmail if provided), phone, address, website, notes. Return 201 { supplier }. Use prisma.supplier.create with organisationId from getOrganisationId. Catch Prisma unique constraint P2002 → 409 'A supplier with this name already exists.'.\n\n   c. GET /api/suppliers/:id — get single supplier. Find where { id: supplierId, organisationId }. Return 404 if not found. Return { supplier } with all fields.\n\n   d. PUT /api/suppliers/:id — update supplier. Same validation as POST. Find by { id, organisationId } first (404 if missing). Catch P2002 → 409. Return { supplier }.\n\n   e. POST /api/suppliers/:id/archive — soft delete. Find by { id, organisationId } (404 if missing). Return 409 if already archived (archivedAt !== null). Check for linked active ServiceItems: `prisma.serviceItem.count({ where: { organisationId, supplierName: existing.name, active: true } })` — if > 0 return 409 'This supplier has linked service items and cannot be archived. Update or remove those items first.' Otherwise set archivedAt: new Date(). Return { supplier }.\n\n   f. POST /api/suppliers/:id/restore — unarchive. Find by { id, organisationId } (404 if missing). Set archivedAt: null. Return { supplier }.",
+    "5. Create api/tests/suppliers.test.ts using the vitest + supertest pattern from api/tests/tenant-isolation.test.ts. Import { app, prisma } from '../src/index.js'. Tests must run conditionally: `const TEST_DB = Boolean(process.env.DATABASE_URL)`. Include a beforeAll that creates two orgs (Org A, Org B) with users, logs them in, stores auth cookies. Include afterAll cleanup. Write these test cases:\n   - POST /api/suppliers creates a supplier scoped to the caller's org (201, supplier.organisationId === orgA.id).\n   - GET /api/suppliers returns only the current org's suppliers (Org A cannot see Org B's suppliers).\n   - POST /api/suppliers/:id/archive archives the supplier (archivedAt is set, 200).\n   - Org B cannot read Org A's supplier via GET /api/suppliers/:id (404).\n   - POST /api/suppliers with missing name returns 400.\n   - POST /api/suppliers with duplicate name returns 409."
+  ],
+  "acceptance_criteria": [
+    "api/prisma/schema.prisma Supplier model contains `archivedAt DateTime?` and the new index.",
+    "api/prisma/migrations/20261130010000_supplier_archived_at/migration.sql exists with the ALTER TABLE statement.",
+    "`cd api && npx tsc --noEmit` exits 0.",
+    "`cd api && npm test` passes all supplier tests (or skips cleanly without DATABASE_URL).",
+    "GET /api/suppliers returns 401 without auth cookie.",
+    "POST /api/suppliers/:id/archive returns 409 when supplier has active service items with matching supplierName.",
+    "Org B cannot see Org A's supplier."
+  ],
+  "verification": [
+    "cd c:\\Amalgamate\\Projects\\Trends CORE Apps\\iQuote\\api && npx tsc --noEmit",
+    "cd c:\\Amalgamate\\Projects\\Trends CORE Apps\\iQuote\\api && npm test"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}
