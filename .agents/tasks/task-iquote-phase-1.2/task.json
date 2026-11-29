@@ -1,0 +1,7 @@
+{
+  "task_id": "task-iquote-phase-1.2",
+  "task_description": "Wire AI quote drafting endpoint and UI for iQuote Phase 1.2. Exploration found that the env vars, POST /api/quotes/ai-draft, and all UI components are already implemented. The only genuine gap is HTTP integration tests for the endpoint.",
+  "status": "completed",
+  "feature_order": ["FEAT-001"],
+  "blocked_reason": null
+}
