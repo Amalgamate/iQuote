@@ -1,0 +1,30 @@
+{
+  "id": "FEAT-002",
+  "type": "feat",
+  "description": "Frontend changes: (1) preserve error.code in web/src/api.ts apiRequest so panels can distinguish plan-gate 403s from other errors; (2) add upgrade prompt banners to JobsPanel.tsx, ReportsPanel.tsx, and InvoicesPanel.tsx that render the server's featureUnavailableMessage text and a link to /settings when the error code is PLAN_FEATURE_UNAVAILABLE. Independent of FEAT-001's backend changes (the panels already make the same API calls; FEAT-002 only changes what they do when a 403 arrives).",
+  "status": "completed",
+  "steps": [
+    "1. In web/src/api.ts, change the error throw inside apiRequest from 'throw new Error(data?.message ?? \"Something went wrong.\")' to: const apiErr = new Error(data?.message ?? 'Something went wrong.'); (apiErr as Error & { code?: string }).code = data?.code; throw apiErr  — this is a backward-compatible change; callers that never read .code are unaffected.",
+
+    "2. In web/src/JobsPanel.tsx, add a planGate state: const [planGate, setPlanGate] = useState('').  In the loadJobs catch block, after setting setError, check if (err as { code?: string }).code === 'PLAN_FEATURE_UNAVAILABLE' — if so call setPlanGate(err.message) instead of setError(err.message) (so the normal error alert is not shown for a plan gate). Render the upgrade banner just above the job list (or in place of the loading state): when planGate is non-empty, show <div className='workspace-alert plan-gate-alert' role='alert'><span>{planGate}</span><a href='#settings' onClick={() => onNavigate('settings')} className='btn btn-sm'>Upgrade your plan</a></div> — use the existing onNavigate prop (already in JobsPanel's prop types) to navigate to settings. If JobsPanel does not already accept an onNavigate prop, check QuoteWorkspace.tsx to confirm how JobsPanel is called, then add onNavigate?: (page: string) => void to JobsPanel's props and pass it through from QuoteWorkspace.",
+
+    "3. In web/src/ReportsPanel.tsx, add a planGate state identically to step 2. In the loadReports catch block, check .code === 'PLAN_FEATURE_UNAVAILABLE' and set planGate instead of error. Render the same upgrade banner pattern. ReportsPanel is a simple component (no onNavigate prop currently) — add onNavigate?: (page: string) => void as an optional prop.",
+
+    "4. In web/src/InvoicesPanel.tsx, the M-Pesa STK call is in InvoiceDetail's submit handler (around line 373). In the catch block, check if the error code is 'PLAN_FEATURE_UNAVAILABLE'. If so, set mpesaMessage to the error message AND set a local mpesaGate state to true so the M-Pesa form renders a static 'upgrade your plan' note beneath the error message instead of allowing retries. No structural changes to InvoicesPanel's prop interface are needed.",
+
+    "5. Read web/src/QuoteWorkspace.tsx to find where JobsPanel and ReportsPanel are rendered and wire the onNavigate prop: pass the existing setPage (or equivalent page navigation function) as onNavigate to both panels."
+  ],
+  "acceptance_criteria": [
+    "cd web && npm run build exits 0 with no TypeScript errors",
+    "apiRequest in web/src/api.ts attaches .code from the response body to the thrown Error object",
+    "When GET /api/jobs returns 403 with code PLAN_FEATURE_UNAVAILABLE, JobsPanel renders an upgrade banner containing the server message and a link to settings — not a generic error toast",
+    "When GET /api/reports returns 403 with code PLAN_FEATURE_UNAVAILABLE, ReportsPanel renders an upgrade banner",
+    "When POST /api/invoices/:id/mpesa/stk returns 403 with code PLAN_FEATURE_UNAVAILABLE, InvoiceDetail renders the server message and suppresses the retry button",
+    "Growth-plan users see no upgrade banner — the panels load normally"
+  ],
+  "verification": [
+    "cd web && npm run build"
+  ],
+  "blocked_reason": null,
+  "findings": "api.ts: apiErr.code attached from response body. JobsPanel: planGate state added; loadJobs catch detects PLAN_FEATURE_UNAVAILABLE and sets planGate instead of error; upgrade banner rendered using existing workspace-alert and plan-badge classes with onNavigate prop wired from QuoteWorkspace. ReportsPanel: same planGate pattern; onNavigate prop added; banner rendered in place of error state. InvoicesPanel: mpesaGate state added; sendMpesaPrompt catch detects PLAN_FEATURE_UNAVAILABLE; sets mpesaGate=true and mpesaMessage; submit button suppressed and settings-hint shown when mpesaGate is true. QuoteWorkspace: onNavigate wired to JobsPanel and ReportsPanel via changePage. Build exits 0 with no TypeScript errors."
+}

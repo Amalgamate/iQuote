@@ -153,10 +153,11 @@ function formatCostTotals(costs: Cost[], fallbackCurrency: string): string {
 
 type JobAssignee = { id: string; name: string; email: string; teamRole: string }
 
-export default function JobsPanel({ customers, currency, canManageJobs, onInvoiceCreated }: { business: Business; customers: Customer[]; currency: string; canManageJobs: boolean; onInvoiceCreated: () => void }) {
+export default function JobsPanel({ customers, currency, canManageJobs, onInvoiceCreated, onNavigate }: { business: Business; customers: Customer[]; currency: string; canManageJobs: boolean; onInvoiceCreated: () => void; onNavigate?: (page: string) => void }) {
   const [jobs, setJobs] = useState<Job[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [planGate, setPlanGate] = useState('')
   const [statusFilter, setStatusFilter] = useState('ALL')
   const [selectedJob, setSelectedJob] = useState<Job | null>(null)
   const [jobModal, setJobModal] = useState(false)
@@ -183,7 +184,11 @@ export default function JobsPanel({ customers, currency, canManageJobs, onInvoic
       setJobs(response.jobs)
       setApprovedQuotes(quoteResponse.quotes.filter((quote) => !quote.jobs?.length))
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to load jobs.')
+      if ((requestError as { code?: string }).code === 'PLAN_FEATURE_UNAVAILABLE') {
+        setPlanGate(requestError instanceof Error ? requestError.message : 'Jobs are not available on your current plan.')
+      } else {
+        setError(requestError instanceof Error ? requestError.message : 'Unable to load jobs.')
+      }
     } finally {
       setLoading(false)
     }
@@ -319,6 +324,8 @@ export default function JobsPanel({ customers, currency, canManageJobs, onInvoic
         </div>
         <button className="button button-primary" type="button" onClick={() => jobModal ? setJobModal(false) : openJobModal()}>{jobModal ? 'Cancel' : 'New job'}</button>
       </div>
+
+      {planGate && <div className="workspace-alert" role="alert"><span className="plan-badge">Growth</span><span>{planGate}</span><a href="#settings" onClick={(e) => { e.preventDefault(); onNavigate?.('settings') }} className="btn btn-sm">Upgrade your plan</a></div>}
 
       {error && <div className="workspace-alert" role="alert"><span>{error}</span><button type="button" onClick={() => setError('')} aria-label="Dismiss">×</button></div>}
 

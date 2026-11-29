@@ -295,6 +295,7 @@ function InvoiceDetail({ invoice, business, customers, error, sendMessage, sendi
   const [mpesaHistory, setMpesaHistory] = useState<MpesaAttempt[]>([])
   const [mpesaBusy, setMpesaBusy] = useState(false)
   const [mpesaMessage, setMpesaMessage] = useState('')
+  const [mpesaGate, setMpesaGate] = useState(false)
   const invoiceUpdateRef = useRef(onInvoiceUpdate)
   const paymentIdempotencyStorageKey = `iquote.payment.${invoice.id}`
   const downloadInvoicePdf = async () => {
@@ -378,7 +379,12 @@ function InvoiceDetail({ invoice, business, customers, error, sendMessage, sendi
       setMpesaHistory((current) => [response.payment, ...current.filter((item) => item.id !== response.payment.id)].slice(0, 20))
       setMpesaMessage(response.payment.statusDescription ?? 'Ask your customer to approve the M-Pesa prompt.')
     } catch (requestError) {
-      setMpesaMessage(requestError instanceof Error ? requestError.message : 'Could not send the M-Pesa prompt.')
+      if ((requestError as { code?: string }).code === 'PLAN_FEATURE_UNAVAILABLE') {
+        setMpesaGate(true)
+        setMpesaMessage(requestError instanceof Error ? requestError.message : 'M-Pesa customer collection is not available on your current plan.')
+      } else {
+        setMpesaMessage(requestError instanceof Error ? requestError.message : 'Could not send the M-Pesa prompt.')
+      }
     } finally {
       setMpesaBusy(false)
     }
@@ -610,8 +616,9 @@ function InvoiceDetail({ invoice, business, customers, error, sendMessage, sendi
         {canManageFinancials && mpesaEnabled && invoice.status !== 'CANCELLED' && invoice.status !== 'PAID' && invoice.currency === 'KES' && <form className="cost-add-form mpesa-prompt-form" onSubmit={(event) => void sendMpesaPrompt(event)}>
           <label className="field-label">Customer M-Pesa number<input className="input-control" required inputMode="tel" value={mpesaPhone} onChange={(event) => setMpesaPhone(event.target.value)} placeholder="07… or 2547…" /></label>
           <label className="field-label">Amount (KES)<input className="input-control" required type="number" min="0.01" max={invoice.balanceDue} step="0.01" value={mpesaAmount} onChange={(event) => setMpesaAmount(event.target.value)} /></label>
-          <button className="button button-primary" type="submit" disabled={mpesaBusy || ['PENDING', 'UNKNOWN', 'REVIEW'].includes(mpesaAttempt?.status ?? '')}>{mpesaBusy ? 'Sending…' : ['PENDING', 'UNKNOWN', 'REVIEW'].includes(mpesaAttempt?.status ?? '') ? 'Payment needs confirmation' : 'Send M-Pesa prompt'}</button>
-          {mpesaMessage && <p className={`save-feedback ${['FAILED', 'UNKNOWN', 'REVIEW'].includes(mpesaAttempt?.status ?? '') ? 'form-error' : ''}`} role="status">{mpesaAttempt?.status === 'PAID' ? `Payment received · ${formatMoney(mpesaAttempt.amount, mpesaAttempt.currency)}` : mpesaAttempt?.status === 'UNKNOWN' && mpesaAttempt.queryable === false ? `${mpesaMessage} Do not send another prompt until NCBA support confirms the result.` : mpesaMessage}</p>}
+          {!mpesaGate && <button className="button button-primary" type="submit" disabled={mpesaBusy || ['PENDING', 'UNKNOWN', 'REVIEW'].includes(mpesaAttempt?.status ?? '')}>{mpesaBusy ? 'Sending…' : ['PENDING', 'UNKNOWN', 'REVIEW'].includes(mpesaAttempt?.status ?? '') ? 'Payment needs confirmation' : 'Send M-Pesa prompt'}</button>}
+          {mpesaMessage && <p className={`save-feedback ${mpesaGate || ['FAILED', 'UNKNOWN', 'REVIEW'].includes(mpesaAttempt?.status ?? '') ? 'form-error' : ''}`} role="status">{mpesaGate ? mpesaMessage : mpesaAttempt?.status === 'PAID' ? `Payment received · ${formatMoney(mpesaAttempt.amount, mpesaAttempt.currency)}` : mpesaAttempt?.status === 'UNKNOWN' && mpesaAttempt.queryable === false ? `${mpesaMessage} Do not send another prompt until NCBA support confirms the result.` : mpesaMessage}</p>}
+          {mpesaGate && <p className="settings-hint">Upgrade to the Growth plan to enable M-Pesa customer collection. <a href="#settings">Go to settings →</a></p>}
         </form>}
         {mpesaHistory.length > 0 && <div className="table-scroll mpesa-history"><h3>M-Pesa request history</h3><table className="data-table"><thead><tr><th>Requested</th><th>Customer number</th><th>Amount</th><th>Status</th><th>Reference</th></tr></thead><tbody>{mpesaHistory.map((attempt) => <tr key={attempt.id}><td>{attempt.createdAt ? formatDate(attempt.createdAt) : '—'}</td><td>{attempt.phone ?? '—'}</td><td>{formatMoney(attempt.amount, attempt.currency)}</td><td><span className={`status-badge status-${attempt.status.toLowerCase()}`}>{attempt.status}</span><small>{attempt.statusDescription}</small></td><td>{attempt.providerReference ?? attempt.transactionId ?? '—'}</td></tr>)}</tbody></table></div>}
         {showPaymentForm && (

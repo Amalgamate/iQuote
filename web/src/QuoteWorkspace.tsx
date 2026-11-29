@@ -1302,11 +1302,11 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
           </section>
         )}
 
-        {page === 'jobs' && business && <JobsPanel business={business} customers={customers} currency={business.currency} canManageJobs={user.teamRole === 'OWNER' || user.teamRole === 'ADMIN'} onInvoiceCreated={() => { setPage('invoices'); void apiRequest<TrialUsage>('/api/billing/status').then(setTrialUsage).catch(() => undefined) }} />}
+        {page === 'jobs' && business && <JobsPanel business={business} customers={customers} currency={business.currency} canManageJobs={user.teamRole === 'OWNER' || user.teamRole === 'ADMIN'} onInvoiceCreated={() => { setPage('invoices'); void apiRequest<TrialUsage>('/api/billing/status').then(setTrialUsage).catch(() => undefined) }} onNavigate={(p) => changePage(p as Page)} />}
 
         {page === 'invoices' && business && <InvoicesPanel business={business} customers={customers} currency={business.currency} canManageFinancials={user.teamRole !== 'MEMBER'} onOpenQuotes={openApprovedQuotes} />}
 
-        {page === 'reports' && business && <ReportsPanel />}
+        {page === 'reports' && business && <ReportsPanel onNavigate={(p) => changePage(p as Page)} />}
 
         {page === 'team' && business && <TeamPanel business={business} />}
 

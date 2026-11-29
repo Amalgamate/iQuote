@@ -36,7 +36,9 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
     if (response.status === 402 && data?.code === 'SUBSCRIPTION_PAYMENT_REQUIRED' && onSubscriptionPaymentRequired) {
       onSubscriptionPaymentRequired()
     }
-    throw new Error(data?.message ?? 'Something went wrong.')
+    const apiErr = new Error(data?.message ?? 'Something went wrong.');
+    (apiErr as Error & { code?: string }).code = data?.code;
+    throw apiErr
   }
 
   return data as T

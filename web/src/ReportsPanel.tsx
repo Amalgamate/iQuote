@@ -8,10 +8,11 @@ type ReportData = {
   jobProfitability: Array<{ id: string; title: string; currency: string; estimated: number; actualCosts: number; invoiced: number; collected: number; margin: number | null }>
 }
 
-export default function ReportsPanel() {
+export default function ReportsPanel({ onNavigate }: { onNavigate?: (page: string) => void }) {
   const [data, setData] = useState<ReportData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [planGate, setPlanGate] = useState('')
 
   useEffect(() => {
     void loadReports()
@@ -24,7 +25,11 @@ export default function ReportsPanel() {
       const response = await apiRequest<ReportData>('/api/reports')
       setData(response)
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to load reports.')
+      if ((requestError as { code?: string }).code === 'PLAN_FEATURE_UNAVAILABLE') {
+        setPlanGate(requestError instanceof Error ? requestError.message : 'Reports are not available on your current plan.')
+      } else {
+        setError(requestError instanceof Error ? requestError.message : 'Unable to load reports.')
+      }
     } finally {
       setLoading(false)
     }
@@ -34,6 +39,15 @@ export default function ReportsPanel() {
     return (
       <section className="workspace-content">
         <div className="panel-empty"><p>Loading reports…</p></div>
+      </section>
+    )
+  }
+
+  if (planGate) {
+    return (
+      <section className="workspace-content">
+        <div className="list-toolbar"><div><p className="workspace-eyebrow">Money &amp; insights</p><h2>Reports</h2></div></div>
+        <div className="workspace-alert" role="alert"><span className="plan-badge">Growth</span><span>{planGate}</span><a href="#settings" onClick={(e) => { e.preventDefault(); onNavigate?.('settings') }} className="btn btn-sm">Upgrade your plan</a></div>
       </section>
     )
   }
