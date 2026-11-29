@@ -115,6 +115,7 @@ model Organisation {
   invitations         TeamInvitation[]
   notifications       Notification[]
   quoteMessages       QuoteMessage[]
+  suppliers           Supplier[]
 
   @@index([status, archivedAt])
 }
@@ -233,6 +234,20 @@ model ServiceItem {
   defaultTaxRate Decimal?     @db.Decimal(5, 2)
   active         Boolean      @default(true)
   isStarter      Boolean      @default(false)
+  sku            String?
+  isbn           String?
+  publisher      String?
+  subcategory    String?
+  supplierName   String?
+  supplierSku    String?
+  costPrice      Decimal?     @db.Decimal(14, 2)
+  imageUrl       String?
+  gradeLevel     String?
+  variant        String?
+  barcode        String?
+  trackStock     Boolean      @default(false)
+  stockQty       Int?
+  reorderLevel   Int?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
@@ -817,4 +832,23 @@ model TeamInvitation {
 
   @@unique([organisationId, email])
   @@index([organisationId, email])
+}
+
+model Supplier {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  name           String
+  contactName    String?
+  email          String?
+  phone          String?
+  address        String?
+  website        String?
+  notes          String?
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([organisationId, name])
+  @@index([organisationId, active])
 }

@@ -2367,7 +2367,7 @@ app.get('/api/service-items', requireAuth, async (req, res) => {
   if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
   await ensureIndustryDefaults(organisationId)
   const items = await prisma.serviceItem.findMany({ where: { organisationId, active: true }, orderBy: [{ category: 'asc' }, { name: 'asc' }] })
-  res.json({ items: items.map((item) => ({ ...item, defaultPrice: Number(item.defaultPrice), defaultTaxRate: item.defaultTaxRate === null ? null : Number(item.defaultTaxRate) })) })
+  res.json({ items: items.map((item) => ({ ...item, defaultPrice: Number(item.defaultPrice), defaultTaxRate: item.defaultTaxRate === null ? null : Number(item.defaultTaxRate), costPrice: item.costPrice === null ? null : Number(item.costPrice) })) })
 })
 
 app.post('/api/service-items', requireAuth, async (req, res) => {
@@ -2383,12 +2383,29 @@ app.post('/api/service-items', requireAuth, async (req, res) => {
   const defaultPrice = Number(req.body?.defaultPrice ?? 0)
   const rawTaxRate = req.body?.defaultTaxRate
   const defaultTaxRate = rawTaxRate === '' || rawTaxRate === null || rawTaxRate === undefined ? null : Number(rawTaxRate)
+  const sku = req.body?.sku ? String(req.body.sku).trim() || null : null
+  const isbn = req.body?.isbn ? String(req.body.isbn).trim() || null : null
+  const publisher = req.body?.publisher ? String(req.body.publisher).trim() || null : null
+  const subcategory = req.body?.subcategory ? String(req.body.subcategory).trim() || null : null
+  const supplierName = req.body?.supplierName ? String(req.body.supplierName).trim() || null : null
+  const supplierSku = req.body?.supplierSku ? String(req.body.supplierSku).trim() || null : null
+  const costPrice = req.body?.costPrice !== undefined && req.body.costPrice !== null && req.body.costPrice !== '' ? Number(req.body.costPrice) : null
+  const imageUrl = req.body?.imageUrl ? String(req.body.imageUrl).trim() || null : null
+  const gradeLevel = req.body?.gradeLevel ? String(req.body.gradeLevel).trim() || null : null
+  const variant = req.body?.variant ? String(req.body.variant).trim() || null : null
+  const barcode = req.body?.barcode ? String(req.body.barcode).trim() || null : null
+  const trackStock = req.body?.trackStock === true
+  const stockQty = req.body?.stockQty !== undefined && req.body.stockQty !== null && req.body.stockQty !== '' ? Number(req.body.stockQty) : null
+  const reorderLevel = req.body?.reorderLevel !== undefined && req.body.reorderLevel !== null && req.body.reorderLevel !== '' ? Number(req.body.reorderLevel) : null
   if (!name || !['SERVICE', 'PRODUCT'].includes(kind)) return res.status(400).json({ message: 'Enter a valid name and service or product type.' })
   if (!Number.isFinite(defaultPrice) || defaultPrice < 0) return res.status(400).json({ message: 'Enter a valid non-negative price.' })
   if (defaultTaxRate !== null && (!Number.isFinite(defaultTaxRate) || defaultTaxRate < 0 || defaultTaxRate > 100)) return res.status(400).json({ message: 'Tax rate must be between 0 and 100.' })
+  if (costPrice !== null && (!Number.isFinite(costPrice) || costPrice < 0)) return res.status(400).json({ message: 'Cost price must be a valid non-negative number.' })
+  if (stockQty !== null && (!Number.isFinite(stockQty) || stockQty < 0 || !Number.isInteger(stockQty))) return res.status(400).json({ message: 'Stock quantity must be a valid non-negative integer.' })
+  if (reorderLevel !== null && (!Number.isFinite(reorderLevel) || reorderLevel < 0 || !Number.isInteger(reorderLevel))) return res.status(400).json({ message: 'Reorder level must be a valid non-negative integer.' })
   try {
-    const item = await prisma.serviceItem.create({ data: { organisationId, name, category, kind, description, unit, defaultPrice, defaultTaxRate, isStarter: false } })
-    res.status(201).json({ item: { ...item, defaultPrice: Number(item.defaultPrice), defaultTaxRate: item.defaultTaxRate === null ? null : Number(item.defaultTaxRate) } })
+    const item = await prisma.serviceItem.create({ data: { organisationId, name, category, kind, description, unit, defaultPrice, defaultTaxRate, sku, isbn, publisher, subcategory, supplierName, supplierSku, costPrice, imageUrl, gradeLevel, variant, barcode, trackStock, stockQty, reorderLevel, isStarter: false } })
+    res.status(201).json({ item: { ...item, defaultPrice: Number(item.defaultPrice), defaultTaxRate: item.defaultTaxRate === null ? null : Number(item.defaultTaxRate), costPrice: item.costPrice === null ? null : Number(item.costPrice) } })
   } catch {
     res.status(409).json({ message: 'A service or product with that name already exists in this category.' })
   }
@@ -2410,12 +2427,29 @@ app.put('/api/service-items/:id', requireAuth, async (req, res) => {
   const defaultPrice = Number(req.body?.defaultPrice ?? 0)
   const rawTaxRate = req.body?.defaultTaxRate
   const defaultTaxRate = rawTaxRate === '' || rawTaxRate === null || rawTaxRate === undefined ? null : Number(rawTaxRate)
+  const sku = req.body?.sku ? String(req.body.sku).trim() || null : null
+  const isbn = req.body?.isbn ? String(req.body.isbn).trim() || null : null
+  const publisher = req.body?.publisher ? String(req.body.publisher).trim() || null : null
+  const subcategory = req.body?.subcategory ? String(req.body.subcategory).trim() || null : null
+  const supplierName = req.body?.supplierName ? String(req.body.supplierName).trim() || null : null
+  const supplierSku = req.body?.supplierSku ? String(req.body.supplierSku).trim() || null : null
+  const costPrice = req.body?.costPrice !== undefined && req.body.costPrice !== null && req.body.costPrice !== '' ? Number(req.body.costPrice) : null
+  const imageUrl = req.body?.imageUrl ? String(req.body.imageUrl).trim() || null : null
+  const gradeLevel = req.body?.gradeLevel ? String(req.body.gradeLevel).trim() || null : null
+  const variant = req.body?.variant ? String(req.body.variant).trim() || null : null
+  const barcode = req.body?.barcode ? String(req.body.barcode).trim() || null : null
+  const trackStock = req.body?.trackStock === true
+  const stockQty = req.body?.stockQty !== undefined && req.body.stockQty !== null && req.body.stockQty !== '' ? Number(req.body.stockQty) : null
+  const reorderLevel = req.body?.reorderLevel !== undefined && req.body.reorderLevel !== null && req.body.reorderLevel !== '' ? Number(req.body.reorderLevel) : null
   if (!name || !category || !['SERVICE', 'PRODUCT'].includes(kind)) return res.status(400).json({ message: 'Enter a name, category, and valid service or product type.' })
   if (!Number.isFinite(defaultPrice) || defaultPrice < 0) return res.status(400).json({ message: 'Enter a valid non-negative price.' })
   if (defaultTaxRate !== null && (!Number.isFinite(defaultTaxRate) || defaultTaxRate < 0 || defaultTaxRate > 100)) return res.status(400).json({ message: 'Tax rate must be between 0 and 100.' })
+  if (costPrice !== null && (!Number.isFinite(costPrice) || costPrice < 0)) return res.status(400).json({ message: 'Cost price must be a valid non-negative number.' })
+  if (stockQty !== null && (!Number.isFinite(stockQty) || stockQty < 0 || !Number.isInteger(stockQty))) return res.status(400).json({ message: 'Stock quantity must be a valid non-negative integer.' })
+  if (reorderLevel !== null && (!Number.isFinite(reorderLevel) || reorderLevel < 0 || !Number.isInteger(reorderLevel))) return res.status(400).json({ message: 'Reorder level must be a valid non-negative integer.' })
   try {
-    const item = await prisma.serviceItem.update({ where: { id: itemId }, data: { name, category, kind, description, unit, defaultPrice, defaultTaxRate, isStarter: existing.isStarter } })
-    res.json({ item: { ...item, defaultPrice: Number(item.defaultPrice), defaultTaxRate: item.defaultTaxRate === null ? null : Number(item.defaultTaxRate) } })
+    const item = await prisma.serviceItem.update({ where: { id: itemId }, data: { name, category, kind, description, unit, defaultPrice, defaultTaxRate, sku, isbn, publisher, subcategory, supplierName, supplierSku, costPrice, imageUrl, gradeLevel, variant, barcode, trackStock, stockQty, reorderLevel, isStarter: existing.isStarter } })
+    res.json({ item: { ...item, defaultPrice: Number(item.defaultPrice), defaultTaxRate: item.defaultTaxRate === null ? null : Number(item.defaultTaxRate), costPrice: item.costPrice === null ? null : Number(item.costPrice) } })
   } catch {
     res.status(409).json({ message: 'A service or product with that name already exists in this category.' })
   }

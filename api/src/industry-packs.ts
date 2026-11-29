@@ -4,6 +4,18 @@ export type StarterServiceItem = {
   kind: 'SERVICE' | 'PRODUCT'
   description: string
   unit: string
+  sku?: string
+  isbn?: string
+  publisher?: string
+  subcategory?: string
+  supplierName?: string
+  supplierSku?: string
+  costPrice?: number
+  imageUrl?: string
+  gradeLevel?: string
+  variant?: string
+  barcode?: string
+  defaultPrice?: number
 }
 
 export type StarterQuoteTemplate = {
@@ -96,6 +108,263 @@ const packs: Record<string, IndustryPack> = {
       { name: 'Product and delivery', description: 'Quote products, delivery, and installation.', workflow: 'PRODUCT_DELIVERY', lineItems: [{ description: 'Product', unit: 'item' }, { description: 'Delivery', unit: 'trip' }, { description: 'Installation', unit: 'hour' }], defaultNotes: 'Confirm product selection, quantity, and delivery address.', defaultTerms: commonTerms },
     ],
   },
+  bookshop: {
+    services: [
+      // Textbooks - Grade 1
+      { name: 'Oxford Primary Science Grade 1', category: 'Textbooks', subcategory: 'Grade 1', kind: 'PRODUCT', description: 'Oxford Primary Science textbook for Grade 1', unit: 'book', publisher: 'Oxford', gradeLevel: 'Grade 1', defaultPrice: 450 },
+      { name: 'KLB Primary Mathematics Grade 1', category: 'Textbooks', subcategory: 'Grade 1', kind: 'PRODUCT', description: 'KLB Primary Mathematics textbook for Grade 1', unit: 'book', publisher: 'KLB', gradeLevel: 'Grade 1', defaultPrice: 380 },
+      { name: 'KLB Primary English Grade 1', category: 'Textbooks', subcategory: 'Grade 1', kind: 'PRODUCT', description: 'KLB Primary English textbook for Grade 1', unit: 'book', publisher: 'KLB', gradeLevel: 'Grade 1', defaultPrice: 350 },
+      { name: 'Longhorn Kiswahili Darasa la 1', category: 'Textbooks', subcategory: 'Grade 1', kind: 'PRODUCT', description: 'Longhorn Kiswahili textbook for Grade 1', unit: 'book', publisher: 'Longhorn', gradeLevel: 'Grade 1', defaultPrice: 320 },
+      
+      // Textbooks - Grade 2
+      { name: 'Oxford Primary Science Grade 2', category: 'Textbooks', subcategory: 'Grade 2', kind: 'PRODUCT', description: 'Oxford Primary Science textbook for Grade 2', unit: 'book', publisher: 'Oxford', gradeLevel: 'Grade 2', defaultPrice: 450 },
+      { name: 'KLB Primary Mathematics Grade 2', category: 'Textbooks', subcategory: 'Grade 2', kind: 'PRODUCT', description: 'KLB Primary Mathematics textbook for Grade 2', unit: 'book', publisher: 'KLB', gradeLevel: 'Grade 2', defaultPrice: 380 },
+      { name: 'KLB Primary English Grade 2', category: 'Textbooks', subcategory: 'Grade 2', kind: 'PRODUCT', description: 'KLB Primary English textbook for Grade 2', unit: 'book', publisher: 'KLB', gradeLevel: 'Grade 2', defaultPrice: 350 },
+      { name: 'Spotlight Social Studies Grade 2', category: 'Textbooks', subcategory: 'Grade 2', kind: 'PRODUCT', description: 'Spotlight Social Studies textbook for Grade 2', unit: 'book', publisher: 'Spotlight', gradeLevel: 'Grade 2', defaultPrice: 400 },
+      
+      // Textbooks - Grade 3
+      { name: 'Oxford Primary Science Grade 3', category: 'Textbooks', subcategory: 'Grade 3', kind: 'PRODUCT', description: 'Oxford Primary Science textbook for Grade 3', unit: 'book', publisher: 'Oxford', gradeLevel: 'Grade 3', defaultPrice: 480 },
+      { name: 'KLB Primary Mathematics Grade 3', category: 'Textbooks', subcategory: 'Grade 3', kind: 'PRODUCT', description: 'KLB Primary Mathematics textbook for Grade 3', unit: 'book', publisher: 'KLB', gradeLevel: 'Grade 3', defaultPrice: 400 },
+      { name: 'KLB Primary English Grade 3', category: 'Textbooks', subcategory: 'Grade 3', kind: 'PRODUCT', description: 'KLB Primary English textbook for Grade 3', unit: 'book', publisher: 'KLB', gradeLevel: 'Grade 3', defaultPrice: 370 },
+      { name: 'Longhorn Kiswahili Darasa la 3', category: 'Textbooks', subcategory: 'Grade 3', kind: 'PRODUCT', description: 'Longhorn Kiswahili textbook for Grade 3', unit: 'book', publisher: 'Longhorn', gradeLevel: 'Grade 3', defaultPrice: 350 },
+      { name: 'KLB Primary CRE Grade 3', category: 'Textbooks', subcategory: 'Grade 3', kind: 'PRODUCT', description: 'KLB Christian Religious Education for Grade 3', unit: 'book', publisher: 'KLB', gradeLevel: 'Grade 3', defaultPrice: 320 },
+      
+      // Textbooks - Grade 4
+      { name: 'Oxford Primary Science Grade 4', category: 'Textbooks', subcategory: 'Grade 4', kind: 'PRODUCT', description: 'Oxford Primary Science textbook for Grade 4', unit: 'book', publisher: 'Oxford', gradeLevel: 'Grade 4', defaultPrice: 500 },
+      { name: 'KLB Primary Mathematics Grade 4', category: 'Textbooks', subcategory: 'Grade 4', kind: 'PRODUCT', description: 'KLB Primary Mathematics textbook for Grade 4', unit: 'book', publisher: 'KLB', gradeLevel: 'Grade 4', defaultPrice: 420 },
+      { name: 'KLB Primary English Grade 4', category: 'Textbooks', subcategory: 'Grade 4', kind: 'PRODUCT', description: 'KLB Primary English textbook for Grade 4', unit: 'book', publisher: 'KLB', gradeLevel: 'Grade 4', defaultPrice: 390 },
+      { name: 'Spotlight Social Studies Grade 4', category: 'Textbooks', subcategory: 'Grade 4', kind: 'PRODUCT', description: 'Spotlight Social Studies textbook for Grade 4', unit: 'book', publisher: 'Spotlight', gradeLevel: 'Grade 4', defaultPrice: 420 },
+      
+      // Textbooks - Grade 5
+      { name: 'Oxford Primary Science Grade 5', category: 'Textbooks', subcategory: 'Grade 5', kind: 'PRODUCT', description: 'Oxford Primary Science textbook for Grade 5', unit: 'book', publisher: 'Oxford', gradeLevel: 'Grade 5', defaultPrice: 520 },
+      { name: 'KLB Primary Mathematics Grade 5', category: 'Textbooks', subcategory: 'Grade 5', kind: 'PRODUCT', description: 'KLB Primary Mathematics textbook for Grade 5', unit: 'book', publisher: 'KLB', gradeLevel: 'Grade 5', defaultPrice: 440 },
+      { name: 'KLB Primary English Grade 5', category: 'Textbooks', subcategory: 'Grade 5', kind: 'PRODUCT', description: 'KLB Primary English textbook for Grade 5', unit: 'book', publisher: 'KLB', gradeLevel: 'Grade 5', defaultPrice: 410 },
+      { name: 'Longhorn Kiswahili Darasa la 5', category: 'Textbooks', subcategory: 'Grade 5', kind: 'PRODUCT', description: 'Longhorn Kiswahili textbook for Grade 5', unit: 'book', publisher: 'Longhorn', gradeLevel: 'Grade 5', defaultPrice: 380 },
+      
+      // Textbooks - Grade 6
+      { name: 'Oxford Primary Science Grade 6', category: 'Textbooks', subcategory: 'Grade 6', kind: 'PRODUCT', description: 'Oxford Primary Science textbook for Grade 6', unit: 'book', publisher: 'Oxford', gradeLevel: 'Grade 6', defaultPrice: 540 },
+      { name: 'KLB Primary Mathematics Grade 6', category: 'Textbooks', subcategory: 'Grade 6', kind: 'PRODUCT', description: 'KLB Primary Mathematics textbook for Grade 6', unit: 'book', publisher: 'KLB', gradeLevel: 'Grade 6', defaultPrice: 460 },
+      { name: 'KLB Primary English Grade 6', category: 'Textbooks', subcategory: 'Grade 6', kind: 'PRODUCT', description: 'KLB Primary English textbook for Grade 6', unit: 'book', publisher: 'KLB', gradeLevel: 'Grade 6', defaultPrice: 430 },
+      { name: 'KLB Primary CRE Grade 6', category: 'Textbooks', subcategory: 'Grade 6', kind: 'PRODUCT', description: 'KLB Christian Religious Education for Grade 6', unit: 'book', publisher: 'KLB', gradeLevel: 'Grade 6', defaultPrice: 350 },
+      
+      // Textbooks - Grade 7
+      { name: 'Oxford Science Junior Secondary Grade 7', category: 'Textbooks', subcategory: 'Grade 7', kind: 'PRODUCT', description: 'Oxford Science textbook for Grade 7', unit: 'book', publisher: 'Oxford', gradeLevel: 'Grade 7', defaultPrice: 580 },
+      { name: 'KLB Mathematics Grade 7', category: 'Textbooks', subcategory: 'Grade 7', kind: 'PRODUCT', description: 'KLB Mathematics textbook for Grade 7', unit: 'book', publisher: 'KLB', gradeLevel: 'Grade 7', defaultPrice: 500 },
+      { name: 'KLB English Grade 7', category: 'Textbooks', subcategory: 'Grade 7', kind: 'PRODUCT', description: 'KLB English textbook for Grade 7', unit: 'book', publisher: 'KLB', gradeLevel: 'Grade 7', defaultPrice: 460 },
+      { name: 'Spotlight Social Studies Grade 7', category: 'Textbooks', subcategory: 'Grade 7', kind: 'PRODUCT', description: 'Spotlight Social Studies textbook for Grade 7', unit: 'book', publisher: 'Spotlight', gradeLevel: 'Grade 7', defaultPrice: 480 },
+      { name: 'Longhorn Kiswahili Darasa la 7', category: 'Textbooks', subcategory: 'Grade 7', kind: 'PRODUCT', description: 'Longhorn Kiswahili textbook for Grade 7', unit: 'book', publisher: 'Longhorn', gradeLevel: 'Grade 7', defaultPrice: 420 },
+      
+      // Textbooks - Grade 8
+      { name: 'Oxford Science Junior Secondary Grade 8', category: 'Textbooks', subcategory: 'Grade 8', kind: 'PRODUCT', description: 'Oxford Science textbook for Grade 8', unit: 'book', publisher: 'Oxford', gradeLevel: 'Grade 8', defaultPrice: 600 },
+      { name: 'KLB Mathematics Grade 8', category: 'Textbooks', subcategory: 'Grade 8', kind: 'PRODUCT', description: 'KLB Mathematics textbook for Grade 8', unit: 'book', publisher: 'KLB', gradeLevel: 'Grade 8', defaultPrice: 520 },
+      { name: 'KLB English Grade 8', category: 'Textbooks', subcategory: 'Grade 8', kind: 'PRODUCT', description: 'KLB English textbook for Grade 8', unit: 'book', publisher: 'KLB', gradeLevel: 'Grade 8', defaultPrice: 480 },
+      { name: 'KLB CRE Grade 8', category: 'Textbooks', subcategory: 'Grade 8', kind: 'PRODUCT', description: 'KLB Christian Religious Education for Grade 8', unit: 'book', publisher: 'KLB', gradeLevel: 'Grade 8', defaultPrice: 370 },
+      
+      // Stationery
+      { name: 'Mathematical set', category: 'Stationery', kind: 'PRODUCT', description: 'Complete mathematical instrument set', unit: 'set', defaultPrice: 180 },
+      { name: '30cm wooden ruler', category: 'Stationery', kind: 'PRODUCT', description: '30cm wooden ruler for school use', unit: 'piece', defaultPrice: 25 },
+      { name: 'HB pencils pack of 10', category: 'Stationery', kind: 'PRODUCT', description: 'Pack of 10 HB pencils', unit: 'pack', defaultPrice: 85 },
+      { name: 'Blue biro pens pack of 5', category: 'Stationery', kind: 'PRODUCT', description: 'Pack of 5 blue ballpoint pens', unit: 'pack', defaultPrice: 60 },
+      { name: 'A4 exercise book 100 pages', category: 'Stationery', kind: 'PRODUCT', description: 'A4 exercise book with 100 pages', unit: 'book', defaultPrice: 55 },
+      { name: 'A5 exercise book 60 pages', category: 'Stationery', kind: 'PRODUCT', description: 'A5 exercise book with 60 pages', unit: 'book', defaultPrice: 35 },
+      { name: 'Graph book A4', category: 'Stationery', kind: 'PRODUCT', description: 'A4 graph book for mathematics', unit: 'book', defaultPrice: 65 },
+      { name: 'Drawing book A4', category: 'Stationery', kind: 'PRODUCT', description: 'A4 drawing book for art', unit: 'book', defaultPrice: 55 },
+      { name: 'Crayons box of 24', category: 'Stationery', kind: 'PRODUCT', description: 'Box of 24 coloured crayons', unit: 'box', defaultPrice: 120 },
+      { name: 'Colour pencils box of 12', category: 'Stationery', kind: 'PRODUCT', description: 'Box of 12 coloured pencils', unit: 'box', defaultPrice: 95 },
+      { name: 'Scissors (school)', category: 'Stationery', kind: 'PRODUCT', description: 'School scissors for safe use', unit: 'piece', defaultPrice: 65 },
+      { name: 'Glue stick', category: 'Stationery', kind: 'PRODUCT', description: 'Glue stick for school projects', unit: 'piece', defaultPrice: 45 },
+      { name: 'Protractor', category: 'Stationery', kind: 'PRODUCT', description: 'Protractor for geometry', unit: 'piece', defaultPrice: 40 },
+      { name: 'Compass set', category: 'Stationery', kind: 'PRODUCT', description: 'Compass set for geometry', unit: 'set', defaultPrice: 90 },
+      { name: 'Eraser 2-pack', category: 'Stationery', kind: 'PRODUCT', description: 'Pack of 2 erasers', unit: 'pack', defaultPrice: 20 },
+      { name: 'Pencil sharpener', category: 'Stationery', kind: 'PRODUCT', description: 'Pencil sharpener', unit: 'piece', defaultPrice: 20 },
+      
+      // School Supplies
+      { name: 'School backpack', category: 'School Supplies', kind: 'PRODUCT', description: 'Durable school backpack', unit: 'piece', defaultPrice: 1200 },
+      { name: 'Clear book file folder A4', category: 'School Supplies', kind: 'PRODUCT', description: 'A4 clear book file folder', unit: 'piece', defaultPrice: 95 },
+      { name: 'Scientific calculator Casio FX-82ES', category: 'School Supplies', kind: 'PRODUCT', description: 'Casio FX-82ES scientific calculator', unit: 'piece', defaultPrice: 1850 },
+      { name: 'Geometry set', category: 'School Supplies', kind: 'PRODUCT', description: 'Complete geometry set', unit: 'set', defaultPrice: 220 },
+      { name: 'Plastic ruler set 30cm + 15cm', category: 'School Supplies', kind: 'PRODUCT', description: 'Set of plastic rulers 30cm and 15cm', unit: 'set', defaultPrice: 45 },
+      
+      // Reference Books
+      { name: 'Oxford English Dictionary Primary', category: 'Reference Books', kind: 'PRODUCT', description: 'Oxford English Dictionary for primary schools', unit: 'book', publisher: 'Oxford', defaultPrice: 650 },
+      { name: 'Kiswahili-English Dictionary', category: 'Reference Books', kind: 'PRODUCT', description: 'Kiswahili to English dictionary', unit: 'book', publisher: 'KLB', defaultPrice: 580 },
+      { name: 'Kenya Primary Atlas', category: 'Reference Books', kind: 'PRODUCT', description: 'Atlas for primary schools in Kenya', unit: 'book', publisher: 'Oxford', defaultPrice: 720 },
+      { name: 'Concise Thesaurus', category: 'Reference Books', kind: 'PRODUCT', description: 'Concise thesaurus for students', unit: 'book', publisher: 'Oxford', defaultPrice: 500 },
+      
+      // Supplementary Reading
+      { name: 'Storybook collection Grade 1-3', category: 'Supplementary Reading', kind: 'PRODUCT', description: 'Collection of storybooks for Grades 1-3', unit: 'set', defaultPrice: 280 },
+      { name: 'Holiday activity book', category: 'Supplementary Reading', kind: 'PRODUCT', description: 'Holiday activity book for primary students', unit: 'book', defaultPrice: 150 },
+      { name: 'Reading comprehension workbook', category: 'Supplementary Reading', kind: 'PRODUCT', description: 'Reading comprehension workbook', unit: 'book', defaultPrice: 220 },
+    ],
+    templates: [
+      { name: 'Textbook order', description: 'Quote textbooks and school supplies for a student.', workflow: 'PRODUCT_DELIVERY', lineItems: [{ description: 'Textbook', unit: 'book' }, { description: 'Exercise book', unit: 'book' }, { description: 'Stationery items', unit: 'item' }], defaultNotes: 'Confirm grade level and subject requirements.', defaultTerms: commonTerms },
+      { name: 'School supplies package', description: 'Complete school supplies package for a student.', workflow: 'PRODUCT_DELIVERY', lineItems: [{ description: 'School supplies', unit: 'item' }], defaultNotes: 'Package tailored to student grade level.', defaultTerms: commonTerms },
+    ],
+  },
+  hardware: {
+    services: [
+      { name: 'Cement 50kg bag', category: 'Building Materials', kind: 'PRODUCT', description: 'Cement in 50kg bags', unit: 'bag', defaultPrice: 750 },
+      { name: 'Iron sheets 3m gauge 28', category: 'Roofing Materials', kind: 'PRODUCT', description: 'Iron roofing sheets 3 metres gauge 28', unit: 'piece', defaultPrice: 850 },
+      { name: 'Steel reinforcement bars 12mm', category: 'Building Materials', kind: 'PRODUCT', description: 'Steel reinforcement bars 12mm diameter', unit: 'piece', defaultPrice: 1200 },
+      { name: 'PVC pipe 4-inch', category: 'Plumbing Fittings', kind: 'PRODUCT', description: 'PVC pipe 4-inch diameter', unit: 'metre', defaultPrice: 450 },
+      { name: 'Electrical cable 2.5mm twin', category: 'Electrical Fittings', kind: 'PRODUCT', description: 'Twin electrical cable 2.5mm', unit: 'metre', defaultPrice: 85 },
+      { name: 'Paint 20L emulsion white', category: 'Paint & Finishing', kind: 'PRODUCT', description: 'Emulsion paint 20 litre white', unit: 'bucket', defaultPrice: 2800 },
+      { name: 'Door lock set', category: 'Hardware & Tools', kind: 'PRODUCT', description: 'Standard door lock set', unit: 'set', defaultPrice: 950 },
+      { name: 'Hinges heavy duty pair', category: 'Hardware & Tools', kind: 'PRODUCT', description: 'Heavy duty door hinges, pair', unit: 'pair', defaultPrice: 320 },
+      { name: 'Nails 4-inch box', category: 'Hardware & Tools', kind: 'PRODUCT', description: 'Box of 4-inch nails', unit: 'box', defaultPrice: 450 },
+      { name: 'Timber 4x2 treated', category: 'Building Materials', kind: 'PRODUCT', description: 'Treated timber 4x2 inches', unit: 'piece', defaultPrice: 580 },
+      { name: 'Screws assorted pack', category: 'Hardware & Tools', kind: 'PRODUCT', description: 'Assorted screws pack', unit: 'pack', defaultPrice: 180 },
+      { name: 'Spade/jembe', category: 'Hardware & Tools', kind: 'PRODUCT', description: 'Garden spade or jembe', unit: 'piece', defaultPrice: 650 },
+      { name: 'Wheelbarrow standard', category: 'Hardware & Tools', kind: 'PRODUCT', description: 'Standard wheelbarrow', unit: 'piece', defaultPrice: 4500 },
+      { name: 'Padlock heavy duty', category: 'Hardware & Tools', kind: 'PRODUCT', description: 'Heavy duty padlock', unit: 'piece', defaultPrice: 420 },
+    ],
+    templates: [
+      { name: 'Hardware supplies', description: 'Quote building materials and hardware.', workflow: 'PRODUCT_DELIVERY', lineItems: [{ description: 'Building materials', unit: 'item' }, { description: 'Hardware items', unit: 'item' }], defaultNotes: 'Confirm quantities and delivery location.', defaultTerms: commonTerms },
+    ],
+  },
+  pharmacy: {
+    services: [
+      { name: 'Paracetamol 500mg tablets', category: 'OTC Medicines', kind: 'PRODUCT', description: 'Paracetamol 500mg pain relief tablets', unit: 'pack', defaultPrice: 50 },
+      { name: 'Ibuprofen 400mg tablets', category: 'OTC Medicines', kind: 'PRODUCT', description: 'Ibuprofen 400mg anti-inflammatory tablets', unit: 'pack', defaultPrice: 80 },
+      { name: 'Cough syrup 100ml', category: 'OTC Medicines', kind: 'PRODUCT', description: 'Cough syrup 100ml bottle', unit: 'bottle', defaultPrice: 180 },
+      { name: 'Antibiotic ointment', category: 'First Aid', kind: 'PRODUCT', description: 'Topical antibiotic ointment', unit: 'tube', defaultPrice: 120 },
+      { name: 'Bandages assorted pack', category: 'First Aid', kind: 'PRODUCT', description: 'Assorted bandages pack', unit: 'pack', defaultPrice: 150 },
+      { name: 'Digital thermometer', category: 'Health Products', kind: 'PRODUCT', description: 'Digital clinical thermometer', unit: 'piece', defaultPrice: 450 },
+      { name: 'Blood pressure monitor', category: 'Health Products', kind: 'PRODUCT', description: 'Digital blood pressure monitor', unit: 'piece', defaultPrice: 2800 },
+      { name: 'Multivitamins bottle', category: 'Health Products', kind: 'PRODUCT', description: 'Multivitamin supplement bottle', unit: 'bottle', defaultPrice: 650 },
+      { name: 'Hand sanitizer 500ml', category: 'Personal Care', kind: 'PRODUCT', description: 'Hand sanitizer 500ml bottle', unit: 'bottle', defaultPrice: 280 },
+      { name: 'Face masks box of 50', category: 'Personal Care', kind: 'PRODUCT', description: 'Disposable face masks box of 50', unit: 'box', defaultPrice: 450 },
+      { name: 'Antiseptic liquid 500ml', category: 'First Aid', kind: 'PRODUCT', description: 'Antiseptic liquid 500ml', unit: 'bottle', defaultPrice: 320 },
+      { name: 'Pain relief gel', category: 'OTC Medicines', kind: 'PRODUCT', description: 'Topical pain relief gel', unit: 'tube', defaultPrice: 380 },
+    ],
+    templates: [
+      { name: 'Health supplies order', description: 'Quote medicines and health products.', workflow: 'PRODUCT_DELIVERY', lineItems: [{ description: 'Medicine', unit: 'item' }, { description: 'Health product', unit: 'item' }], defaultNotes: 'Confirm product availability and prescription requirements.', defaultTerms: commonTerms },
+    ],
+  },
+  restaurant: {
+    services: [
+      { name: 'Breakfast special', category: 'Food & Beverages', kind: 'PRODUCT', description: 'Full breakfast meal', unit: 'plate', defaultPrice: 350 },
+      { name: 'Lunch meal', category: 'Food & Beverages', kind: 'PRODUCT', description: 'Standard lunch meal', unit: 'plate', defaultPrice: 450 },
+      { name: 'Dinner meal', category: 'Food & Beverages', kind: 'PRODUCT', description: 'Dinner meal', unit: 'plate', defaultPrice: 550 },
+      { name: 'Soft drinks', category: 'Food & Beverages', kind: 'PRODUCT', description: 'Assorted soft drinks', unit: 'bottle', defaultPrice: 100 },
+      { name: 'Fresh juice', category: 'Food & Beverages', kind: 'PRODUCT', description: 'Fresh fruit juice', unit: 'glass', defaultPrice: 150 },
+      { name: 'Catering buffet per person', category: 'Catering Packages', kind: 'SERVICE', description: 'Buffet catering per person', unit: 'person', defaultPrice: 850 },
+      { name: 'Event catering setup', category: 'Catering Packages', kind: 'SERVICE', description: 'Event catering setup and service', unit: 'event', defaultPrice: 5000 },
+      { name: 'Packed lunch box', category: 'Catering Packages', kind: 'PRODUCT', description: 'Individual packed lunch box', unit: 'box', defaultPrice: 380 },
+      { name: 'Birthday cake', category: 'Bakery', kind: 'PRODUCT', description: 'Custom birthday cake', unit: 'cake', defaultPrice: 2500 },
+      { name: 'Pastries assorted', category: 'Bakery', kind: 'PRODUCT', description: 'Assorted pastries', unit: 'piece', defaultPrice: 120 },
+      { name: 'Coffee/tea service', category: 'Food & Beverages', kind: 'SERVICE', description: 'Coffee or tea service per person', unit: 'person', defaultPrice: 80 },
+    ],
+    templates: [
+      { name: 'Event catering', description: 'Quote catering services for an event.', workflow: 'CATERING_EVENT', lineItems: [{ description: 'Catering buffet per person', unit: 'person' }, { description: 'Event catering setup', unit: 'event' }], defaultNotes: 'Confirm guest count and menu preferences.', defaultTerms: commonTerms },
+      { name: 'Daily meal order', description: 'Quote regular meal orders.', workflow: 'PRODUCT_DELIVERY', lineItems: [{ description: 'Meal', unit: 'plate' }, { description: 'Beverages', unit: 'bottle' }], defaultNotes: 'Confirm delivery time and location.', defaultTerms: commonTerms },
+    ],
+  },
+  auto_repair: {
+    services: [
+      { name: 'Vehicle inspection', category: 'Diagnostics', kind: 'SERVICE', description: 'Comprehensive vehicle inspection', unit: 'job', defaultPrice: 1500 },
+      { name: 'Engine diagnostics', category: 'Diagnostics', kind: 'SERVICE', description: 'Engine diagnostic scan and report', unit: 'job', defaultPrice: 2000 },
+      { name: 'Oil change', category: 'Labour', kind: 'SERVICE', description: 'Engine oil and filter change', unit: 'job', defaultPrice: 1200 },
+      { name: 'Brake service', category: 'Labour', kind: 'SERVICE', description: 'Brake system service and inspection', unit: 'job', defaultPrice: 2500 },
+      { name: 'Tyre replacement', category: 'Labour', kind: 'SERVICE', description: 'Tyre removal and replacement', unit: 'tyre', defaultPrice: 500 },
+      { name: 'Battery replacement', category: 'Labour', kind: 'SERVICE', description: 'Car battery replacement', unit: 'job', defaultPrice: 800 },
+      { name: 'Mechanic labour hourly', category: 'Labour', kind: 'SERVICE', description: 'Mechanic labour per hour', unit: 'hour', defaultPrice: 1500 },
+      { name: 'Engine oil 5L', category: 'Spare Parts', kind: 'PRODUCT', description: 'Engine oil 5 litre container', unit: 'bottle', defaultPrice: 2800 },
+      { name: 'Oil filter', category: 'Spare Parts', kind: 'PRODUCT', description: 'Engine oil filter', unit: 'piece', defaultPrice: 650 },
+      { name: 'Brake pads set', category: 'Spare Parts', kind: 'PRODUCT', description: 'Brake pads set', unit: 'set', defaultPrice: 3500 },
+      { name: 'Car battery', category: 'Spare Parts', kind: 'PRODUCT', description: 'Car battery', unit: 'piece', defaultPrice: 8500 },
+      { name: 'Coolant 1L', category: 'Consumables', kind: 'PRODUCT', description: 'Engine coolant 1 litre', unit: 'bottle', defaultPrice: 450 },
+    ],
+    templates: [
+      { name: 'Vehicle service', description: 'Quote vehicle service with parts and labour.', workflow: 'LABOUR_AND_MATERIALS', lineItems: [{ description: 'Inspection', unit: 'job' }, { description: 'Labour', unit: 'hour' }, { description: 'Parts', unit: 'item' }], defaultNotes: 'Parts availability confirmed after inspection.', defaultTerms: commonTerms },
+    ],
+  },
+  salon: {
+    services: [
+      { name: 'Haircut - mens', category: 'Hair Services', kind: 'SERVICE', description: 'Mens haircut and styling', unit: 'job', defaultPrice: 300 },
+      { name: 'Haircut - ladies', category: 'Hair Services', kind: 'SERVICE', description: 'Ladies haircut and styling', unit: 'job', defaultPrice: 500 },
+      { name: 'Hair braiding', category: 'Hair Services', kind: 'SERVICE', description: 'Hair braiding service', unit: 'job', defaultPrice: 1200 },
+      { name: 'Hair weaving', category: 'Hair Services', kind: 'SERVICE', description: 'Hair weaving service', unit: 'job', defaultPrice: 2500 },
+      { name: 'Hair colouring', category: 'Hair Services', kind: 'SERVICE', description: 'Hair colouring service', unit: 'job', defaultPrice: 2000 },
+      { name: 'Manicure', category: 'Beauty Services', kind: 'SERVICE', description: 'Manicure service', unit: 'job', defaultPrice: 500 },
+      { name: 'Pedicure', category: 'Beauty Services', kind: 'SERVICE', description: 'Pedicure service', unit: 'job', defaultPrice: 650 },
+      { name: 'Facial treatment', category: 'Beauty Services', kind: 'SERVICE', description: 'Facial treatment', unit: 'job', defaultPrice: 1500 },
+      { name: 'Makeup service', category: 'Beauty Services', kind: 'SERVICE', description: 'Professional makeup service', unit: 'job', defaultPrice: 2500 },
+      { name: 'Hair relaxer', category: 'Products', kind: 'PRODUCT', description: 'Hair relaxer product', unit: 'bottle', defaultPrice: 850 },
+      { name: 'Shampoo', category: 'Products', kind: 'PRODUCT', description: 'Professional shampoo', unit: 'bottle', defaultPrice: 650 },
+    ],
+    templates: [
+      { name: 'Salon service', description: 'Quote salon services and products.', workflow: 'SERVICE_ENGAGEMENT', lineItems: [{ description: 'Service', unit: 'job' }, { description: 'Products', unit: 'item' }], defaultNotes: 'Confirm service requirements and timing.', defaultTerms: commonTerms },
+    ],
+  },
+  tailoring: {
+    services: [
+      { name: 'Suit tailoring', category: 'Sewing Services', kind: 'SERVICE', description: 'Custom suit tailoring', unit: 'suit', defaultPrice: 5500 },
+      { name: 'Dress making', category: 'Sewing Services', kind: 'SERVICE', description: 'Custom dress making', unit: 'dress', defaultPrice: 3500 },
+      { name: 'Shirt tailoring', category: 'Sewing Services', kind: 'SERVICE', description: 'Custom shirt tailoring', unit: 'shirt', defaultPrice: 1800 },
+      { name: 'Trouser hemming', category: 'Alterations', kind: 'SERVICE', description: 'Trouser hemming service', unit: 'piece', defaultPrice: 250 },
+      { name: 'Garment repair', category: 'Alterations', kind: 'SERVICE', description: 'General garment repair', unit: 'job', defaultPrice: 400 },
+      { name: 'Zipper replacement', category: 'Alterations', kind: 'SERVICE', description: 'Zipper replacement service', unit: 'job', defaultPrice: 300 },
+      { name: 'Cotton fabric per metre', category: 'Fabrics', kind: 'PRODUCT', description: 'Cotton fabric', unit: 'metre', defaultPrice: 450 },
+      { name: 'Suiting fabric per metre', category: 'Fabrics', kind: 'PRODUCT', description: 'Suiting fabric', unit: 'metre', defaultPrice: 1200 },
+      { name: 'Lining fabric per metre', category: 'Fabrics', kind: 'PRODUCT', description: 'Lining fabric', unit: 'metre', defaultPrice: 280 },
+      { name: 'Buttons set', category: 'Accessories', kind: 'PRODUCT', description: 'Buttons set for garment', unit: 'set', defaultPrice: 120 },
+    ],
+    templates: [
+      { name: 'Custom tailoring', description: 'Quote custom tailoring with fabric.', workflow: 'LABOUR_AND_MATERIALS', lineItems: [{ description: 'Tailoring service', unit: 'piece' }, { description: 'Fabric', unit: 'metre' }, { description: 'Accessories', unit: 'item' }], defaultNotes: 'Measurements and fabric selection confirmed before work begins.', defaultTerms: commonTerms },
+    ],
+  },
+  printing: {
+    services: [
+      { name: 'Business cards 100 copies', category: 'Print Jobs', kind: 'PRODUCT', description: 'Business cards 100 copies', unit: 'set', defaultPrice: 850 },
+      { name: 'Flyers A5 500 copies', category: 'Print Jobs', kind: 'PRODUCT', description: 'A5 flyers 500 copies', unit: 'set', defaultPrice: 2500 },
+      { name: 'Posters A3 colour', category: 'Print Jobs', kind: 'PRODUCT', description: 'A3 colour posters', unit: 'piece', defaultPrice: 180 },
+      { name: 'Brochures A4 tri-fold', category: 'Print Jobs', kind: 'PRODUCT', description: 'A4 tri-fold brochures', unit: 'piece', defaultPrice: 85 },
+      { name: 'Banner printing per sqm', category: 'Print Jobs', kind: 'PRODUCT', description: 'Banner printing per square metre', unit: 'sqm', defaultPrice: 650 },
+      { name: 'Logo design', category: 'Design Services', kind: 'SERVICE', description: 'Professional logo design', unit: 'job', defaultPrice: 5000 },
+      { name: 'Brochure design', category: 'Design Services', kind: 'SERVICE', description: 'Brochure design service', unit: 'job', defaultPrice: 3500 },
+      { name: 'Lamination A4', category: 'Finishing', kind: 'SERVICE', description: 'A4 lamination', unit: 'page', defaultPrice: 50 },
+      { name: 'Binding spiral', category: 'Finishing', kind: 'SERVICE', description: 'Spiral binding service', unit: 'book', defaultPrice: 150 },
+      { name: 'Photocopying black & white', category: 'Print Jobs', kind: 'SERVICE', description: 'Black and white photocopying', unit: 'page', defaultPrice: 5 },
+    ],
+    templates: [
+      { name: 'Print order', description: 'Quote printing and finishing services.', workflow: 'PRODUCT_DELIVERY', lineItems: [{ description: 'Print job', unit: 'set' }, { description: 'Finishing', unit: 'job' }], defaultNotes: 'Confirm artwork files and quantities.', defaultTerms: commonTerms },
+    ],
+  },
+  events: {
+    services: [
+      { name: 'Venue rental', category: 'Venue', kind: 'SERVICE', description: 'Event venue rental', unit: 'day', defaultPrice: 25000 },
+      { name: 'Catering per person', category: 'Catering', kind: 'SERVICE', description: 'Event catering per person', unit: 'person', defaultPrice: 1200 },
+      { name: 'Event decor', category: 'Decor', kind: 'SERVICE', description: 'Event decoration service', unit: 'event', defaultPrice: 15000 },
+      { name: 'Photography service', category: 'Entertainment', kind: 'SERVICE', description: 'Event photography service', unit: 'event', defaultPrice: 12000 },
+      { name: 'DJ service', category: 'Entertainment', kind: 'SERVICE', description: 'DJ and sound system', unit: 'event', defaultPrice: 10000 },
+      { name: 'Master of ceremony', category: 'Entertainment', kind: 'SERVICE', description: 'MC service', unit: 'event', defaultPrice: 8000 },
+      { name: 'Event coordination', category: 'Coordination', kind: 'SERVICE', description: 'Full event coordination service', unit: 'event', defaultPrice: 20000 },
+      { name: 'Tent rental large', category: 'Equipment', kind: 'SERVICE', description: 'Large tent rental', unit: 'piece', defaultPrice: 8000 },
+      { name: 'Chairs rental per 100', category: 'Equipment', kind: 'SERVICE', description: 'Chair rental per 100 pieces', unit: 'set', defaultPrice: 3500 },
+      { name: 'Tables rental per 10', category: 'Equipment', kind: 'SERVICE', description: 'Table rental per 10 pieces', unit: 'set', defaultPrice: 2500 },
+    ],
+    templates: [
+      { name: 'Event package', description: 'Quote comprehensive event services.', workflow: 'PROJECT_SCOPE', lineItems: [{ description: 'Venue rental', unit: 'day' }, { description: 'Catering per person', unit: 'person' }, { description: 'Decor', unit: 'event' }, { description: 'Entertainment', unit: 'event' }], defaultNotes: 'Confirm guest count, date, and service requirements.', defaultTerms: commonTerms },
+    ],
+  },
+  photography: {
+    services: [
+      { name: 'Portrait session', category: 'Sessions', kind: 'SERVICE', description: 'Studio portrait session', unit: 'session', defaultPrice: 5000 },
+      { name: 'Wedding photography', category: 'Packages', kind: 'SERVICE', description: 'Full day wedding photography', unit: 'event', defaultPrice: 35000 },
+      { name: 'Event photography', category: 'Packages', kind: 'SERVICE', description: 'Event photography service', unit: 'event', defaultPrice: 15000 },
+      { name: 'Product photography', category: 'Sessions', kind: 'SERVICE', description: 'Product photography per item', unit: 'item', defaultPrice: 800 },
+      { name: 'Photo editing per image', category: 'Services', kind: 'SERVICE', description: 'Professional photo editing', unit: 'image', defaultPrice: 300 },
+      { name: 'Printed photo 8x10', category: 'Products', kind: 'PRODUCT', description: 'Printed photo 8x10 inches', unit: 'piece', defaultPrice: 450 },
+      { name: 'Photo album 20 pages', category: 'Products', kind: 'PRODUCT', description: 'Professional photo album 20 pages', unit: 'album', defaultPrice: 4500 },
+      { name: 'Digital photos USB', category: 'Products', kind: 'PRODUCT', description: 'Digital photos on USB drive', unit: 'set', defaultPrice: 1500 },
+      { name: 'Canvas print large', category: 'Products', kind: 'PRODUCT', description: 'Large canvas print', unit: 'piece', defaultPrice: 3500 },
+      { name: 'Passport photos 4 copies', category: 'Services', kind: 'SERVICE', description: 'Passport photos 4 copies', unit: 'set', defaultPrice: 250 },
+    ],
+    templates: [
+      { name: 'Photography package', description: 'Quote photography session and products.', workflow: 'SERVICE_ENGAGEMENT', lineItems: [{ description: 'Photography session', unit: 'session' }, { description: 'Photo editing', unit: 'image' }, { description: 'Products', unit: 'item' }], defaultNotes: 'Confirm session date, location, and deliverables.', defaultTerms: commonTerms },
+    ],
+  },
 }
 
 const generalPack: IndustryPack = {
@@ -119,5 +388,15 @@ export function getIndustryPack(businessType: string | null | undefined): Indust
   if (value.includes('clean')) return packs.cleaning
   if (value.includes('construction') || value.includes('contract')) return packs.construction
   if (value.includes('retail') || value.includes('product')) return packs.retail
+  if (value.includes('book') || value.includes('stationery') || value.includes('bookshop')) return packs.bookshop
+  if (value.includes('hardware') || value.includes('ironmonger')) return packs.hardware
+  if (value.includes('pharm') || value.includes('chemist') || value.includes('drug')) return packs.pharmacy
+  if (value.includes('restaurant') || value.includes('cater') || value.includes('food') || value.includes('cafe')) return packs.restaurant
+  if (value.includes('auto') || value.includes('garage') || value.includes('mechanic') || value.includes('car repair')) return packs.auto_repair
+  if (value.includes('salon') || value.includes('barber') || value.includes('beauty')) return packs.salon
+  if (value.includes('tailor') || value.includes('fashion') || value.includes('sew')) return packs.tailoring
+  if (value.includes('print')) return packs.printing
+  if (value.includes('event') || value.includes('wedding')) return packs.events
+  if (value.includes('photo')) return packs.photography
   return generalPack
 }
