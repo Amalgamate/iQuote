@@ -1327,3 +1327,16 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
   .product-updates-trigger b { position: absolute; top: -5px; right: -5px; }
   .product-updates-popover { position: fixed; top: 60px; right: 12px; }
 }
+
+/* Service catalogue list view — thumbnail, item cell, and meta badges */
+.catalogue-item-cell { display: flex; align-items: flex-start; gap: 10px; }
+.catalogue-thumb { display: block; width: 40px; height: 40px; object-fit: cover; border-radius: 4px; border: 1px solid #e7e5e4; flex-shrink: 0; }
+.catalogue-thumb-placeholder { background: #f0eeec; }
+.catalogue-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 2px 0 3px; }
+.catalogue-code { font-size: 10px; color: #78716c; font-family: monospace; padding: 1px 5px; background: #f5f5f4; border-radius: 3px; border: 1px solid #e7e5e4; }
+
+/* Service edit modal — wider to accommodate five sections */
+.service-modal { width: min(640px, 100%); max-height: 90vh; overflow-y: auto; }
+.service-modal .settings-section { border-top: 1px solid #f0eeec; padding-top: 14px; margin-top: 4px; }
+.service-modal .settings-section:first-child { border-top: 0; padding-top: 0; }
+.service-modal .settings-section h3 { font-size: 12px; font-weight: 650; color: #526158; margin: 0 0 10px; text-transform: uppercase; letter-spacing: 0.04em; }
