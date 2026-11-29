@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { apiRequest, formatMoney, assetUrl } from './api'
 import LogoUpload from './LogoUpload'
 import PublicQuote from './PublicQuote'
@@ -493,6 +493,11 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const [aiDraftLoading, setAiDraftLoading] = useState(false)
   const [aiDraftError, setAiDraftError] = useState('')
   const [aiDraftNeedsUpgrade, setAiDraftNeedsUpgrade] = useState(false)
+  const [documentUploading, setDocumentUploading] = useState(false)
+  const [documentWordCount, setDocumentWordCount] = useState<number | null>(null)
+  const [documentTruncated, setDocumentTruncated] = useState(false)
+  const [aiDraftFromUpload, setAiDraftFromUpload] = useState(false)
+  const documentFileInput = useRef<HTMLInputElement>(null)
   const editorRef = useRef<QuoteDraft | null>(null)
 
   useEffect(() => {
@@ -623,6 +628,46 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     setEditor((current) => current ? { ...current, ...patch } : current)
     setEditorDirty(true)
     setSaveState('')
+  }
+
+  const uploadDocumentForDraft = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    setAiDraftError('')
+    setAiDraftResult(null)
+    setAiDraftFromUpload(true)
+    setDocumentWordCount(null)
+    setDocumentTruncated(false)
+    if (file.size > 10 * 1024 * 1024) {
+      setAiDraftOpen(true)
+      setAiDraftError('This file is larger than 10 MB. Choose a smaller document.')
+      return
+    }
+    setDocumentUploading(true)
+    try {
+      const formData = new FormData()
+      formData.append('document', file)
+      const response = await apiRequest<{ extractedText: string; wordCount: number; truncated?: boolean }>('/api/quotes/document-draft', { method: 'POST', body: formData })
+      setAiDraftText(response.extractedText)
+      setDocumentWordCount(response.wordCount)
+      setDocumentTruncated(Boolean(response.truncated))
+      setAiDraftOpen(true)
+    } catch (requestError) {
+      const error = requestError as Error & { code?: string }
+      const messages: Record<string, string> = {
+        DOCUMENT_TOO_LARGE: 'This file is larger than 10 MB. Choose a smaller document.',
+        UNSUPPORTED_DOCUMENT_TYPE: 'Choose a JPEG, PNG, WebP, PDF, Excel, or CSV file.',
+        DOCUMENT_NOT_ENOUGH_TEXT: 'Could not extract enough text from document. Try a clearer image or a document with more detail.',
+        DOCUMENT_OCR_UNAVAILABLE: 'Document text extraction is not configured yet. Contact your administrator.',
+        DOCUMENT_EXTRACTION_FAILED: 'We could not read that document. Check that it is clear and try again.',
+        DOCUMENT_UPLOAD_LIMIT_REACHED: 'This workspace has used its 50 document uploads for this month. The allowance resets next month.',
+      }
+      setAiDraftError((error.code && messages[error.code]) || error.message || 'Document upload failed. Please try again.')
+      setAiDraftOpen(true)
+    } finally {
+      setDocumentUploading(false)
+    }
   }
 
   const requestAiDraft = async (event: FormEvent) => {
@@ -1459,9 +1504,13 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                       <p>Describe the work or products in this quotation.</p>
                     </div>
                     <div className="quote-line-tools">
-                      <button className="button button-secondary" type="button" onClick={() => { setAiDraftText(''); setAiDraftResult(null); setAiDraftError(''); setAiDraftNeedsUpgrade(false); setAiDraftOpen(true) }}>
+                      <button className="button button-secondary" type="button" onClick={() => { setAiDraftText(''); setAiDraftResult(null); setAiDraftError(''); setAiDraftNeedsUpgrade(false); setAiDraftFromUpload(false); setDocumentWordCount(null); setAiDraftOpen(true) }}>
                         ✦ AI Draft
                       </button>
+                      <button className="button button-secondary" type="button" disabled={documentUploading} onClick={() => documentFileInput.current?.click()}>
+                        {documentUploading ? <><span className="loading-spinner" aria-hidden="true" /> Extracting…</> : 'Upload a list'}
+                      </button>
+                      <input ref={documentFileInput} type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp,.pdf,.xlsx,.xls,.csv" hidden onChange={(event) => void uploadDocumentForDraft(event)} />
                       {quoteTemplates.length > 0 && (
                         <select
                           className="input-control template-select"
@@ -1606,15 +1655,16 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !aiDraftLoading) setAiDraftOpen(false) }}>
           <section className="customer-modal ai-draft-modal" role="dialog" aria-modal="true" aria-labelledby="ai-draft-title">
             <div className="modal-heading">
-              <div><p className="workspace-eyebrow">Quote assistant</p><h2 id="ai-draft-title">Draft from a work request</h2></div>
+              <div><p className="workspace-eyebrow">Quote assistant</p><h2 id="ai-draft-title">{aiDraftFromUpload ? 'Review extracted text' : 'Draft from a work request'}</h2></div>
               <button className="quiet-button" type="button" onClick={() => setAiDraftOpen(false)} aria-label="Close" disabled={aiDraftLoading}>×</button>
             </div>
-            <p className="field-hint">Describe the work in plain language. We’ll use your price book where it matches and leave unknown prices for you to review.</p>
+            <p className="field-hint">{aiDraftFromUpload ? 'Check and edit the extracted text before generating a quote. Your price book will be used where it matches.' : 'Describe the work in plain language. We’ll use your price book where it matches and leave unknown prices for you to review.'}</p>
             <form onSubmit={(event) => void requestAiDraft(event)}>
-              <label className="field-label">Work request
-                <textarea className="input-control" required rows={5} maxLength={2000} value={aiDraftText} onChange={(event) => setAiDraftText(event.target.value)} placeholder="e.g. Clean 12 office windows, inside and outside. Include transport. Customer needs the work completed by Friday." />
+              <label className="field-label">{aiDraftFromUpload ? 'Extracted text' : 'Work request'}
+                <textarea className="input-control" required rows={aiDraftFromUpload ? 9 : 5} maxLength={2000} value={aiDraftText} onChange={(event) => setAiDraftText(event.target.value)} placeholder="e.g. Clean 12 office windows, inside and outside. Include transport. Customer needs the work completed by Friday." />
               </label>
-              <div className="ai-draft-submit-row"><small className="field-hint">{aiDraftText.length}/2000</small><button className="button button-primary" type="submit" disabled={aiDraftLoading || !aiDraftText.trim()}>{aiDraftLoading ? <><span className="loading-spinner" aria-hidden="true" /> Drafting…</> : 'Create draft'}</button></div>
+              {aiDraftFromUpload && documentWordCount !== null && <p className="field-hint">Extracted {documentWordCount} words.{documentTruncated ? ' The text was shortened to fit the 2,000-character AI drafting limit; review it before continuing.' : ''}</p>}
+              <div className="ai-draft-submit-row"><small className="field-hint">{aiDraftText.length}/2000</small><button className="button button-primary" type="submit" disabled={aiDraftLoading || !aiDraftText.trim()}>{aiDraftLoading ? <><span className="loading-spinner" aria-hidden="true" /> Drafting…</> : aiDraftFromUpload ? 'Generate quote draft' : 'Create draft'}</button></div>
             </form>
             {aiDraftError && <div className="workspace-alert" role="alert">{aiDraftError}{aiDraftNeedsUpgrade && <button className="button button-primary" type="button" onClick={() => { setAiDraftOpen(false); onOpenBilling('manage') }}>View plans</button>}</div>}
             {aiDraftResult && <div className="ai-draft-result">

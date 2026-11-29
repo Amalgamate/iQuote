@@ -6,6 +6,7 @@ import bcrypt from 'bcryptjs'
 import cookieParser from 'cookie-parser'
 import cors from 'cors'
 import express, { type NextFunction, type Request, type Response } from 'express'
+import multer from 'multer'
 import { generateSecret, generateURI, verifySync } from 'otplib'
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import { mkdir, unlink, writeFile } from 'node:fs/promises'
@@ -20,6 +21,7 @@ import { applyPlanLimits, defaultDesignFor, resolveDesign, validateDocumentDesig
 import { documentFlags } from './feature-flags.js'
 import { MAX_INPUT_CHARS, PROPOSE_QUOTE_TOOL, validateProposal } from './ai-quote.js'
 import { callOllamaTool, OllamaClientError } from './ollama-client.js'
+import { DocumentIntakeError, documentWordCount, extractTextFromDocument } from './document-intake.js'
 import { freezePdfSnapshot, freezeReceiptBalance, loadPdfLogo, pdfFilename, quotePdfLineAmounts, readReceiptBalance, renderDocumentPdf, resolveEffectiveDesign, resolvePdfSnapshot, withLogo } from './pdf-service.js'
 import { pdfRenderClient } from './pdf-worker-client.js'
 import { preparePdfEmailAttachment } from './pdf-email-attachment.js'
@@ -2841,6 +2843,101 @@ app.get('/api/quotes', requireAuth, async (req, res) => {
     prisma.quote.count({ where }),
   ])
   res.json({ quotes: quotes.map(serializeQuote), totalCount, page, limit, hasMore: offset + quotes.length < totalCount })
+})
+
+const requireAiDraftEntitlement = async (req: Request, res: Response, next: NextFunction) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace before using quote drafting.' })
+  const entitlements = await getEntitlements(organisationId)
+  if (!featureAllowed(entitlements, 'aiDraft')) {
+    return res.status(403).json({ message: featureUnavailableMessage('aiDraft', 'AI quote drafting'), code: PLAN_FEATURE_CODE })
+  }
+  next()
+}
+
+const acceptedDocumentTypes: Record<string, string[]> = {
+  '.jpg': ['image/jpeg', 'application/octet-stream'],
+  '.jpeg': ['image/jpeg', 'application/octet-stream'],
+  '.png': ['image/png', 'application/octet-stream'],
+  '.webp': ['image/webp', 'application/octet-stream'],
+  '.pdf': ['application/pdf', 'application/octet-stream'],
+  '.xlsx': ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/octet-stream'],
+  '.xls': ['application/vnd.ms-excel', 'application/octet-stream', 'application/xls'],
+  '.csv': ['text/csv', 'application/csv', 'text/plain', 'application/vnd.ms-excel', 'application/octet-stream'],
+}
+
+const documentUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, callback) => {
+    const extension = extname(file.originalname).toLowerCase()
+    if (!acceptedDocumentTypes[extension]?.includes(file.mimetype.toLowerCase())) {
+      callback(new Error('UNSUPPORTED_DOCUMENT_TYPE'))
+      return
+    }
+    callback(null, true)
+  },
+})
+
+const parseDocumentUpload = (req: Request, res: Response, next: NextFunction) => {
+  documentUpload.single('document')(req, res, (error: unknown) => {
+    if (!error) return next()
+    if (error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE') {
+      return res.status(413).json({ message: 'Choose a file smaller than 10 MB.', code: 'DOCUMENT_TOO_LARGE' })
+    }
+    if (error instanceof multer.MulterError) return res.status(400).json({ message: 'Upload one document using the document field.', code: 'DOCUMENT_UPLOAD_INVALID' })
+    return res.status(415).json({ message: 'Choose a JPEG, PNG, WebP, PDF, Excel, or CSV file.', code: 'UNSUPPORTED_DOCUMENT_TYPE' })
+  })
+}
+
+function currentMonthKeyEAT(now = new Date()) {
+  const eat = new Date(now.getTime() + 3 * 60 * 60 * 1000)
+  return `${eat.getUTCFullYear()}-${String(eat.getUTCMonth() + 1).padStart(2, '0')}`
+}
+
+app.post('/api/quotes/document-draft', requireAuth, requireAiDraftEntitlement, parseDocumentUpload, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace before uploading a document.' })
+  if (!req.file) return res.status(400).json({ message: 'Choose a document to upload.', code: 'DOCUMENT_REQUIRED' })
+
+  const monthKey = currentMonthKeyEAT()
+  const reserved = await prisma.$transaction(async (tx) => {
+    const rows = await tx.$queryRaw<Array<{ id: string; documentUploadsUsed: number; documentUploadsMonth: string | null }>>`
+      SELECT "id", "documentUploadsUsed", "documentUploadsMonth" FROM "Subscription"
+      WHERE "organisationId" = ${organisationId} FOR UPDATE
+    `
+    const subscription = rows[0]
+    if (!subscription) return 'NO_SUBSCRIPTION' as const
+    const used = subscription.documentUploadsMonth === monthKey ? subscription.documentUploadsUsed : 0
+    if (used >= 50) return 'LIMIT_REACHED' as const
+    await tx.subscription.update({
+      where: { organisationId },
+      data: { documentUploadsMonth: monthKey, documentUploadsUsed: used + 1 },
+    })
+    return 'RESERVED' as const
+  })
+  if (reserved === 'NO_SUBSCRIPTION') return res.status(409).json({ message: 'Subscription usage is unavailable for this workspace.' })
+  if (reserved === 'LIMIT_REACHED') return res.status(429).json({ message: 'This workspace has used its 50 document uploads for this month. The allowance resets next month.', code: 'DOCUMENT_UPLOAD_LIMIT_REACHED', limit: 50 })
+
+  try {
+    const extractedText = await extractTextFromDocument(req.file.buffer, req.file.mimetype, req.file.originalname)
+    const wordCount = documentWordCount(extractedText)
+    return res.json({ extractedText: extractedText.slice(0, MAX_INPUT_CHARS), wordCount, truncated: extractedText.length > MAX_INPUT_CHARS })
+  } catch (error) {
+    await prisma.subscription.updateMany({
+      where: { organisationId, documentUploadsMonth: monthKey, documentUploadsUsed: { gt: 0 } },
+      data: { documentUploadsUsed: { decrement: 1 } },
+    }).catch(() => undefined)
+    if (error instanceof DocumentIntakeError) {
+      const status = error.code === 'OCR_UNAVAILABLE' ? 503 : error.code === 'UNSUPPORTED_TYPE' ? 415 : 422
+      return res.status(status).json({ message: error.message, code: `DOCUMENT_${error.code}` })
+    }
+    return res.status(422).json({ message: 'Could not extract enough text from document', code: 'DOCUMENT_EXTRACTION_FAILED' })
+  }
 })
 
 app.post('/api/quotes/ai-draft', requireAuth, async (req, res) => {

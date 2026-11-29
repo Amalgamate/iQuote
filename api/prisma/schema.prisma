@@ -196,6 +196,8 @@ model Subscription {
   simulated           Boolean      @default(true)
   trialQuotesUsed     Int          @default(0)
   trialInvoicesUsed   Int          @default(0)
+  documentUploadsUsed Int          @default(0)
+  documentUploadsMonth String?
   createdAt           DateTime     @default(now())
   updatedAt           DateTime     @updatedAt
 }
