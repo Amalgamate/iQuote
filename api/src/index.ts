@@ -5409,6 +5409,128 @@ app.delete('/api/marketplace/rfqs/:id', requireAuth, async (req, res) => {
   res.status(204).end()
 })
 
+// POST /api/marketplace/rfqs/:id/award — buyer awards one or more proposals
+app.post('/api/marketplace/rfqs/:id/award', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['BUYER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+
+  const rfqId = String(req.params.id)
+
+  // Validate body
+  const rawAwards = req.body?.awards
+  if (!Array.isArray(rawAwards) || rawAwards.length < 1 || rawAwards.length > 10) {
+    return res.status(400).json({ message: 'awards must be an array of 1–10 items.' })
+  }
+  for (const item of rawAwards) {
+    if (!item || typeof item !== 'object' || typeof item.proposalId !== 'string' || !item.proposalId.trim()) {
+      return res.status(400).json({ message: 'Each award item must have a non-empty string proposalId.' })
+    }
+  }
+  const awardedIds: string[] = rawAwards.map((item: { proposalId: string }) => item.proposalId)
+  if (new Set(awardedIds).size !== awardedIds.length) {
+    return res.status(400).json({ message: 'Duplicate proposalId values are not allowed.' })
+  }
+
+  // Load and validate the RFQ
+  const rfq = await prisma.rFQ.findFirst({ where: { id: rfqId, organisationId: actor.organisationId } })
+  if (!rfq) return res.status(404).json({ message: 'RFQ not found.' })
+  if (rfq.status !== 'OPEN' && rfq.status !== 'CLOSED') {
+    return res.status(409).json({ message: 'Only open or closed RFQs can be awarded.' })
+  }
+
+  // Execute the award in a transaction with a row-level lock
+  let supplierProfiles: Array<{ organisationId: string; displayName: string | null; contactEmail: string | null; contactPhone: string | null }>
+  let proposalSupplierMap: Map<string, string>
+
+  try {
+    const result = await prisma.$transaction(async (tx) => {
+      // 1. Lock the RFQ row
+      await tx.$queryRaw`SELECT id FROM "RFQ" WHERE id = ${rfqId} FOR UPDATE`
+
+      // 2. Load all non-withdrawn proposals
+      const proposals = await tx.marketplaceProposal.findMany({
+        where: { rfqId, status: { not: 'WITHDRAWN' } },
+        select: { id: true, supplierOrgId: true, lineItems: true, currency: true, subtotal: true, taxTotal: true, total: true },
+      })
+
+      // 3. Validate every awardedId is in this set
+      const validProposalIds = new Set(proposals.map((p) => p.id))
+      for (const pid of awardedIds) {
+        if (!validProposalIds.has(pid)) {
+          throw Object.assign(new Error(`Proposal not found: ${pid}`), { statusCode: 400 })
+        }
+      }
+
+      // 4. Set awarded proposals to AWARDED
+      await tx.marketplaceProposal.updateMany({
+        where: { id: { in: awardedIds } },
+        data: { status: 'AWARDED' },
+      })
+
+      // 5. Set all other non-withdrawn proposals to REJECTED
+      await tx.marketplaceProposal.updateMany({
+        where: { rfqId, status: { notIn: ['WITHDRAWN', 'AWARDED'] } },
+        data: { status: 'REJECTED' },
+      })
+
+      // 6. Set RFQ status to AWARDED
+      await tx.rFQ.updateMany({
+        where: { id: rfqId, organisationId: actor.organisationId },
+        data: { status: 'AWARDED' },
+      })
+
+      // 7. Create MarketplaceAudit entry (append-only)
+      await tx.marketplaceAudit.create({
+        data: {
+          rfqId,
+          organisationId: actor.organisationId as string,
+          actorId: user.id,
+          actorName: user.name,
+          event: 'RFQ_AWARDED',
+          details: { awardedProposalIds: awardedIds, rfqId },
+        },
+      })
+
+      // 8. Load awarded supplier profiles including contact fields (revealed only at award time)
+      const awardedProposalSupplierMap = new Map(proposals.filter((p) => awardedIds.includes(p.id)).map((p) => [p.id, p.supplierOrgId]))
+      const awardedSupplierIds = [...new Set(awardedProposalSupplierMap.values())]
+      const profiles = await tx.marketplaceProfile.findMany({
+        where: { organisationId: { in: awardedSupplierIds } },
+        select: { organisationId: true, displayName: true, contactEmail: true, contactPhone: true },
+      })
+
+      return { awardedProposalSupplierMap, profiles }
+    })
+
+    proposalSupplierMap = result.awardedProposalSupplierMap
+    supplierProfiles = result.profiles
+  } catch (err: unknown) {
+    const e = err as { statusCode?: number; message?: string }
+    if (e.statusCode === 400) {
+      return res.status(400).json({ message: e.message ?? 'Invalid proposal.' })
+    }
+    throw err
+  }
+
+  const profileMap = new Map(supplierProfiles.map((p) => [p.organisationId, p]))
+
+  const awardedResult = awardedIds.map((pid) => {
+    const supplierOrgId = proposalSupplierMap.get(pid) ?? ''
+    const profile = profileMap.get(supplierOrgId)
+    return {
+      proposalId: pid,
+      supplierOrgId,
+      displayName: profile?.displayName ?? null,
+      contactEmail: profile?.contactEmail ?? null,
+      contactPhone: profile?.contactPhone ?? null,
+    }
+  })
+
+  res.json({ rfq: { id: rfqId, status: 'AWARDED' }, awarded: awardedResult })
+})
+
 // ---- Superadmin routes ----
 app.get('/api/superadmin/marketplace/profiles', requireSuperadmin, async (req, res) => {
   const status = req.query.status === undefined ? undefined : String(req.query.status)
