@@ -1,0 +1,7 @@
+{
+  "task_id": "task-iquote-phase-0.4b",
+  "task_description": "Phase 0.4b: Auth cutover, invitation acceptance, and org switching. Adds Tier-3 membership fallback in getOrganisationId(), two new auth endpoints (memberships list + switch-org), two unauthenticated accept-invite endpoints, an AcceptInvite screen, and an org-switcher component in the workspace sidebar.",
+  "status": "pending",
+  "feature_order": ["FEAT-001", "FEAT-002"],
+  "blocked_reason": null
+}

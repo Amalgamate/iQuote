@@ -1,0 +1,26 @@
+{
+  "id": "FEAT-002",
+  "type": "feat",
+  "description": "Frontend: AcceptInvite screen (/accept-invite route) and org-switcher component in the workspace sidebar. Depends on FEAT-001 (the four new API endpoints must exist first). Changes are in web/src/App.tsx, web/src/QuoteWorkspace.tsx, and new file web/src/AcceptInvite.tsx.",
+  "status": "pending",
+  "steps": [
+    "1. Create web/src/AcceptInvite.tsx. Props: { token: string; user: { id: string; name: string } | null }. On mount call GET /api/team/accept-invite?token=<token> using the existing apiRequest() from './api'. Store invitation state (InvitationInfo | null) and error/loading state. Render a centered card with org name in a heading 'You've been invited to join [OrgName]'. If user prop is non-null: show a 'Join [OrgName]' button that POSTs { token } to POST /api/team/accept-invite, then sets window.location.href = '/' on success. If user is null: show Name + Password inputs; on submit POST { token, name, password }, then window.location.href = '/'. Error handling: 410 → 'This invitation has expired or been revoked.'; 409 → 'This invitation has already been accepted. <a href=/>Sign in</a>'; 404 → 'Invitation not found.'. Export as default. Keep styles simple — a centered form card using classes consistent with Workspace.css or inline styles.",
+    "2. Wire AcceptInvite into web/src/App.tsx. At the top of the App() function body, add: const acceptInviteMatch = window.location.pathname === '/accept-invite'. Import AcceptInvite at the top of the file. After the publicJobMatch early-return block, add: if (acceptInviteMatch) { return <AcceptInvite token={new URLSearchParams(window.location.search).get('token') ?? ''} user={user} /> }. This must be placed AFTER setLoading(false) is called (i.e. not before the loading check), so the user state from /api/auth/me is available. The simplest placement: after the loading spinner block, add the acceptInviteMatch check before the !user → MarketingSite check.",
+    "3. Add org-switcher to web/src/QuoteWorkspace.tsx. Add type MembershipEntry = { organisationId: string; role: string; organisation: { id: string; name: string; status: string } }. Add state: const [memberships, setMemberships] = useState<MembershipEntry[]>([]). In the existing data-loading useEffect (the one that fetches /api/settings/business or similar on mount), also fetch GET /api/auth/memberships and store the result in memberships state; silently ignore errors (the switcher simply doesn't appear). In the sidebar-user-card div (line ~1172), add an OrgSwitcher block before the user name. It renders null when memberships.length <= 1. When memberships.length > 1: render a <div className='org-switcher'> containing a button showing business?.name and a chevron-down SVG; a toggleable <ul> dropdown listing each membership's organisation.name with a checkmark emoji for the current org (match by business?.id); clicking a non-current org calls apiRequest('/api/auth/switch-org', { method: 'POST', body: JSON.stringify({ organisationId: m.organisationId }) }) then window.location.reload(). Use a useEffect to close the dropdown on outside click via document.addEventListener('click', handler) with cleanup return.",
+    "4. Add CSS for the org-switcher to web/src/Workspace.css. Add .org-switcher, .org-switcher button, .org-switcher ul, .org-switcher li rules: position relative for the wrapper, absolute + min-width + z-index for the dropdown ul, cursor pointer on items, highlight on hover. Keep it simple — no shadows or animations needed."
+  ],
+  "acceptance_criteria": [
+    "Navigating to /accept-invite?token=<valid> shows the invitation details and a join button/form",
+    "Submitting the join form redirects to / on success",
+    "Navigating to /accept-invite?token=<expired> shows the expired error message",
+    "Org switcher is invisible when user belongs to only one org",
+    "Org switcher shows a dropdown with all orgs and a checkmark on the current org when user has multiple memberships",
+    "Clicking a different org in the dropdown calls POST /api/auth/switch-org and reloads the page",
+    "cd web && npx tsc --noEmit exits 0 with no type errors"
+  ],
+  "verification": [
+    "cd web && npx tsc --noEmit (exits 0)"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}

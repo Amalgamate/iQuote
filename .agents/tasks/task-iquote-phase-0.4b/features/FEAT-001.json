@@ -1,0 +1,32 @@
+{
+  "id": "FEAT-001",
+  "type": "feat",
+  "description": "Backend: add Tier-3 membership fallback in getOrganisationId(), memberships list endpoint, switch-org endpoint, accept-invite endpoints, and integration tests. All changes are in api/src/index.ts. Independent of FEAT-002 (frontend).",
+  "status": "pending",
+  "steps": [
+    "1. In api/src/index.ts at line 552, extend getOrganisationId(userId) with Tier 3: after the owned-org fallback, add: const membership = await prisma.organisationMembership.findFirst({ where: { userId }, orderBy: [{ role: 'desc' }, { joinedAt: 'asc' }, { id: 'asc' }] }); return membership?.organisationId ?? null. The TeamRole enum has OWNER > ADMIN > MEMBER alphabetically for desc sort, which is the correct preference order.",
+    "2. Add GET /api/auth/memberships after the existing /api/auth/me or /api/auth/logout endpoints (search for the auth section). Use requireAuth + getRequestUser. Query: prisma.organisationMembership.findMany({ where: { userId }, include: { organisation: { select: { id: true, name: true, businessType: true, logoUrl: true, status: true } } }, orderBy: [{ role: 'desc' }, { joinedAt: 'asc' }] }). Return array of { organisationId, role, joinedAt, organisation }.",
+    "3. Add POST /api/auth/switch-org immediately after the memberships endpoint. Use requireAuth + getRequestUser. Validate req.body.organisationId is non-empty string. Look up prisma.organisationMembership.findUnique({ where: { userId_organisationId: { userId, organisationId } } }). Return 403 if no membership. Then prisma.user.update({ where: { id: userId }, data: { activeOrganisationId: organisationId } }). Return { ok: true, organisationId }.",
+    "4. Add GET /api/team/accept-invite (unauthenticated, no middleware) after the /api/team/invitations/:id/revoke endpoint (~line 6724). Read token from req.query.token. Return 400 if missing, 404/410/409/410 for bad states. Use prisma.teamInvitation.findUnique({ where: { token }, include: { organisation: { select: { id: true, name: true, logoUrl: true } } } }). On success return { email, role, organisation, expiresAt }.",
+    "5. Add POST /api/team/accept-invite immediately after the GET. No middleware. Read token from req.body.token. Validate token; find invitation with organisation include; check revoked/accepted/expired. Run prisma.$transaction: (a) look up user by invitation.email; (b) if not found: validate name and password (>=8 chars), hash with bcrypt.hash(password, 10), create user with role:'USER', teamRole:invitation.role, activeOrganisationId:invitation.organisationId; (c) if found and no activeOrganisationId: update it; (d) upsert OrganisationMembership; (e) mark invitation acceptedAt. Throw typed errors (attach .status = 400) for validation failures so the outer catch can read them. Return { ok: true }.",
+    "6. Create api/tests/phase-0.4b-auth-invite.test.ts. Import { app, prisma } from '../src/index.js'. Gate tests with const TEST_DB = Boolean(process.env.DATABASE_URL). Follow the beforeAll/afterAll cleanup pattern from tenant-isolation.test.ts. Create a test user + org + membership in beforeAll. Test: GET /api/auth/memberships (401 without cookie, 200 with valid cookie returning membership array); POST /api/auth/switch-org (400 missing id, 403 non-member org, 200 success + verify user.activeOrganisationId updated); GET /api/team/accept-invite (400 no token, 404 bad token, 410 expired, 409 accepted, 200 valid); POST /api/team/accept-invite (404 bad token, new-user path creates user + membership + marks acceptedAt, 400 missing name, 400 short password, existing-user path adds membership)."
+  ],
+  "acceptance_criteria": [
+    "getOrganisationId falls back to OrganisationMembership when user.activeOrganisationId is null and user owns no org",
+    "GET /api/auth/memberships returns 401 without auth cookie",
+    "GET /api/auth/memberships returns all orgs for the authenticated user",
+    "POST /api/auth/switch-org returns 403 when user is not a member of the target org",
+    "POST /api/auth/switch-org updates user.activeOrganisationId and returns { ok: true }",
+    "GET /api/team/accept-invite returns 410 for a revoked invitation",
+    "GET /api/team/accept-invite returns 409 for an already-accepted invitation",
+    "POST /api/team/accept-invite creates a new user + OrganisationMembership + marks acceptedAt in one transaction",
+    "POST /api/team/accept-invite adds membership for an existing user without creating a duplicate account",
+    "cd api && npx vitest run passes all tests (174 baseline + new tests)"
+  ],
+  "verification": [
+    "cd api && npx tsc --noEmit (exits 0)",
+    "cd api && npx vitest run (all tests pass; new test file passes when DATABASE_URL set)"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}

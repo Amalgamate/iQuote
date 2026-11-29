@@ -1,0 +1,25 @@
+{
+  "project_type": "Express/TypeScript API + Vite/React frontend, single repo with api/ and web/ subdirectories",
+  "language": "TypeScript",
+  "build_system": "api: tsc (npm run build); web: Vite (npm run build). No monorepo tooling — both packages are independent.",
+  "test_framework": "vitest + supertest in api/. Tests live in api/tests/. Run sequentially (fileParallelism: false) because they share a PostgreSQL DB. Tests are skipped when DATABASE_URL is unset.",
+  "build_command": "cd api && npm run build (tsc); cd web && npm run build (vite)",
+  "test_command": "cd api && npx vitest run",
+  "verification_instructions": "1. cd api && npx tsc --noEmit (must exit 0). 2. cd web && npx tsc --noEmit (must exit 0). 3. cd api && npx vitest run (all tests pass; DB tests require DATABASE_URL).",
+  "snapshot_or_generated_files": null,
+  "environment_constraints": "DATABASE_URL must be set in api/.env for integration tests to run. Tests that need Postgres are gated with: const TEST_DB = Boolean(process.env.DATABASE_URL). Never restart the production server.",
+  "contribution_requirements": "No separate AGENTS.md found. Follow existing code patterns. All new endpoints go in api/src/index.ts following requireAuth + getRequestUser pattern. New test files import { app, prisma } from '../src/index.js' and gate on TEST_DB.",
+  "key_patterns": "1. Auth: requireAuth middleware sets req.user; getRequestUser(req) retrieves it typed. userId = getRequestUser(req)!.id. 2. All routes in api/src/index.ts (single file, 6973 lines). 3. getOrganisationId(userId) is at line 552. 4. Team endpoints start at ~line 6660. 5. App.tsx uses window.location.pathname manual matching (no react-router); routes are if-blocks inside App(). 6. QuoteWorkspace sidebar-user-card is at line ~1172 — good location for org switcher. 7. apiRequest() in web/src/api.ts handles all fetch calls with credentials:include. 8. export { app, prisma } at line 6923 for test imports.",
+  "relevant_files": [
+    "api/src/index.ts",
+    "api/prisma/schema.prisma",
+    "api/tests/tenant-isolation.test.ts",
+    "api/vitest.config.ts",
+    "web/src/App.tsx",
+    "web/src/QuoteWorkspace.tsx",
+    "web/src/api.ts",
+    "web/src/TeamPanel.tsx",
+    "web/src/Workspace.css"
+  ],
+  "directory_structure": "api/ — Express API: src/index.ts (all routes, 6973 lines), prisma/schema.prisma, tests/*.test.ts. web/ — Vite React app: src/App.tsx (session + routing), src/QuoteWorkspace.tsx (main workspace, sidebar + pages), src/api.ts (fetch wrapper). .agents/tasks/ — planning artifacts."
+}
