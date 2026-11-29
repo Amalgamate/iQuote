@@ -4398,7 +4398,216 @@ app.delete('/api/settings/logo', requireAuth, async (req, res) => {
   res.json({ success: true })
 })
 
+type MarketplaceRole = 'BUYER' | 'SUPPLIER' | 'BOTH'
+type MarketplaceProfileInput = {
+  role: MarketplaceRole
+  displayName: string | null
+  description: string | null
+  serviceCategories: string[]
+  coverageAreas: string[]
+  contactEmail: string | null
+  contactPhone: string | null
+  website: string | null
+}
+
+function parseMarketplaceProfileInput(body: unknown): { value: MarketplaceProfileInput } | { error: string } {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { error: 'Provide a marketplace profile.' }
+  const input = body as Record<string, unknown>
+  const role = input.role
+  if (role !== 'BUYER' && role !== 'SUPPLIER' && role !== 'BOTH') {
+    return { error: 'Role must be BUYER, SUPPLIER, or BOTH.' }
+  }
+
+  const readText = (key: string, maximum: number): string | null | undefined => {
+    const raw = input[key]
+    if (raw === undefined || raw === null || raw === '') return null
+    if (typeof raw !== 'string') return undefined
+    const value = raw.trim()
+    return value.length <= maximum ? value || null : undefined
+  }
+  const displayName = readText('displayName', 120)
+  const description = readText('description', 2000)
+  const contactEmail = readText('contactEmail', 254)
+  const contactPhone = readText('contactPhone', 40)
+  const website = readText('website', 500)
+  if (
+    displayName === undefined ||
+    description === undefined ||
+    contactEmail === undefined ||
+    contactPhone === undefined ||
+    website === undefined
+  ) {
+    return { error: 'One or more profile fields are invalid or too long.' }
+  }
+  if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
+    return { error: 'Enter a valid contact email address.' }
+  }
+  if (website) {
+    try {
+      const parsedWebsite = new URL(website)
+      if (!['http:', 'https:'].includes(parsedWebsite.protocol)) return { error: 'Website must use HTTP or HTTPS.' }
+    } catch {
+      return { error: 'Enter a valid website URL.' }
+    }
+  }
+
+  const readStringList = (key: string): string[] | null => {
+    const raw = input[key]
+    if (raw === undefined) return []
+    if (!Array.isArray(raw) || raw.length > 30 || raw.some((item) => typeof item !== 'string')) return null
+    const values = raw.map((item) => (item as string).trim()).filter(Boolean)
+    if (values.some((item) => item.length > 80)) return null
+    return [...new Set(values)]
+  }
+  const serviceCategories = readStringList('serviceCategories')
+  const coverageAreas = readStringList('coverageAreas')
+  if (!serviceCategories || !coverageAreas) {
+    return { error: 'Categories and coverage areas must each contain up to 30 strings of at most 80 characters.' }
+  }
+
+  return {
+    value: {
+      role,
+      displayName,
+      description,
+      serviceCategories,
+      coverageAreas,
+      contactEmail,
+      contactPhone,
+      website,
+    },
+  }
+}
+
+app.get('/api/marketplace/profile', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'No workspace found.' })
+
+  const profile = await prisma.marketplaceProfile.findUnique({ where: { organisationId } })
+  res.json({ profile })
+})
+
+app.post('/api/marketplace/profile', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'No workspace found.' })
+  const parsed = parseMarketplaceProfileInput(req.body)
+  if ('error' in parsed) return res.status(400).json({ message: parsed.error })
+
+  try {
+    const profile = await prisma.marketplaceProfile.create({
+      data: {
+        organisationId,
+        ...parsed.value,
+        verificationStatus: parsed.value.role === 'BUYER' ? 'VERIFIED' : 'UNVERIFIED',
+      },
+    })
+    return res.status(201).json({ profile })
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
+      return res.status(409).json({ message: 'This workspace already has a marketplace profile.' })
+    }
+    throw error
+  }
+})
+
+app.put('/api/marketplace/profile', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'No workspace found.' })
+  const parsed = parseMarketplaceProfileInput(req.body)
+  if ('error' in parsed) return res.status(400).json({ message: parsed.error })
+  const existing = await prisma.marketplaceProfile.findUnique({ where: { organisationId } })
+  if (!existing) return res.status(404).json({ message: 'Marketplace profile not found.' })
+
+  const roleChanged = existing.role !== parsed.value.role
+  const profile = await prisma.marketplaceProfile.update({
+    where: { organisationId },
+    data: {
+      ...parsed.value,
+      ...(roleChanged
+        ? parsed.value.role === 'BUYER'
+          ? { verificationStatus: 'VERIFIED', verifiedAt: null, verifiedBy: null, rejectedAt: null, rejectionReason: null }
+          : { verificationStatus: 'UNVERIFIED', verifiedAt: null, verifiedBy: null, rejectedAt: null, rejectionReason: null, pilotCohort: false }
+        : {}),
+    },
+  })
+  res.json({ profile })
+})
+
 // ---- Superadmin routes ----
+app.get('/api/superadmin/marketplace/profiles', requireSuperadmin, async (req, res) => {
+  const status = req.query.status === undefined ? undefined : String(req.query.status)
+  const role = req.query.role === undefined ? undefined : String(req.query.role)
+  const allowedStatuses = ['UNVERIFIED', 'VERIFIED', 'REJECTED', 'SUSPENDED']
+  const allowedRoles = ['BUYER', 'SUPPLIER', 'BOTH']
+  if (status && !allowedStatuses.includes(status)) return res.status(400).json({ message: 'Invalid marketplace verification status.' })
+  if (role && !allowedRoles.includes(role)) return res.status(400).json({ message: 'Invalid marketplace role.' })
+  const pageValue = Number(req.query.page ?? 1)
+  const limitValue = Number(req.query.limit ?? 25)
+  if (!Number.isInteger(pageValue) || pageValue < 1 || !Number.isInteger(limitValue) || limitValue < 1) {
+    return res.status(400).json({ message: 'Page and limit must be positive integers.' })
+  }
+  const page = pageValue
+  const limit = Math.min(limitValue, 100)
+  const where = {
+    ...(status ? { verificationStatus: status } : {}),
+    ...(role ? { role } : {}),
+  }
+  const [profiles, totalCount] = await prisma.$transaction([
+    prisma.marketplaceProfile.findMany({
+      where,
+      include: { organisation: { select: { id: true, name: true } } },
+      orderBy: { createdAt: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+    prisma.marketplaceProfile.count({ where }),
+  ])
+  res.json({ profiles, totalCount, page, limit, hasMore: page * limit < totalCount })
+})
+
+app.post('/api/superadmin/marketplace/profiles/:id/verify', requireSuperadmin, async (req, res) => {
+  const actor = getRequestUser(req)
+  if (!actor) return res.status(401).json({ message: 'Unauthorized' })
+  const id = String(req.params.id)
+  const existing = await prisma.marketplaceProfile.findUnique({ where: { id }, select: { id: true, displayName: true, organisation: { select: { name: true } } } })
+  if (!existing) return res.status(404).json({ message: 'Marketplace profile not found.' })
+  const now = new Date()
+  const profile = await prisma.$transaction(async (transaction) => {
+    const updated = await transaction.marketplaceProfile.update({
+      where: { id },
+      data: { verificationStatus: 'VERIFIED', verifiedAt: now, verifiedBy: actor.email, rejectedAt: null, rejectionReason: null, pilotCohort: true },
+    })
+    await writeSuperadminAudit(req, actor, 'MARKETPLACE_PROFILE_VERIFIED', 'MARKETPLACE_PROFILE', id, `Verified marketplace profile for ${existing.organisation.name ?? existing.displayName ?? id}.`, undefined, transaction)
+    return updated
+  })
+  res.json({ profile })
+})
+
+app.post('/api/superadmin/marketplace/profiles/:id/reject', requireSuperadmin, async (req, res) => {
+  const actor = getRequestUser(req)
+  if (!actor) return res.status(401).json({ message: 'Unauthorized' })
+  const id = String(req.params.id)
+  const reason = String(req.body?.reason ?? '').trim()
+  if (reason.length < 5 || reason.length > 500) return res.status(400).json({ message: 'Provide a rejection reason between 5 and 500 characters.' })
+  const existing = await prisma.marketplaceProfile.findUnique({ where: { id }, select: { id: true, displayName: true, organisation: { select: { name: true } } } })
+  if (!existing) return res.status(404).json({ message: 'Marketplace profile not found.' })
+  const profile = await prisma.$transaction(async (transaction) => {
+    const updated = await transaction.marketplaceProfile.update({
+      where: { id },
+      data: { verificationStatus: 'REJECTED', rejectedAt: new Date(), rejectionReason: reason, verifiedAt: null, verifiedBy: null, pilotCohort: false },
+    })
+    await writeSuperadminAudit(req, actor, 'MARKETPLACE_PROFILE_REJECTED', 'MARKETPLACE_PROFILE', id, `Rejected marketplace profile for ${existing.organisation.name ?? existing.displayName ?? id}.`, { reason }, transaction)
+    return updated
+  })
+  res.json({ profile })
+})
+
 app.get('/api/superadmin/billing/prices', requireSuperadmin, async (_req, res) => {
   const prices = await platformPlanPrices()
   res.json({ prices })

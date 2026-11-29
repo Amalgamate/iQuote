@@ -120,8 +120,36 @@ model Organisation {
   quoteMessages       QuoteMessage[]
   suppliers           Supplier[]
   aiDraftLogs         AiDraftLog[]
+  marketplaceProfile  MarketplaceProfile?
 
   @@index([status, archivedAt])
+}
+
+model MarketplaceProfile {
+  id                 String       @id @default(cuid())
+  organisationId     String       @unique
+  organisation       Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  role               String       @default("SUPPLIER")
+  verificationStatus String       @default("UNVERIFIED")
+  displayName        String?
+  description        String?
+  serviceCategories  Json         @default("[]")
+  coverageAreas      Json         @default("[]")
+  contactEmail       String?
+  contactPhone       String?
+  website            String?
+  logoUrl            String?
+  capacityPerMonth   Int?
+  pilotCohort        Boolean      @default(false)
+  verifiedAt         DateTime?
+  verifiedBy         String?
+  rejectedAt         DateTime?
+  rejectionReason    String?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  @@index([role, verificationStatus])
+  @@index([pilotCohort, verificationStatus])
 }
 
 model OrganisationMembership {

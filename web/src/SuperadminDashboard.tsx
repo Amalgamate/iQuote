@@ -102,7 +102,18 @@ type PlatformPlanPrice = { plan: string; amount: number | null; currency: string
 
 type User = { id: string; name: string; email: string; role: string }
 
-type SuperadminPage = 'revenue' | 'workspaces' | 'accounts' | 'settings' | 'reports'
+type MarketplaceAdminProfile = {
+  id: string
+  role: 'BUYER' | 'SUPPLIER' | 'BOTH'
+  verificationStatus: 'UNVERIFIED' | 'VERIFIED' | 'REJECTED' | 'SUSPENDED'
+  displayName: string | null
+  serviceCategories: string[]
+  createdAt: string
+  organisation: { id: string; name: string | null }
+}
+type MarketplaceProfilesResponse = { profiles: MarketplaceAdminProfile[]; totalCount: number; hasMore: boolean }
+
+type SuperadminPage = 'revenue' | 'workspaces' | 'accounts' | 'settings' | 'reports' | 'marketplace'
 type PlatformSettingsSection = 'operations' | 'billing' | 'industry' | 'system'
 
 type PaginatedWorkspaces = { workspaces: WorkspaceRow[]; totalCount: number; hasMore: boolean }
@@ -202,6 +213,14 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
   const [updateDetails, setUpdateDetails] = useState('')
   const [updateMessage, setUpdateMessage] = useState('')
   const [updateBusy, setUpdateBusy] = useState(false)
+  const [marketplaceProfiles, setMarketplaceProfiles] = useState<MarketplaceAdminProfile[]>([])
+  const [marketplaceProfilesTotal, setMarketplaceProfilesTotal] = useState(0)
+  const [marketplaceProfilesHasMore, setMarketplaceProfilesHasMore] = useState(false)
+  const [marketplaceProfilesLoading, setMarketplaceProfilesLoading] = useState(false)
+  const [marketplaceStatusFilter, setMarketplaceStatusFilter] = useState('ALL')
+  const [marketplaceRoleFilter, setMarketplaceRoleFilter] = useState('ALL')
+  const [marketplacePage, setMarketplacePage] = useState(1)
+  const [marketplaceActionId, setMarketplaceActionId] = useState('')
 
   const WORKSPACE_PAGE_SIZE = 50
   const loadAll = async () => {
@@ -209,6 +228,49 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
     setWorkspaces(wsRes.workspaces)
     setWorkspacesHasMore(wsRes.hasMore)
     setWorkspacesTotal(wsRes.totalCount)
+  }
+
+  const loadMarketplaceProfiles = async (page = 1, append = false) => {
+    setMarketplaceProfilesLoading(true)
+    try {
+      const query = new URLSearchParams({ page: String(page), limit: '25' })
+      if (marketplaceStatusFilter !== 'ALL') query.set('status', marketplaceStatusFilter)
+      if (marketplaceRoleFilter !== 'ALL') query.set('role', marketplaceRoleFilter)
+      const result = await apiRequest<MarketplaceProfilesResponse>(`/api/superadmin/marketplace/profiles?${query}`)
+      setMarketplaceProfiles((current) => append ? [...current, ...result.profiles] : result.profiles)
+      setMarketplaceProfilesTotal(result.totalCount)
+      setMarketplaceProfilesHasMore(result.hasMore)
+      setMarketplacePage(page)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load marketplace profiles.')
+    } finally {
+      setMarketplaceProfilesLoading(false)
+    }
+  }
+
+  const updateMarketplaceProfile = async (profile: MarketplaceAdminProfile, action: 'verify' | 'reject') => {
+    const enteredReason = action === 'reject' ? window.prompt('Enter a reason for rejecting this profile:') : null
+    if (action === 'reject' && enteredReason === null) return
+    const reason = enteredReason?.trim() ?? ''
+    if (action === 'reject' && reason.length < 5) {
+      setError('Enter a rejection reason with at least five characters.')
+      return
+    }
+    if (action === 'verify' && !window.confirm(`Verify the marketplace profile for ${profile.organisation.name ?? profile.displayName ?? 'this workspace'}?`)) return
+
+    setMarketplaceActionId(profile.id)
+    setError('')
+    try {
+      await apiRequest(`/api/superadmin/marketplace/profiles/${encodeURIComponent(profile.id)}/${action}`, {
+        method: 'POST',
+        ...(action === 'reject' ? { body: JSON.stringify({ reason }) } : {}),
+      })
+      await loadMarketplaceProfiles(marketplacePage)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `Could not ${action} this marketplace profile.`)
+    } finally {
+      setMarketplaceActionId('')
+    }
   }
 
   const loadPlatformRevenue = async (range = platformRevenueRange) => {
@@ -337,6 +399,7 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
       if (page === 'settings' && settingsSection === 'operations') await loadOperations()
       if (page === 'reports') await loadPlatformReport()
       if (page === 'revenue') await loadPlatformRevenue()
+      if (page === 'marketplace') await loadMarketplaceProfiles(marketplacePage)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to refresh data.')
     } finally {
@@ -349,6 +412,7 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
     setError('')
     try {
       await loadAll()
+      if (page === 'marketplace') await loadMarketplaceProfiles(1)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load dashboard data.')
     } finally {
@@ -550,12 +614,18 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
   }, [page, platformRevenueRange])
 
   useEffect(() => {
+    if (page !== 'marketplace') return
+    const timer = window.setTimeout(() => void loadMarketplaceProfiles(1), 150)
+    return () => window.clearTimeout(timer)
+  }, [page, marketplaceStatusFilter, marketplaceRoleFilter])
+
+  useEffect(() => {
     if (page === 'settings' && settingsSection === 'billing') void loadPlanPrices()
   }, [page, settingsSection])
 
   const filteredWorkspaces = workspaces
 
-  const heading = page === 'revenue' ? 'Revenue' : page === 'workspaces' ? 'Workspace Management' : page === 'accounts' ? 'Users & devices' : page === 'settings' ? 'Platform Settings' : 'Subscriber Reports'
+  const heading = page === 'revenue' ? 'Revenue' : page === 'workspaces' ? 'Workspace Management' : page === 'accounts' ? 'Users & devices' : page === 'settings' ? 'Platform Settings' : page === 'marketplace' ? 'Marketplace profiles' : 'Subscriber Reports'
 
   const openSecurity = async () => {
     setPage('settings')
@@ -598,7 +668,7 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
         </a>
         <div className="sidebar-caption">Superadmin</div>
         <nav className="app-navigation" aria-label="Superadmin navigation">
-          {([['revenue', 'Revenue', '₭'], ['workspaces', 'Workspaces', '▦'], ['accounts', 'Users & devices', '♙'], ['reports', 'Subscriber reports', '▥'], ['settings', 'Platform settings', '⚙']] as const).map(([key, label, glyph]) => (
+          {([['revenue', 'Revenue', '₭'], ['workspaces', 'Workspaces', '▦'], ['accounts', 'Users & devices', '♙'], ['marketplace', 'Marketplace', '◎'], ['reports', 'Subscriber reports', '▥'], ['settings', 'Platform settings', '⚙']] as const).map(([key, label, glyph]) => (
             <button key={key} type="button" className={`app-nav-item ${page === key ? 'active' : ''}`} onClick={() => { setWorkspaceDetail(null); setPage(key); if (key === 'settings') setSettingsSection('operations'); if (key !== 'accounts') setSelectedAccount(null) }}>
               <span className="nav-glyph" aria-hidden="true">{glyph}</span>
               <span>{label}</span>
@@ -733,6 +803,58 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
             </aside>
           </div>}
           </>
+        )}
+
+        {page === 'marketplace' && (
+          <section className="workspace-content">
+            <div className="list-toolbar">
+              <div><p className="workspace-eyebrow">Review queue</p><h2>Marketplace profiles</h2><p>Verify supplier participation and manage buyer and supplier profile status.</p></div>
+              <span className="workspace-eyebrow">{marketplaceProfilesTotal} profiles</span>
+            </div>
+            <div className="filter-row">
+              <select className="input-control" value={marketplaceStatusFilter} onChange={(event) => setMarketplaceStatusFilter(event.target.value)} aria-label="Filter by verification status">
+                <option value="ALL">All statuses</option>
+                <option value="UNVERIFIED">Unverified</option>
+                <option value="VERIFIED">Verified</option>
+                <option value="REJECTED">Rejected</option>
+                <option value="SUSPENDED">Suspended</option>
+              </select>
+              <select className="input-control" value={marketplaceRoleFilter} onChange={(event) => setMarketplaceRoleFilter(event.target.value)} aria-label="Filter by marketplace role">
+                <option value="ALL">All roles</option>
+                <option value="BUYER">Buyer</option>
+                <option value="SUPPLIER">Supplier</option>
+                <option value="BOTH">Both</option>
+              </select>
+              <span className="workspace-eyebrow" aria-live="polite">{marketplaceProfilesLoading ? 'Loading…' : 'Newest first'}</span>
+            </div>
+            <section className="workspace-panel quote-list-panel">
+              <div className="table-scroll">
+                <table className="data-table">
+                  <thead><tr><th>Business</th><th>Display name</th><th>Role</th><th>Categories</th><th>Status</th><th>Joined</th><th>Actions</th></tr></thead>
+                  <tbody>
+                    {marketplaceProfiles.map((profile) => (
+                      <tr key={profile.id}>
+                        <td><strong>{profile.organisation.name ?? 'Unnamed workspace'}</strong></td>
+                        <td>{profile.displayName ?? '—'}</td>
+                        <td>{profile.role}</td>
+                        <td>{profile.serviceCategories.length ? profile.serviceCategories.join(', ') : '—'}</td>
+                        <td><span className={`status-badge marketplace-status status-${profile.verificationStatus.toLowerCase()}`}>{profile.verificationStatus.replaceAll('_', ' ')}</span></td>
+                        <td>{new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium' }).format(new Date(profile.createdAt))}</td>
+                        <td>
+                          <div className="table-action-group">
+                            {profile.verificationStatus !== 'VERIFIED' && <button type="button" className="quiet-button" disabled={marketplaceActionId === profile.id} onClick={() => void updateMarketplaceProfile(profile, 'verify')}>{marketplaceActionId === profile.id ? 'Updating…' : 'Verify'}</button>}
+                            {profile.verificationStatus !== 'REJECTED' && <button type="button" className="quiet-button danger-button" disabled={marketplaceActionId === profile.id} onClick={() => void updateMarketplaceProfile(profile, 'reject')}>Reject</button>}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {!marketplaceProfiles.length && !marketplaceProfilesLoading && <div className="panel-empty"><h3>No marketplace profiles</h3><p>Profiles matching these filters will appear here.</p></div>}
+              {marketplaceProfilesHasMore && <div className="load-more-row"><button type="button" className="quiet-button" disabled={marketplaceProfilesLoading} onClick={() => void loadMarketplaceProfiles(marketplacePage + 1, true)}>{marketplaceProfilesLoading ? 'Loading…' : `Load more (${marketplaceProfiles.length} of ${marketplaceProfilesTotal})`}</button></div>}
+            </section>
+          </section>
         )}
 
         {page === 'accounts' && (

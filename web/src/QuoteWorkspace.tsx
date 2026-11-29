@@ -14,6 +14,7 @@ import InvoicesPanel from './InvoicesPanel'
 import ReportsPanel from './ReportsPanel'
 import TeamPanel from './TeamPanel'
 import SuppliersPanel from './SuppliersPanel'
+import MarketplaceSetup, { type MarketplaceProfile } from './MarketplaceSetup'
 import './Workspace.css'
 import googlePlayBadge from './assets/google-play-badge.svg'
 
@@ -82,7 +83,7 @@ type AiDraftResponse = {
   questions: string[]
   warnings: string[]
 }
-type Page = 'dashboard' | 'quotes' | 'customers' | 'services' | 'jobs' | 'invoices' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation' | 'suppliers'
+type Page = 'dashboard' | 'quotes' | 'customers' | 'services' | 'jobs' | 'invoices' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation' | 'suppliers' | 'marketplace'
 type ChartRange = '7D' | '30D' | '90D' | '1Y'
 type CustomerForm = { id: string; name: string; phone: string; email: string }
 type EmailSettings = { provider: 'PLATFORM' | 'CUSTOM'; senderName: string; senderEmail: string; customDomain: string; domainStatus: string; domainRecords: unknown[] | null; apiKeySet: boolean; encryptionReady: boolean; platformSenderAvailable: boolean }
@@ -429,6 +430,9 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const [page, setPage] = useState<Page>('dashboard')
   const [documentDesignDirty, setDocumentDesignDirty] = useState(false)
   const [business, setBusiness] = useState<Business | null>(null)
+  const [marketplaceProfile, setMarketplaceProfile] = useState<MarketplaceProfile | null>(null)
+  const [marketplaceLoading, setMarketplaceLoading] = useState(false)
+  const [marketplaceSetupOpen, setMarketplaceSetupOpen] = useState(false)
   const [trialUsage, setTrialUsage] = useState<TrialUsage | null>(null)
   const [businessForm, setBusinessForm] = useState(emptyBusiness)
   const [industryTypes, setIndustryTypes] = useState(fallbackIndustryTypes)
@@ -590,6 +594,23 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     }, 300)
     return () => window.clearTimeout(timer)
   }, [page, quotesPage, search, quoteStatusFilter])
+
+  useEffect(() => {
+    if (page !== 'marketplace') return
+    let cancelled = false
+    setMarketplaceLoading(true)
+    apiRequest<{ profile: MarketplaceProfile | null }>('/api/marketplace/profile')
+      .then((response) => {
+        if (!cancelled) setMarketplaceProfile(response.profile)
+      })
+      .catch((requestError) => {
+        if (!cancelled) setError(requestError instanceof Error ? requestError.message : 'Unable to load your marketplace profile.')
+      })
+      .finally(() => {
+        if (!cancelled) setMarketplaceLoading(false)
+      })
+    return () => { cancelled = true }
+  }, [page])
 
   const filteredCustomers = useMemo(() => customers, [customers])
   const filteredQuotes = useMemo(() => quotes, [quotes])
@@ -1236,7 +1257,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     changePage('quotes')
     setQuoteStatusFilter('APPROVED')
   }
-  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'customers' ? 'Customers' : page === 'services' ? 'Services & products' : page === 'jobs' ? 'Jobs' : page === 'invoices' ? 'Finance' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
+  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'customers' ? 'Customers' : page === 'services' ? 'Services & products' : page === 'jobs' ? 'Jobs' : page === 'invoices' ? 'Finance' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'marketplace' ? 'Marketplace' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
 
   if (loading) return <main className="workspace-loading">Loading your workspace…</main>
 
@@ -1257,7 +1278,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
           </div>
           <div className="sidebar-nav-group">
             <span className="sidebar-section-label">Find work</span>
-            <button type="button" className="app-nav-item nav-item-upcoming" aria-disabled="true"><span className="nav-icon nav-glyph" aria-hidden="true">◎</span><span>Market</span></button>
+            <button type="button" className={'app-nav-item ' + (page === 'marketplace' ? 'active' : '')} onClick={() => changePage('marketplace')}><span className="nav-icon nav-glyph" aria-hidden="true">◎</span><span>Marketplace</span></button>
             <button type="button" className="app-nav-item nav-item-upcoming" aria-disabled="true"><span className="nav-icon nav-glyph" aria-hidden="true">↗</span><span>Proposals</span></button>
           </div>
           <div className="sidebar-nav-group">
@@ -1330,6 +1351,48 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
         {error && <div className="workspace-alert" role="alert"><span>{error}</span>{error.toLowerCase().includes('trial includes up to') && <button type="button" className="workspace-alert-action" onClick={() => onOpenBilling('trial-cap')}>View packages</button>}<button type="button" onClick={() => setError('')} aria-label="Dismiss">×</button></div>}
 
         {page === 'dashboard' && business && <CustomerDashboard user={user} business={business} quotes={quotes} customers={customers} chartRange={chartRange} chartData={chartData} onRangeChange={setChartRange} onNewQuote={startNewQuote} onViewQuotes={() => changePage('quotes')} onViewCustomers={() => changePage('customers')} onOpenQuote={openQuote} />}
+
+        {page === 'marketplace' && (
+          <section className="workspace-content marketplace-page">
+            {marketplaceLoading ? <div className="workspace-loading">Loading your marketplace profile…</div> : marketplaceProfile ? (
+              <>
+                <div className="list-toolbar">
+                  <div><h2>{marketplaceProfile.displayName || business?.name || 'Marketplace profile'}</h2><p>{marketplaceProfile.description || 'Your organisation profile for marketplace participation.'}</p></div>
+                  <button type="button" className="button button-secondary" onClick={() => setMarketplaceSetupOpen(true)}>Edit profile</button>
+                </div>
+                <section className={`workspace-panel marketplace-profile-summary ${marketplaceProfile.role !== 'BUYER' ? 'supplier-profile-summary' : ''}`}>
+                  <div className="marketplace-profile-status">
+                    <span className={`status-badge marketplace-status status-${marketplaceProfile.verificationStatus.toLowerCase()}`}>{marketplaceProfile.verificationStatus.replaceAll('_', ' ')}</span>
+                    <strong>{marketplaceProfile.role === 'BOTH' ? 'Buyer and supplier' : marketplaceProfile.role === 'BUYER' ? 'Buyer' : 'Supplier'}</strong>
+                  </div>
+                  {marketplaceProfile.role !== 'BUYER' && (
+                    <div className="marketplace-verification-note" role="status">
+                      <strong>{marketplaceProfile.verificationStatus === 'VERIFIED' ? 'Supplier profile verified' : marketplaceProfile.verificationStatus === 'REJECTED' ? 'Verification needs attention' : marketplaceProfile.verificationStatus === 'SUSPENDED' ? 'Supplier profile suspended' : 'Verification in progress'}</strong>
+                      <span>{marketplaceProfile.verificationStatus === 'VERIFIED'
+                        ? 'Your supplier profile is approved for marketplace participation.'
+                        : marketplaceProfile.verificationStatus === 'REJECTED'
+                          ? marketplaceProfile.rejectionReason || 'Please contact support for next steps.'
+                          : marketplaceProfile.verificationStatus === 'SUSPENDED'
+                            ? 'Marketplace access is currently paused. Contact support for details.'
+                            : 'Your profile is pending verification. We’ll notify you when it has been reviewed.'}</span>
+                    </div>
+                  )}
+                  {marketplaceProfile.serviceCategories.length > 0 && <div><h3>Service categories</h3><div className="marketplace-chip-list">{marketplaceProfile.serviceCategories.map((category) => <span className="marketplace-chip" key={category}>{category}</span>)}</div></div>}
+                  {marketplaceProfile.coverageAreas.length > 0 && <div><h3>Coverage areas</h3><div className="marketplace-chip-list">{marketplaceProfile.coverageAreas.map((area) => <span className="marketplace-chip" key={area}>{area}</span>)}</div></div>}
+                  {marketplaceProfile.role === 'BUYER' && <p className="marketplace-buyer-ready">Your buyer profile is active. You can now post RFQs.</p>}
+                </section>
+              </>
+            ) : (
+              <section className="workspace-panel marketplace-join-panel">
+                <div>
+                  <h2>Join the marketplace</h2>
+                  <p>Find providers for work your business needs, offer your services, or do both.</p>
+                </div>
+                <button type="button" className="button button-primary" onClick={() => setMarketplaceSetupOpen(true)}>Join Marketplace</button>
+              </section>
+            )}
+          </section>
+        )}
 
         {page === 'conversation' && conversationQuote && <section className="workspace-content conversation-page"><div className="list-toolbar"><div><p className="workspace-eyebrow">Quote activity</p><h2>{conversationQuote.documentNumber}</h2><p>Messages stay attached to the quote and are shared with its customer.</p></div><div className="conversation-actions"><button className="button button-secondary" type="button" onClick={() => changePage('quotes')}>← All quotes</button>{conversationQuote.publicToken && <a className="button button-secondary" href={`/quote/${encodeURIComponent(conversationQuote.publicToken)}`} target="_blank" rel="noreferrer">Open customer view</a>}</div></div><QuoteChatter quoteId={conversationQuote.id} mode="business" readOnly={conversationQuote.status === 'EXPIRED'} /></section>}
 
@@ -1684,6 +1747,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
           </section>
         </div>
       )}
+      {marketplaceSetupOpen && <MarketplaceSetup profile={marketplaceProfile} onClose={() => setMarketplaceSetupOpen(false)} onSaved={setMarketplaceProfile} />}
       {customerModal && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setCustomerModal(false) }}><form className="customer-modal" onSubmit={(event) => void submitCustomer(event)}><div className="modal-heading"><div><p className="workspace-eyebrow">Address book</p><h2>{customerForm.id ? 'Edit customer' : 'Add a customer'}</h2></div><button className="quiet-button" type="button" onClick={() => setCustomerModal(false)} aria-label="Close">×</button></div><label className="field-label">Customer name<input className="input-control" required value={customerForm.name} onChange={(event) => setCustomerForm((current) => ({ ...current, name: event.target.value }))} /></label><label className="field-label">Phone<input className="input-control" type="tel" value={customerForm.phone} onChange={(event) => setCustomerForm((current) => ({ ...current, phone: event.target.value }))} /></label><label className="field-label">Email<input className="input-control" type="email" value={customerForm.email} onChange={(event) => setCustomerForm((current) => ({ ...current, email: event.target.value }))} /></label><p className="field-hint">Add a phone number or an email address.</p>{customerError && <p className="form-error" role="alert">{customerError}</p>}<div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setCustomerModal(false)}>Cancel</button><button type="submit" className="button button-primary">{customerForm.id ? 'Save changes' : 'Add customer'}</button></div></form></div>}
       {serviceModal && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setServiceModal(false) }}><form className="customer-modal service-modal" onSubmit={(event) => void saveServiceItem(event)}><div className="modal-heading"><div><p className="workspace-eyebrow">Your price book</p><h2>{serviceForm.id ? 'Edit item' : 'Add a service or product'}</h2></div><button className="quiet-button" type="button" onClick={() => setServiceModal(false)} aria-label="Close">×</button></div><div className="settings-section"><h3>Product identity</h3><div className="settings-grid"><label>Name<input className="input-control" required maxLength={100} value={serviceForm.name} onChange={(event) => setServiceForm((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Tap replacement" /></label><label>Category<input className="input-control" required maxLength={60} value={serviceForm.category} onChange={(event) => setServiceForm((current) => ({ ...current, category: event.target.value }))} placeholder="e.g. Plumbing repairs" /></label><label>Subcategory<input className="input-control" maxLength={60} value={serviceForm.subcategory} onChange={(event) => setServiceForm((current) => ({ ...current, subcategory: event.target.value }))} placeholder="e.g. Exercise Books" /></label><label>Type<select className="input-control" value={serviceForm.kind} onChange={(event) => setServiceForm((current) => ({ ...current, kind: event.target.value as ServiceForm['kind'] }))}><option value="SERVICE">Service</option><option value="PRODUCT">Product</option></select></label><label>Unit<input className="input-control" required maxLength={24} value={serviceForm.unit} onChange={(event) => setServiceForm((current) => ({ ...current, unit: event.target.value }))} placeholder="job, hour, visit, item" /></label><label>Variant<input className="input-control" maxLength={60} value={serviceForm.variant} onChange={(event) => setServiceForm((current) => ({ ...current, variant: event.target.value }))} placeholder="e.g. A4, Blue, 500ml" /></label><label>SKU<input className="input-control" maxLength={60} value={serviceForm.sku} onChange={(event) => setServiceForm((current) => ({ ...current, sku: event.target.value }))} placeholder="Internal stock code" /></label><label>ISBN<input className="input-control" maxLength={20} value={serviceForm.isbn} onChange={(event) => setServiceForm((current) => ({ ...current, isbn: event.target.value }))} placeholder="978-…" /></label><label>Barcode<input className="input-control" maxLength={60} value={serviceForm.barcode} onChange={(event) => setServiceForm((current) => ({ ...current, barcode: event.target.value }))} placeholder="EAN-13 or QR value" /></label><label>Grade level<input className="input-control" maxLength={40} value={serviceForm.gradeLevel} onChange={(event) => setServiceForm((current) => ({ ...current, gradeLevel: event.target.value }))} placeholder="e.g. Grade 7, Form 2" /></label><label className="span-two">Customer-facing description<textarea className="input-control" rows={3} maxLength={500} value={serviceForm.description} onChange={(event) => setServiceForm((current) => ({ ...current, description: event.target.value }))} /></label></div></div><div className="settings-section"><h3>Pricing</h3><div className="settings-grid"><label>Default price<input className="input-control" type="number" min="0" step="0.01" required value={serviceForm.defaultPrice} onChange={(event) => setServiceForm((current) => ({ ...current, defaultPrice: event.target.value }))} /></label><label>Tax rate (%)<input className="input-control" type="number" min="0" max="100" step="0.01" value={serviceForm.defaultTaxRate} onChange={(event) => setServiceForm((current) => ({ ...current, defaultTaxRate: event.target.value }))} placeholder={`Business default (${business?.defaultTaxRate ?? 0}%)`} /></label></div></div>{(user.teamRole === 'OWNER' || user.teamRole === 'ADMIN') && <div className="settings-section"><h3>Supplier &amp; cost</h3><div className="settings-grid"><label>Publisher<input className="input-control" maxLength={100} value={serviceForm.publisher} onChange={(event) => setServiceForm((current) => ({ ...current, publisher: event.target.value }))} placeholder="Publisher name" /></label><label>Supplier name<input className="input-control" maxLength={100} value={serviceForm.supplierName} onChange={(event) => setServiceForm((current) => ({ ...current, supplierName: event.target.value }))} /></label><label>Supplier SKU<input className="input-control" maxLength={60} value={serviceForm.supplierSku} onChange={(event) => setServiceForm((current) => ({ ...current, supplierSku: event.target.value }))} /></label><label>Cost price<input className="input-control" type="number" min="0" step="0.01" value={serviceForm.costPrice} onChange={(event) => setServiceForm((current) => ({ ...current, costPrice: event.target.value }))} placeholder="Your cost / buying price" /></label></div></div>}<div className="settings-section"><h3>Image</h3><div className="settings-grid"><label className="span-two">Image URL<input className="input-control" type="url" maxLength={500} value={serviceForm.imageUrl} onChange={(event) => setServiceForm((current) => ({ ...current, imageUrl: event.target.value }))} placeholder="https://…" /><small className="field-hint">Direct link to a product image. Shown as thumbnail in the catalogue list.</small></label></div>{serviceForm.imageUrl && <img src={serviceForm.imageUrl} alt="Preview" className="catalogue-thumb" style={{ marginTop: 8 }} />}</div><div className="settings-section"><h3>Stock</h3><div className="settings-grid"><label className="span-two checkbox-field-label"><input type="checkbox" checked={serviceForm.trackStock} onChange={(event) => setServiceForm((current) => ({ ...current, trackStock: event.target.checked }))} /> Track stock quantity for this item</label><label>Stock quantity<input className="input-control" type="number" min="0" step="1" disabled={!serviceForm.trackStock} value={serviceForm.stockQty} onChange={(event) => setServiceForm((current) => ({ ...current, stockQty: event.target.value }))} placeholder="Current on-hand qty" /></label><label>Reorder level<input className="input-control" type="number" min="0" step="1" disabled={!serviceForm.trackStock} value={serviceForm.reorderLevel} onChange={(event) => setServiceForm((current) => ({ ...current, reorderLevel: event.target.value }))} placeholder="Alert threshold" /></label></div><p className="field-hint">Stock quantity and reorder level are managed by stock transactions. Enable tracking to record movements.</p></div>{serviceError && <p className="form-error" role="alert">{serviceError}</p>}<div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setServiceModal(false)}>Cancel</button><button type="submit" className="button button-primary">{serviceForm.id ? 'Save item' : 'Add item'}</button></div></form></div>}
       {templateModal && editor && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setTemplateModal(false) }}><form className="customer-modal" onSubmit={(event) => void saveQuoteTemplate(event)}><div className="modal-heading"><div><p className="workspace-eyebrow">Reusable workflow</p><h2>Save this quote as a template</h2></div><button className="quiet-button" type="button" onClick={() => setTemplateModal(false)} aria-label="Close">×</button></div><label className="field-label">Template name<input className="input-control" required maxLength={100} value={templateName} onChange={(event) => setTemplateName(event.target.value)} placeholder="e.g. Bathroom leak repair" /></label><label className="field-label">When do you use it?<textarea className="input-control" rows={3} maxLength={300} value={templateDescription} onChange={(event) => setTemplateDescription(event.target.value)} placeholder="Briefly describe the job flow" /></label><p className="field-hint">This saves the current quote lines, notes, and terms as a starter for your next quote.</p><div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setTemplateModal(false)}>Cancel</button><button type="submit" className="button button-primary">Save template</button></div></form></div>}
