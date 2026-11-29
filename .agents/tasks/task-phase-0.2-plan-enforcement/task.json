@@ -1,0 +1,7 @@
+{
+  "task_id": "task-phase-0.2-plan-enforcement",
+  "task_description": "Phase 0.2: enforce plan entitlements unconditionally for Jobs, Reports, and M-Pesa customer collection. Starter users are always gated. Add reports date-range scoping. Surface upgrade prompts in the frontend.",
+  "status": "completed",
+  "feature_order": ["FEAT-001", "FEAT-002"],
+  "blocked_reason": null
+}
