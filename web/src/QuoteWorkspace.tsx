@@ -13,6 +13,7 @@ import JobsPanel from './JobsPanel'
 import InvoicesPanel from './InvoicesPanel'
 import ReportsPanel from './ReportsPanel'
 import TeamPanel from './TeamPanel'
+import SuppliersPanel from './SuppliersPanel'
 import './Workspace.css'
 import googlePlayBadge from './assets/google-play-badge.svg'
 
@@ -81,7 +82,7 @@ type AiDraftResponse = {
   questions: string[]
   warnings: string[]
 }
-type Page = 'dashboard' | 'quotes' | 'customers' | 'services' | 'jobs' | 'invoices' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation'
+type Page = 'dashboard' | 'quotes' | 'customers' | 'services' | 'jobs' | 'invoices' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation' | 'suppliers'
 type ChartRange = '7D' | '30D' | '90D' | '1Y'
 type CustomerForm = { id: string; name: string; phone: string; email: string }
 type EmailSettings = { provider: 'PLATFORM' | 'CUSTOM'; senderName: string; senderEmail: string; customDomain: string; domainStatus: string; domainRecords: unknown[] | null; apiKeySet: boolean; encryptionReady: boolean; platformSenderAvailable: boolean }
@@ -1235,7 +1236,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     changePage('quotes')
     setQuoteStatusFilter('APPROVED')
   }
-  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'customers' ? 'Customers' : page === 'services' ? 'Services & products' : page === 'jobs' ? 'Jobs' : page === 'invoices' ? 'Finance' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
+  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'customers' ? 'Customers' : page === 'services' ? 'Services & products' : page === 'jobs' ? 'Jobs' : page === 'invoices' ? 'Finance' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
 
   if (loading) return <main className="workspace-loading">Loading your workspace…</main>
 
@@ -1252,6 +1253,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
             <button type="button" className={'app-nav-item ' + (page === 'quotes' ? 'active' : '')} onClick={() => changePage('quotes')}><span className="nav-icon nav-glyph" aria-hidden="true">▤</span><span>Quotes</span>{quotes.length > 0 && <small>{quotes.length}</small>}</button>
             <button type="button" className={'app-nav-item ' + (page === 'customers' ? 'active' : '')} onClick={() => changePage('customers')}><span className="nav-icon nav-glyph" aria-hidden="true">♙</span><span>Customers</span></button>
             <button type="button" className={'app-nav-item ' + (page === 'services' ? 'active' : '')} onClick={() => changePage('services')}><span className="nav-icon nav-glyph" aria-hidden="true">◇</span><span>Catalogue</span></button>
+            <button type="button" className={'app-nav-item ' + (page === 'suppliers' ? 'active' : '')} onClick={() => changePage('suppliers')}><span className="nav-icon nav-glyph" aria-hidden="true">⊞</span><span>Suppliers</span></button>
           </div>
           <div className="sidebar-nav-group">
             <span className="sidebar-section-label">Find work</span>
@@ -1440,6 +1442,8 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
         {page === 'reports' && business && <ReportsPanel onNavigate={(p) => changePage(p as Page)} />}
 
         {page === 'team' && business && <TeamPanel business={business} />}
+
+        {page === 'suppliers' && business && <SuppliersPanel business={business} />}
 
         {page === 'editor' && editor && business && (
           <section className="editor-content">
