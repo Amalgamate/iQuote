@@ -5027,6 +5027,290 @@ app.post('/api/marketplace/invitations/:id/decline', requireAuth, async (req, re
   res.json({ invitation: declined })
 })
 
+// ─── Proposal helpers ──────────────────────────────────────────────────────────
+
+interface ProposalLineItem {
+  description: string
+  quantity: number
+  unit: string
+  unitPrice: number
+  taxRate: number | null
+}
+
+function parseProposalInput(body: unknown): { value: { lineItems: ProposalLineItem[]; notes: string | null; timeline: string | null; currency: string } } | { error: string } {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { error: 'Provide proposal details.' }
+  const input = body as Record<string, unknown>
+
+  const rawLineItems = input.lineItems
+  if (!Array.isArray(rawLineItems) || rawLineItems.length < 1 || rawLineItems.length > 50) {
+    return { error: 'lineItems must be an array of 1 to 50 items.' }
+  }
+  const lineItems: ProposalLineItem[] = []
+  for (const rawItem of rawLineItems) {
+    if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) {
+      return { error: 'Each line item must be an object.' }
+    }
+    const item = rawItem as Record<string, unknown>
+    const description = typeof item.description === 'string' ? item.description.trim() : ''
+    if (!description || description.length > 500) {
+      return { error: 'Each line item description must be a non-empty string of at most 500 characters.' }
+    }
+    const quantity = Number(item.quantity)
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      return { error: 'Each line item quantity must be a positive number.' }
+    }
+    const unit = typeof item.unit === 'string' ? item.unit.trim() : ''
+    if (!unit || unit.length > 40) {
+      return { error: 'Each line item unit must be a non-empty string of at most 40 characters.' }
+    }
+    const unitPrice = Number(item.unitPrice)
+    if (!Number.isFinite(unitPrice) || unitPrice < 0) {
+      return { error: 'Each line item unitPrice must be a non-negative number.' }
+    }
+    let taxRate: number | null = null
+    if (item.taxRate !== undefined && item.taxRate !== null) {
+      taxRate = Number(item.taxRate)
+      if (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100) {
+        return { error: 'Each line item taxRate must be a number between 0 and 100, or null.' }
+      }
+    }
+    lineItems.push({ description, quantity, unit, unitPrice, taxRate })
+  }
+
+  let notes: string | null = null
+  if (input.notes !== undefined && input.notes !== null) {
+    if (typeof input.notes !== 'string' || input.notes.trim().length > 4000) {
+      return { error: 'notes must be a string of at most 4,000 characters.' }
+    }
+    notes = input.notes.trim() || null
+  }
+
+  let timeline: string | null = null
+  if (input.timeline !== undefined && input.timeline !== null) {
+    if (typeof input.timeline !== 'string' || input.timeline.trim().length > 500) {
+      return { error: 'timeline must be a string of at most 500 characters.' }
+    }
+    timeline = input.timeline.trim() || null
+  }
+
+  const rawCurrency = input.currency ?? 'KES'
+  if (typeof rawCurrency !== 'string' || !/^[A-Za-z]{3}$/.test(rawCurrency.trim())) {
+    return { error: 'currency must be a three-letter currency code.' }
+  }
+  const currency = rawCurrency.trim().toUpperCase()
+
+  return { value: { lineItems, notes, timeline, currency } }
+}
+
+function computeProposalTotals(items: ProposalLineItem[]): { subtotal: number; taxTotal: number; total: number } {
+  const subtotal = roundMoney(items.reduce((s, l) => s + l.quantity * l.unitPrice, 0))
+  const taxTotal = roundMoney(items.reduce((s, l) => s + l.quantity * l.unitPrice * (l.taxRate ?? 0) / 100, 0))
+  return { subtotal, taxTotal, total: roundMoney(subtotal + taxTotal) }
+}
+
+// POST /api/marketplace/invitations/:id/proposal — supplier submits first proposal
+app.post('/api/marketplace/invitations/:id/proposal', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+
+  const id = String(req.params.id)
+  const invitation = await prisma.rFQInvitation.findFirst({
+    where: { id, supplierOrgId: actor.organisationId },
+    select: { id: true, status: true, rfqId: true, supplierOrgId: true, rfq: { select: { status: true } } },
+  })
+  if (!invitation) return res.status(404).json({ message: 'Invitation not found.' })
+  if (invitation.status !== 'ACCEPTED') return res.status(409).json({ message: 'Only accepted invitations can have a proposal submitted.' })
+  if (invitation.rfq.status !== 'OPEN') return res.status(409).json({ message: 'The RFQ is no longer open.' })
+
+  const existing = await prisma.marketplaceProposal.findUnique({ where: { invitationId: id } })
+  if (existing) return res.status(409).json({ message: 'A proposal already exists. Use PUT to revise.' })
+
+  const parsed = parseProposalInput(req.body)
+  if ('error' in parsed) return res.status(400).json({ message: parsed.error })
+  const { lineItems, notes, timeline, currency } = parsed.value
+  const totals = computeProposalTotals(lineItems)
+  const now = new Date()
+
+  const proposal = await prisma.$transaction(async (tx) => {
+    return tx.marketplaceProposal.create({
+      data: {
+        rfqId: invitation.rfqId,
+        supplierOrgId: actor.organisationId as string,
+        invitationId: id,
+        lineItems: lineItems as unknown as import('@prisma/client').Prisma.InputJsonValue,
+        notes,
+        timeline,
+        currency,
+        subtotal: totals.subtotal,
+        taxTotal: totals.taxTotal,
+        total: totals.total,
+        submittedAt: now,
+        revisions: {
+          create: {
+            revisionNumber: 1,
+            lineItems: lineItems as unknown as import('@prisma/client').Prisma.InputJsonValue,
+            notes,
+            timeline,
+            subtotal: totals.subtotal,
+            taxTotal: totals.taxTotal,
+            total: totals.total,
+            submittedAt: now,
+            submittedBy: user.id,
+          },
+        },
+      },
+      include: { revisions: { orderBy: { revisionNumber: 'asc' } } },
+    })
+  })
+
+  res.status(201).json({ proposal })
+})
+
+// PUT /api/marketplace/invitations/:id/proposal — supplier revises existing proposal
+app.put('/api/marketplace/invitations/:id/proposal', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+
+  const id = String(req.params.id)
+  const invitation = await prisma.rFQInvitation.findFirst({
+    where: { id, supplierOrgId: actor.organisationId },
+    select: { id: true, status: true, rfqId: true, supplierOrgId: true, rfq: { select: { status: true } } },
+  })
+  if (!invitation) return res.status(404).json({ message: 'Invitation not found.' })
+  if (invitation.status !== 'ACCEPTED') return res.status(409).json({ message: 'Only accepted invitations can have a proposal revised.' })
+  if (invitation.rfq.status !== 'OPEN') return res.status(409).json({ message: 'The RFQ is no longer open.' })
+
+  const proposal = await prisma.marketplaceProposal.findUnique({
+    where: { invitationId: id },
+    include: { revisions: { select: { id: true } } },
+  })
+  if (!proposal) return res.status(404).json({ message: 'No proposal found. Use POST to submit.' })
+  if (proposal.status === 'WITHDRAWN') return res.status(409).json({ message: 'A withdrawn proposal cannot be revised.' })
+
+  const parsed = parseProposalInput(req.body)
+  if ('error' in parsed) return res.status(400).json({ message: parsed.error })
+  const { lineItems, notes, timeline, currency } = parsed.value
+  const totals = computeProposalTotals(lineItems)
+  const now = new Date()
+  const nextRevisionNumber = proposal.revisions.length + 1
+
+  const updated = await prisma.$transaction(async (tx) => {
+    await tx.proposalRevision.create({
+      data: {
+        proposalId: proposal.id,
+        revisionNumber: nextRevisionNumber,
+        lineItems: lineItems as unknown as import('@prisma/client').Prisma.InputJsonValue,
+        notes,
+        timeline,
+        subtotal: totals.subtotal,
+        taxTotal: totals.taxTotal,
+        total: totals.total,
+        submittedAt: now,
+        submittedBy: user.id,
+      },
+    })
+    return tx.marketplaceProposal.update({
+      where: { id: proposal.id },
+      data: {
+        lineItems: lineItems as unknown as import('@prisma/client').Prisma.InputJsonValue,
+        notes,
+        timeline,
+        currency,
+        subtotal: totals.subtotal,
+        taxTotal: totals.taxTotal,
+        total: totals.total,
+        updatedAt: now,
+      },
+      include: { revisions: { orderBy: { revisionNumber: 'asc' } } },
+    })
+  })
+
+  res.json({ proposal: updated })
+})
+
+// DELETE /api/marketplace/invitations/:id/proposal — supplier withdraws proposal
+app.delete('/api/marketplace/invitations/:id/proposal', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+
+  const id = String(req.params.id)
+  const proposal = await prisma.marketplaceProposal.findFirst({
+    where: { invitationId: id, supplierOrgId: actor.organisationId },
+    select: { id: true, status: true, rfqId: true },
+  })
+  if (!proposal) return res.status(404).json({ message: 'Proposal not found.' })
+  if (proposal.status === 'WITHDRAWN') return res.status(409).json({ message: 'This proposal is already withdrawn.' })
+
+  const rfq = await prisma.rFQ.findFirst({ where: { id: proposal.rfqId }, select: { status: true } })
+  if (!rfq || rfq.status !== 'OPEN') return res.status(409).json({ message: 'The RFQ is no longer open.' })
+
+  const withdrawnAt = new Date()
+  const withdrawn = await prisma.marketplaceProposal.update({
+    where: { id: proposal.id },
+    data: { status: 'WITHDRAWN', withdrawnAt },
+    select: { id: true, status: true, withdrawnAt: true },
+  })
+
+  res.json({ proposal: withdrawn })
+})
+
+// GET /api/marketplace/invitations/:id/proposal — supplier views own proposal
+app.get('/api/marketplace/invitations/:id/proposal', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+
+  const id = String(req.params.id)
+  const proposal = await prisma.marketplaceProposal.findFirst({
+    where: { invitationId: id, supplierOrgId: actor.organisationId },
+    include: { revisions: { orderBy: { revisionNumber: 'asc' } } },
+  })
+  if (!proposal) return res.status(404).json({ message: 'Proposal not found.' })
+
+  res.json({ proposal })
+})
+
+// GET /api/marketplace/rfqs/:id/proposals — buyer views all non-withdrawn proposals
+app.get('/api/marketplace/rfqs/:id/proposals', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['BUYER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+
+  const id = String(req.params.id)
+  const rfq = await prisma.rFQ.findFirst({ where: { id, organisationId: actor.organisationId } })
+  if (!rfq) return res.status(404).json({ message: 'RFQ not found.' })
+
+  const proposals = await prisma.marketplaceProposal.findMany({
+    where: { rfqId: id, status: { not: 'WITHDRAWN' } },
+    include: { revisions: { orderBy: { revisionNumber: 'desc' }, take: 1 } },
+    orderBy: { submittedAt: 'asc' },
+  })
+
+  const supplierOrgIds = proposals.map((p) => p.supplierOrgId)
+  const profiles = await prisma.marketplaceProfile.findMany({
+    where: { organisationId: { in: supplierOrgIds } },
+    select: { organisationId: true, displayName: true },
+  })
+  const displayNameMap = new Map(profiles.map((p) => [p.organisationId, p.displayName]))
+
+  const enriched = proposals.map((p) => ({
+    ...p,
+    supplierDisplayName: displayNameMap.get(p.supplierOrgId) ?? null,
+  }))
+
+  res.json({ proposals: enriched })
+})
+
+// ─── End proposal endpoints ────────────────────────────────────────────────────
+
 app.put('/api/marketplace/rfqs/:id', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
