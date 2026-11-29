@@ -123,6 +123,8 @@ model Organisation {
   marketplaceProfile  MarketplaceProfile?
   rfqs                RFQ[]
   rfqInvitations      RFQInvitation[]
+  purchaseOrders      PurchaseOrder[]
+  poSequences         POSequence[]
 
   @@index([status, archivedAt])
 }
@@ -173,6 +175,8 @@ model RFQ {
   updatedAt       DateTime     @updatedAt
   lineItems       RFQLineItem[]
   invitations     RFQInvitation[]
+  proposals       MarketplaceProposal[]
+  purchaseOrders  PurchaseOrder[]
 
   @@index([organisationId, status])
   @@index([status, deadline])
@@ -209,6 +213,7 @@ model RFQInvitation {
   declinedAt           DateTime?
   expiredAt            DateTime?
   createdBy            String
+  proposal             MarketplaceProposal?
 
   @@unique([rfqId, supplierOrgId])
   @@index([supplierOrgId, status])
@@ -1028,4 +1033,101 @@ model Supplier {
   @@unique([organisationId, name])
   @@index([organisationId, active])
   @@index([organisationId, archivedAt, name])
+}
+
+model MarketplaceProposal {
+  id             String            @id @default(cuid())
+  rfqId          String
+  rfq            RFQ               @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  supplierOrgId  String
+  invitationId   String            @unique
+  invitation     RFQInvitation     @relation(fields: [invitationId], references: [id], onDelete: Cascade)
+  status         String            @default("SUBMITTED")
+  lineItems      Json
+  notes          String?
+  timeline       String?
+  currency       String            @default("KES")
+  subtotal       Decimal           @db.Decimal(14, 2)
+  taxTotal       Decimal           @default(0) @db.Decimal(14, 2)
+  total          Decimal           @db.Decimal(14, 2)
+  submittedAt    DateTime          @default(now())
+  withdrawnAt    DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  revisions      ProposalRevision[]
+
+  @@unique([rfqId, supplierOrgId])
+  @@index([rfqId, status])
+  @@index([supplierOrgId, status])
+}
+
+model ProposalRevision {
+  id             String              @id @default(cuid())
+  proposalId     String
+  proposal       MarketplaceProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  revisionNumber Int
+  lineItems      Json
+  notes          String?
+  timeline       String?
+  subtotal       Decimal             @db.Decimal(14, 2)
+  taxTotal       Decimal             @default(0) @db.Decimal(14, 2)
+  total          Decimal             @db.Decimal(14, 2)
+  submittedAt    DateTime            @default(now())
+  submittedBy    String
+
+  @@unique([proposalId, revisionNumber])
+  @@index([proposalId, revisionNumber])
+}
+
+model MarketplaceAudit {
+  id             String   @id @default(cuid())
+  rfqId          String?
+  organisationId String
+  actorId        String
+  actorName      String
+  event          String
+  details        Json?
+  createdAt      DateTime @default(now())
+
+  @@index([rfqId, createdAt])
+  @@index([organisationId, createdAt])
+}
+
+model PurchaseOrder {
+  id              String       @id @default(cuid())
+  organisationId  String
+  organisation    Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  rfqId           String?
+  rfq             RFQ?         @relation(fields: [rfqId], references: [id], onDelete: SetNull)
+  supplierOrgId   String
+  proposalId      String?
+  poNumber        String
+  status          String       @default("ISSUED")
+  lineItems       Json
+  currency        String       @default("KES")
+  subtotal        Decimal      @db.Decimal(14, 2)
+  taxTotal        Decimal      @default(0) @db.Decimal(14, 2)
+  total           Decimal      @db.Decimal(14, 2)
+  notes           String?
+  deliveryAddress String?
+  requiredBy      DateTime?
+  issuedAt        DateTime     @default(now())
+  acknowledgedAt  DateTime?
+  fulfilledAt     DateTime?
+  cancelledAt     DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@unique([organisationId, poNumber])
+  @@index([organisationId, status])
+  @@index([supplierOrgId, status])
+}
+
+model POSequence {
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  year           Int
+  nextNumber     Int          @default(0)
+
+  @@id([organisationId, year])
 }
