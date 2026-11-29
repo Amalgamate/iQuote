@@ -1,0 +1,26 @@
+{
+  "project_type": "Node.js/Express API + React/Vite frontend, TypeScript ESM throughout, Prisma 5.22/PostgreSQL",
+  "language": "TypeScript",
+  "build_system": "api: tsc (npm run build); web: Vite (npm run build). Both are independent packages under their own directories.",
+  "test_framework": "Vitest + supertest in api/tests/. Run with `cd api && npm test` (alias for `vitest run`). Tests that need a real database check `process.env.DATABASE_URL` and skip when absent.",
+  "build_command": "cd api && npm run build  AND  cd web && npm run build",
+  "test_command": "cd api && npm test",
+  "verification_instructions": "1. cd api && npm run build — must exit 0 with no TypeScript errors. 2. cd api && npm test — all tests pass. 3. cd web && npm run build — Vite build exits 0.",
+  "snapshot_or_generated_files": null,
+  "environment_constraints": "No production database. Tests that require DATABASE_URL skip gracefully when it is absent. Never run prisma db push against production.",
+  "contribution_requirements": "Follow existing code patterns exactly. No unrequested refactors. Each change must leave the codebase buildable.",
+  "key_patterns": "Gate pattern in index.ts: after getOrganisationId null-check, call getEntitlements(organisationId) then featureAllowed(ent, feature); on false return res.status(403).json({ message: featureUnavailableMessage(feature, label), code: PLAN_FEATURE_CODE }). Error display in React panels: catch block sets state string, renders via <div className='workspace-alert' role='alert'>. No upgrade modal components exist — use inline banner.",
+  "relevant_files": [
+    "api/src/index.ts",
+    "api/src/plans.ts",
+    "api/src/feature-flags.ts",
+    "api/tests/plans.test.ts",
+    "api/tests/tenant-isolation.test.ts",
+    "web/src/api.ts",
+    "web/src/JobsPanel.tsx",
+    "web/src/ReportsPanel.tsx",
+    "web/src/InvoicesPanel.tsx",
+    "web/src/QuoteWorkspace.tsx"
+  ],
+  "directory_structure": "api/src/index.ts — single ~6955-line Express route file; api/src/plans.ts — entitlement definitions; api/tests/ — all test files; web/src/ — React components; web/src/api.ts — apiRequest helper"
+}
