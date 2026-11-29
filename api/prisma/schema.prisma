@@ -121,6 +121,8 @@ model Organisation {
   suppliers           Supplier[]
   aiDraftLogs         AiDraftLog[]
   marketplaceProfile  MarketplaceProfile?
+  rfqs                RFQ[]
+  rfqInvitations      RFQInvitation[]
 
   @@index([status, archivedAt])
 }
@@ -147,9 +149,68 @@ model MarketplaceProfile {
   rejectionReason    String?
   createdAt          DateTime     @default(now())
   updatedAt          DateTime     @updatedAt
+  invitations        RFQInvitation[]
 
   @@index([role, verificationStatus])
   @@index([pilotCohort, verificationStatus])
+}
+
+model RFQ {
+  id              String       @id @default(cuid())
+  organisationId  String
+  organisation    Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  title           String
+  description     String?
+  category        String
+  location        String?
+  currency        String       @default("KES")
+  budgetAmount    Decimal?     @db.Decimal(14, 2)
+  budgetVisible   Boolean      @default(false)
+  deadline        DateTime?
+  status          String       @default("DRAFT")
+  attachments     Json         @default("[]")
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  lineItems       RFQLineItem[]
+  invitations     RFQInvitation[]
+
+  @@index([organisationId, status])
+  @@index([status, deadline])
+}
+
+model RFQLineItem {
+  id            String   @id @default(cuid())
+  rfqId         String
+  rfq           RFQ      @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  description   String
+  quantity      Decimal  @db.Decimal(12, 3)
+  unit          String   @default("unit")
+  specification String?
+  sortPosition  Int      @default(0)
+  createdAt     DateTime @default(now())
+
+  @@index([rfqId, sortPosition])
+}
+
+model RFQInvitation {
+  id                      String             @id @default(cuid())
+  rfqId                   String
+  rfq                     RFQ                @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  providerOrganisationId  String
+  providerOrganisation    Organisation       @relation(fields: [providerOrganisationId], references: [id], onDelete: Cascade)
+  providerProfileId       String
+  providerProfile         MarketplaceProfile @relation(fields: [providerProfileId], references: [id], onDelete: Cascade)
+  status                  InvitationStatus   @default(PENDING)
+  sentAt                  DateTime           @default(now())
+  respondedAt             DateTime?
+  acceptedAt              DateTime?
+  declinedAt              DateTime?
+  expiredAt               DateTime?
+  createdBy               String
+
+  @@unique([rfqId, providerOrganisationId])
+  @@index([providerOrganisationId, status])
+  @@index([rfqId, status])
 }
 
 model OrganisationMembership {
@@ -428,6 +489,13 @@ enum QuoteStatus {
   SENT
   VIEWED
   APPROVED
+  DECLINED
+  EXPIRED
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
   DECLINED
   EXPIRED
 }

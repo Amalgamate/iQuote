@@ -4479,6 +4479,101 @@ function parseMarketplaceProfileInput(body: unknown): { value: MarketplaceProfil
   }
 }
 
+type RfqInput = {
+  title: string
+  description: string | null
+  category: string
+  location: string | null
+  currency: string
+  budgetAmount: string | null
+  budgetVisible: boolean
+  deadline: Date | null
+  lineItems: Array<{ description: string; quantity: string; unit: string; specification: string | null; sortPosition: number }>
+}
+
+function parseRfqInput(body: unknown): { value: RfqInput } | { error: string } {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { error: 'Provide RFQ details.' }
+  const input = body as Record<string, unknown>
+  const readText = (key: string, maximum: number, defaultValue: string | null = null): string | null | undefined => {
+    const raw = input[key]
+    if (raw === undefined || raw === null) return defaultValue
+    if (typeof raw !== 'string') return undefined
+    const value = raw.trim()
+    return value.length <= maximum ? value || defaultValue : undefined
+  }
+
+  const title = readText('title', 160, '')
+  const description = readText('description', 4000)
+  const category = readText('category', 120, '')
+  const location = readText('location', 160)
+  if (title === undefined || title === null || description === undefined || category === undefined || category === null || location === undefined) {
+    return { error: 'Title, description, category, or location is invalid or too long.' }
+  }
+
+  const rawCurrency = input.currency ?? 'KES'
+  if (typeof rawCurrency !== 'string' || !/^[A-Za-z]{3}$/.test(rawCurrency.trim())) {
+    return { error: 'Currency must be a three-letter currency code.' }
+  }
+  const currency = rawCurrency.trim().toUpperCase()
+
+  const budgetVisible = input.budgetVisible === undefined ? false : input.budgetVisible
+  if (typeof budgetVisible !== 'boolean') return { error: 'Budget visibility must be true or false.' }
+
+  let budgetAmount: string | null = null
+  if (input.budgetAmount !== undefined && input.budgetAmount !== null && input.budgetAmount !== '') {
+    const rawAmount = String(input.budgetAmount)
+    if (!/^\d{1,12}(?:\.\d{1,2})?$/.test(rawAmount) || Number(rawAmount) < 0) {
+      return { error: 'Budget must be a non-negative amount with up to two decimal places.' }
+    }
+    budgetAmount = rawAmount
+  }
+
+  let deadline: Date | null = null
+  if (input.deadline !== undefined && input.deadline !== null && input.deadline !== '') {
+    if (typeof input.deadline !== 'string') return { error: 'Deadline must be a valid date.' }
+    deadline = new Date(input.deadline)
+    if (Number.isNaN(deadline.getTime())) return { error: 'Deadline must be a valid date.' }
+  }
+
+  const rawLineItems = input.lineItems === undefined ? [] : input.lineItems
+  if (!Array.isArray(rawLineItems) || rawLineItems.length > 100) {
+    return { error: 'Line items must be a list of no more than 100 items.' }
+  }
+  const lineItems: RfqInput['lineItems'] = []
+  for (const [sortPosition, rawItem] of rawLineItems.entries()) {
+    if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) {
+      return { error: 'Each line item must include a description and positive quantity.' }
+    }
+    const item = rawItem as Record<string, unknown>
+    const itemDescription = typeof item.description === 'string' ? item.description.trim() : ''
+    const rawQuantity = String(item.quantity ?? '')
+    const quantity = Number(rawQuantity)
+    const rawUnit = item.unit === undefined || item.unit === null || item.unit === '' ? 'unit' : item.unit
+    const unit = typeof rawUnit === 'string' ? rawUnit.trim() : ''
+    const specification = item.specification === undefined || item.specification === null || item.specification === ''
+      ? null
+      : typeof item.specification === 'string' ? item.specification.trim() : undefined
+    if (
+      !itemDescription ||
+      itemDescription.length > 500 ||
+      !/^\d{1,9}(?:\.\d{1,3})?$/.test(rawQuantity) ||
+      !Number.isFinite(quantity) ||
+      quantity <= 0 ||
+      !unit ||
+      unit.length > 40 ||
+      specification === undefined ||
+      (specification !== null && specification.length > 1000)
+    ) {
+      return { error: 'Each line item needs a description, positive quantity, valid unit, and specification of at most 1,000 characters.' }
+    }
+    lineItems.push({ description: itemDescription, quantity: rawQuantity, unit, specification, sortPosition })
+  }
+
+  return { value: { title, description, category, location, currency, budgetAmount, budgetVisible, deadline, lineItems } }
+}
+
+const rfqStatuses = ['DRAFT', 'OPEN', 'CLOSED', 'AWARDED', 'EXPIRED']
+
 app.get('/api/marketplace/profile', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
@@ -4537,6 +4632,186 @@ app.put('/api/marketplace/profile', requireAuth, async (req, res) => {
     },
   })
   res.json({ profile })
+})
+
+app.post('/api/marketplace/rfqs', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'No workspace found.' })
+  const profile = await prisma.marketplaceProfile.findUnique({ where: { organisationId }, select: { role: true } })
+  if (!profile || !['BUYER', 'BOTH'].includes(profile.role)) {
+    return res.status(403).json({ message: 'A buyer marketplace profile is required to create RFQs.' })
+  }
+  const parsed = parseRfqInput(req.body)
+  if ('error' in parsed) return res.status(400).json({ message: parsed.error })
+  const { lineItems, ...fields } = parsed.value
+  const rfq = await prisma.rFQ.create({
+    data: {
+      organisationId,
+      ...fields,
+      status: 'DRAFT',
+      lineItems: { create: lineItems },
+    },
+    include: {
+      lineItems: { orderBy: { sortPosition: 'asc' } },
+      _count: { select: { invitations: true } },
+    },
+  })
+  const { _count, ...record } = rfq
+  res.status(201).json({ rfq: { ...record, invitationCount: _count.invitations } })
+})
+
+app.get('/api/marketplace/rfqs', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'No workspace found.' })
+  const rawStatus = req.query.status === undefined ? undefined : String(req.query.status).toUpperCase()
+  if (rawStatus && rawStatus !== 'ALL' && !rfqStatuses.includes(rawStatus)) {
+    return res.status(400).json({ message: 'Invalid RFQ status.' })
+  }
+  const page = Number(req.query.page ?? 1)
+  const limitValue = Number(req.query.limit ?? 25)
+  if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limitValue) || limitValue < 1) {
+    return res.status(400).json({ message: 'Page and limit must be positive integers.' })
+  }
+  const limit = Math.min(limitValue, 100)
+  const where = {
+    organisationId,
+    ...(rawStatus && rawStatus !== 'ALL' ? { status: rawStatus } : {}),
+  }
+  const [rows, totalCount] = await prisma.$transaction([
+    prisma.rFQ.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+      include: { _count: { select: { lineItems: true, invitations: true } } },
+    }),
+    prisma.rFQ.count({ where }),
+  ])
+  const rfqs = rows.map(({ _count, ...rfq }) => ({
+    ...rfq,
+    lineItemCount: _count.lineItems,
+    invitationCount: _count.invitations,
+  }))
+  res.json({ rfqs, totalCount, page, limit, hasMore: page * limit < totalCount })
+})
+
+app.get('/api/marketplace/rfqs/:id', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'No workspace found.' })
+  const rfq = await prisma.rFQ.findFirst({
+    where: { id: String(req.params.id), organisationId },
+    include: {
+      lineItems: { orderBy: { sortPosition: 'asc' } },
+      _count: { select: { invitations: true } },
+    },
+  })
+  if (!rfq) return res.status(404).json({ message: 'RFQ not found.' })
+  const { _count, ...record } = rfq
+  res.json({ rfq: { ...record, invitationCount: _count.invitations } })
+})
+
+app.put('/api/marketplace/rfqs/:id', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'No workspace found.' })
+  const id = String(req.params.id)
+  const existing = await prisma.rFQ.findFirst({ where: { id, organisationId }, select: { status: true } })
+  if (!existing) return res.status(404).json({ message: 'RFQ not found.' })
+  if (existing.status !== 'DRAFT') return res.status(409).json({ message: 'Only draft RFQs can be edited.' })
+  const parsed = parseRfqInput(req.body)
+  if ('error' in parsed) return res.status(400).json({ message: parsed.error })
+  const { lineItems, ...fields } = parsed.value
+  const rfq = await prisma.$transaction(async (transaction) => {
+    const updated = await transaction.rFQ.updateMany({
+      where: { id, organisationId, status: 'DRAFT' },
+      data: fields,
+    })
+    if (!updated.count) return null
+    await transaction.rFQLineItem.deleteMany({ where: { rfqId: id } })
+    if (lineItems.length) {
+      await transaction.rFQLineItem.createMany({ data: lineItems.map((item) => ({ ...item, rfqId: id })) })
+    }
+    return transaction.rFQ.findUnique({
+      where: { id },
+      include: { lineItems: { orderBy: { sortPosition: 'asc' } }, _count: { select: { invitations: true } } },
+    })
+  })
+  if (!rfq) return res.status(409).json({ message: 'This RFQ is no longer a draft.' })
+  const { _count, ...record } = rfq
+  res.json({ rfq: { ...record, invitationCount: _count.invitations } })
+})
+
+app.post('/api/marketplace/rfqs/:id/publish', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'No workspace found.' })
+  const id = String(req.params.id)
+  const existing = await prisma.rFQ.findFirst({
+    where: { id, organisationId },
+    include: { lineItems: { select: { id: true } } },
+  })
+  if (!existing) return res.status(404).json({ message: 'RFQ not found.' })
+  if (existing.status !== 'DRAFT') return res.status(409).json({ message: 'Only draft RFQs can be published.' })
+  if (!existing.title.trim() || !existing.category.trim() || existing.lineItems.length < 1) {
+    return res.status(400).json({ message: 'Add a title, category, and at least one line item before publishing.' })
+  }
+  const updated = await prisma.rFQ.updateMany({
+    where: { id, organisationId, status: 'DRAFT' },
+    data: { status: 'OPEN' },
+  })
+  if (!updated.count) return res.status(409).json({ message: 'This RFQ is no longer a draft.' })
+  const rfq = await prisma.rFQ.findUnique({
+    where: { id },
+    include: { lineItems: { orderBy: { sortPosition: 'asc' } }, _count: { select: { invitations: true } } },
+  })
+  if (!rfq) return res.status(404).json({ message: 'RFQ not found.' })
+  const { _count, ...record } = rfq
+  res.json({ rfq: { ...record, invitationCount: _count.invitations } })
+})
+
+app.post('/api/marketplace/rfqs/:id/close', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'No workspace found.' })
+  const id = String(req.params.id)
+  const existing = await prisma.rFQ.findFirst({ where: { id, organisationId }, select: { status: true } })
+  if (!existing) return res.status(404).json({ message: 'RFQ not found.' })
+  if (existing.status !== 'OPEN') return res.status(409).json({ message: 'Only open RFQs can be closed.' })
+  const updated = await prisma.rFQ.updateMany({
+    where: { id, organisationId, status: 'OPEN' },
+    data: { status: 'CLOSED' },
+  })
+  if (!updated.count) return res.status(409).json({ message: 'This RFQ is no longer open.' })
+  const rfq = await prisma.rFQ.findUnique({
+    where: { id },
+    include: { lineItems: { orderBy: { sortPosition: 'asc' } }, _count: { select: { invitations: true } } },
+  })
+  if (!rfq) return res.status(404).json({ message: 'RFQ not found.' })
+  const { _count, ...record } = rfq
+  res.json({ rfq: { ...record, invitationCount: _count.invitations } })
+})
+
+app.delete('/api/marketplace/rfqs/:id', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'No workspace found.' })
+  const id = String(req.params.id)
+  const existing = await prisma.rFQ.findFirst({ where: { id, organisationId }, select: { status: true } })
+  if (!existing) return res.status(404).json({ message: 'RFQ not found.' })
+  if (existing.status !== 'DRAFT') return res.status(409).json({ message: 'Only draft RFQs can be deleted.' })
+  const deleted = await prisma.rFQ.deleteMany({ where: { id, organisationId, status: 'DRAFT' } })
+  if (!deleted.count) return res.status(409).json({ message: 'This RFQ is no longer a draft.' })
+  res.status(204).end()
 })
 
 // ---- Superadmin routes ----
