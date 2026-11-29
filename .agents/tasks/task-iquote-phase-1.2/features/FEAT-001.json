@@ -1,0 +1,29 @@
+{
+  "id": "FEAT-001",
+  "type": "test",
+  "description": "Add HTTP integration tests for POST /api/quotes/ai-draft. Exploration confirmed that the endpoint, env vars, and all UI components are already implemented. The only missing piece is a test file that exercises the endpoint over HTTP using supertest, covering a Growth user (mocked Ollama returns validated lines) and a Starter user (blocked with 403).",
+  "status": "completed",
+  "steps": [
+    "Read c:\\Amalgamate\\Projects\\Trends CORE Apps\\iQuote\\.agents\\tasks\\task-iquote-phase-1.2\\context.json and c:\\Amalgamate\\Projects\\Trends CORE Apps\\iQuote\\.agents\\tasks\\plan.md first — the full test file code is reproduced verbatim in plan.md under 'Full code for api/tests/ai-draft-endpoint.test.ts'.",
+    "Create api/tests/ai-draft-endpoint.test.ts using the exact code from plan.md. The file: imports { app, prisma } from '../src/index.js', imports bcrypt from 'bcryptjs', guards the describe block with skip: !TEST_DB, seeds a GROWTH/ACTIVE workspace and a STARTER/ACTIVE workspace in beforeAll, cleans up in reverse FK order (aiDraftLog → session → organisation → user) in afterAll, calls prisma.$disconnect() in afterAll, stubs/restores fetch per-test with vi.stubGlobal/vi.unstubAllGlobals.",
+    "Run: cd api && npx vitest run tests/ai-draft-endpoint.test.ts — both tests pass (or skipped if no DATABASE_URL).",
+    "Run: cd api && npx tsc --noEmit — zero TypeScript errors.",
+    "Run: cd web && npx tsc -b --noEmit — zero TypeScript errors.",
+    "Commit: git add api/tests/ai-draft-endpoint.test.ts && git commit -m 'test: add HTTP integration tests for POST /api/quotes/ai-draft (Phase 1.2)'"
+  ],
+  "acceptance_criteria": [
+    "api/tests/ai-draft-endpoint.test.ts exists and is valid TypeScript",
+    "Running `cd api && npx vitest run tests/ai-draft-endpoint.test.ts` passes both tests when DATABASE_URL is set, or skips the entire suite when DATABASE_URL is absent",
+    "Growth user test: response status 200, body.ok === true, body.lines[0].description === 'Office cleaning', body.lines[0].needsPrice === true",
+    "Starter user test: response status 403, body.code === 'PLAN_FEATURE_UNAVAILABLE'",
+    "`cd api && npx tsc --noEmit` exits with zero errors",
+    "`cd web && npx tsc -b --noEmit` exits with zero errors"
+  ],
+  "verification": [
+    "cd api && npx vitest run tests/ai-draft-endpoint.test.ts",
+    "cd api && npx tsc --noEmit",
+    "cd web && npx tsc -b --noEmit"
+  ],
+  "blocked_reason": null,
+  "findings": "Both tests passed (DATABASE_URL present). Growth user test: 200, body.ok===true, lines[0].description==='Office cleaning', needsPrice===true. Starter user test: 403, body.code==='PLAN_FEATURE_UNAVAILABLE'. `cd api && npx tsc --noEmit` and `cd web && npx tsc -b --noEmit` both exited with zero errors. Committed as 6af437b."
+}
