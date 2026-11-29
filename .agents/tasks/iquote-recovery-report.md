@@ -68,6 +68,30 @@ Both `api/` and `web/` report clean — zero errors with `npx tsc --noEmit`.
 
 ---
 
+## Additional commit (discovered during recovery)
+
+An in-progress document intake feature was found with modified but uncommitted files: `api/src/document-intake.ts`, `api/src/ocr-service.ts`, schema changes (`documentUploadsUsed`, `documentUploadsMonth` on `Subscription`), new migration `20261130050000_document_upload_quota`, and frontend changes to `QuoteWorkspace.tsx` adding a document upload flow to the AI draft modal.
+
+This was committed as: `4029c78` — `feat: document intake — OCR/text extraction for AI quote drafting from uploaded files`
+
+---
+
+## Final commit log
+
+| Hash | Message |
+|------|---------|
+| `4029c78` | `feat: document intake — OCR/text extraction for AI quote drafting from uploaded files` |
+| `5804bce` | `docs: recovery report — phase 1.1 fixes verified, all uncommitted work committed` |
+| `e388f6a` | `chore: apply pending schema changes and migration baseline` |
+| `33cea49` | `feat: phase 1.4 — supplier contact management` |
+| `b9b2c67` | `feat: phase 0.4b — org switching, invitation acceptance, three-tier org resolution` |
+| `63de698` | `feat: phase 1.2 — AI quote drafting via Ollama` (includes QuoteWorkspace.tsx phase 1.1 fixes) |
+| `fdcfebe` | `fix: phase 1.1 review — stock payload, input interactivity, archive gate` (report only) |
+| `6a94399` | `feat: phase 1.5 — admin-configurable industry packs` |
+| `f4b0c0f` | `feat: phase 1.1 — product catalogue metadata UI` |
+
+---
+
 ## Still to do
 
 **Phase 1.4 frontend panel** — The supplier contact management API (`api/tests/suppliers.test.ts`, `api/src/plans.ts`) is committed. A frontend Suppliers panel in `QuoteWorkspace.tsx` has not been implemented. The plan file is at `.agents/tasks/iquote-phase-1.4-plan.md`.
@@ -77,3 +101,5 @@ Both `api/` and `web/` report clean — zero errors with `npx tsc --noEmit`.
 **Migration hygiene** — The `invitedBy` column on `OrganisationMembership` was added by the recovery run (`20261130040000_membership_invited_by`) rather than being part of the original phase 0.4b work. This migration should be reviewed and possibly renamed or consolidated if the project is rebased.
 
 **Phase 1.2 Ollama endpoint** — The Ollama client (`api/src/ollama-client.ts`) and AI draft endpoint in `api/src/index.ts` are committed. The endpoint is wired and the UI handles `OLLAMA_OFFLINE`/`OLLAMA_MODEL_NOT_FOUND` error codes. No gaps identified here.
+
+**Document intake feature** — Committed (`4029c78`) but has no test file yet. The OCR/extraction service and the `/api/quotes/document-draft` endpoint need tests before this feature is considered complete.
