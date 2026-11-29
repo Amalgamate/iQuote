@@ -1445,3 +1445,54 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
   .rfq-form-actions { align-items: stretch; flex-direction: column-reverse; }
   .rfq-form-actions > .button { width: 100%; }
 }
+
+.rfq-invitation-count { display: inline-flex; align-items: center; min-height: 24px; padding: 0 8px; border: 1px solid #dfe9e1; border-radius: 999px; background: #f7faf7; color: #35483c; font-size: 10px; font-weight: 650; white-space: nowrap; }
+.rfq-success { margin: 0; padding: 10px 12px; border: 1px solid #cfe5d6; border-radius: 7px; background: #f2faf4; color: #176b4b; font-size: 12px; }
+.rfq-matches { display: grid; gap: 12px; padding: 16px; border: 1px solid #e3ebe4; border-radius: 8px; background: #fbfcfb; }
+.rfq-matches-heading,.supplier-invitation-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.rfq-matches-heading h3,.supplier-invitation-heading h3 { margin: 0; color: #253b30; font-size: 14px; }
+.rfq-matches-heading p,.supplier-invitation-heading p { margin: 5px 0 0; color: #65756a; font-size: 11px; line-height: 1.5; }
+.rfq-match-list { display: grid; border-top: 1px solid #e5ece6; }
+.rfq-match-row { display: flex; align-items: flex-start; gap: 11px; padding: 12px 4px; border-bottom: 1px solid #e5ece6; cursor: pointer; }
+.rfq-match-row input { flex: 0 0 auto; width: 16px; height: 16px; margin: 2px 0 0; accent-color: #176b4b; }
+.rfq-match-copy { display: grid; gap: 4px; min-width: 0; color: #526158; font-size: 11px; line-height: 1.5; }
+.rfq-match-copy strong { color: #253b30; font-size: 12px; }
+.rfq-match-copy small { color: #65756a; font-size: 10px; }
+.rfq-match-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.rfq-match-actions .rfq-info { margin-right: auto; }
+.rfq-match-empty { padding: 12px; }
+.rfq-match-empty h4 { margin: 0 0 5px; color: #35483c; font-size: 13px; }
+.rfq-match-empty p { margin: 0; color: #65756a; font-size: 11px; line-height: 1.5; }
+.rfq-match-skeleton { display: grid; gap: 10px; padding: 8px 0; }
+.rfq-match-skeleton span { display: block; height: 40px; border-radius: 5px; background: #edf2ee; }
+.supplier-inbox { display: grid; gap: 14px; min-width: 0; }
+.supplier-inbox > .list-toolbar h2 { margin: 0; color: #20362b; font-size: 20px; }
+.supplier-inbox > .list-toolbar p { margin: 6px 0 0; color: #78867d; font-size: 12px; line-height: 1.55; }
+.supplier-inbox-list { min-width: 0; overflow: hidden; }
+.supplier-invitation-list { display: grid; }
+.supplier-invitation { display: grid; gap: 12px; padding: 16px 18px; border-bottom: 1px solid #e5ece6; }
+.supplier-invitation:last-child { border-bottom: 0; }
+.supplier-invitation-heading { align-items: center; }
+.supplier-invitation-heading h3 { font-size: 14px; }
+.supplier-invitation-meta { display: flex; flex-wrap: wrap; gap: 8px 18px; color: #65756a; font-size: 10px; }
+.supplier-invitation-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rfq-invitation-status.status-pending { background: #fff3e0; color: #875a13; }
+.rfq-invitation-status.status-accepted { background: #e8f4ed; color: #176b4b; }
+.rfq-invitation-status.status-declined { background: #fff0ef; color: #a3312c; }
+.rfq-invitation-status.status-withdrawn { background: #f0f3f0; color: #59665d; }
+.supplier-decline-form { display: grid; gap: 10px; max-width: 620px; padding: 12px; border: 1px solid #e5ece6; border-radius: 7px; background: #fbfcfb; }
+.supplier-decline-form .field-label { margin: 0; }
+.supplier-rfq-detail { display: grid; gap: 14px; padding: 14px; border-top: 1px solid #e5ece6; background: #fbfcfb; }
+.supplier-rfq-detail .rfq-detail-facts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.supplier-rfq-detail .rfq-detail-description h4,.supplier-rfq-detail .rfq-lines-heading h4 { margin: 0; color: #35483c; font-size: 13px; }
+
+@media (max-width: 760px) {
+  .supplier-rfq-detail .rfq-detail-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 480px) {
+  .rfq-matches-heading,.supplier-invitation-heading { align-items: flex-start; flex-direction: column; }
+  .rfq-match-actions { align-items: stretch; flex-direction: column; }
+  .rfq-match-actions .button { width: 100%; }
+  .supplier-rfq-detail .rfq-detail-facts { grid-template-columns: 1fr; }
+}

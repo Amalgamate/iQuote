@@ -28,6 +28,15 @@ type RFQ = {
   lineItemCount?: number
   invitationCount: number
 }
+type SupplierMatch = {
+  id: string
+  supplierOrgId: string
+  displayName: string | null
+  description: string | null
+  serviceCategories: string[]
+  coverageAreas: string[]
+  verifiedAt: string | null
+}
 type RFQForm = {
   title: string
   description: string
@@ -109,7 +118,13 @@ export default function RFQPanel({ canCreate, defaultCurrency }: Props) {
   const [form, setForm] = useState<RFQForm>(() => emptyForm(defaultCurrency || 'KES'))
   const [saving, setSaving] = useState(false)
   const [actionBusy, setActionBusy] = useState(false)
+  const [matchesVisible, setMatchesVisible] = useState(false)
+  const [matches, setMatches] = useState<SupplierMatch[]>([])
+  const [matchesLoading, setMatchesLoading] = useState(false)
+  const [selectedSupplierIds, setSelectedSupplierIds] = useState<string[]>([])
+  const [inviting, setInviting] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
 
   const loadRFQs = useCallback(async (page: number, append = false) => {
     setError('')
@@ -159,6 +174,8 @@ export default function RFQPanel({ canCreate, defaultCurrency }: Props) {
 
   const beginNewRFQ = () => {
     setError('')
+    setNotice('')
+    setMatchesVisible(false)
     setSelected(null)
     setEditingId(null)
     setForm(emptyForm(defaultCurrency || 'KES'))
@@ -259,6 +276,8 @@ export default function RFQPanel({ canCreate, defaultCurrency }: Props) {
   const openRFQ = async (rfq: RFQ) => {
     setActionBusy(true)
     setError('')
+    setNotice('')
+    setMatchesVisible(false)
     try {
       const response = await apiRequest<{ rfq: RFQ }>(`/api/marketplace/rfqs/${encodeURIComponent(rfq.id)}`)
       setSelected(response.rfq)
@@ -267,6 +286,49 @@ export default function RFQPanel({ canCreate, defaultCurrency }: Props) {
       setError(requestError instanceof Error ? requestError.message : 'Could not load this RFQ.')
     } finally {
       setActionBusy(false)
+    }
+  }
+
+  const findSuppliers = async (rfq: RFQ) => {
+    setMatchesVisible(true)
+    setMatchesLoading(true)
+    setSelectedSupplierIds([])
+    setError('')
+    try {
+      const response = await apiRequest<{ matches: SupplierMatch[] }>(
+        `/api/marketplace/rfqs/${encodeURIComponent(rfq.id)}/matches`,
+      )
+      setMatches(response.matches)
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Could not find matching suppliers.')
+      setMatches([])
+    } finally {
+      setMatchesLoading(false)
+    }
+  }
+
+  const inviteSelectedSuppliers = async () => {
+    if (!selected || !selectedSupplierIds.length) return
+    setInviting(true)
+    setError('')
+    setNotice('')
+    try {
+      const response = await apiRequest<{ invited: number }>(
+        `/api/marketplace/rfqs/${encodeURIComponent(selected.id)}/invite`,
+        { method: 'POST', body: JSON.stringify({ supplierOrgIds: selectedSupplierIds }) },
+      )
+      const invited = new Set(selectedSupplierIds)
+      setMatches((current) => current.filter((match) => !invited.has(match.supplierOrgId)))
+      setSelectedSupplierIds([])
+      setSelected((current) => current
+        ? { ...current, invitationCount: (current.invitationCount ?? 0) + response.invited }
+        : current)
+      setNotice(`${response.invited} supplier${response.invited === 1 ? '' : 's'} invited.`)
+      await loadRFQs(1)
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Could not invite the selected suppliers.')
+    } finally {
+      setInviting(false)
     }
   }
 
@@ -313,7 +375,7 @@ export default function RFQPanel({ canCreate, defaultCurrency }: Props) {
                         <td><span className={statusClass(rfq.status)}>{rfq.status}</span></td>
                         <td>{rfq.budgetAmount && rfq.budgetVisible ? formatMoney(Number(rfq.budgetAmount), rfq.currency) : rfq.budgetAmount ? 'Private' : 'Not set'}</td>
                         <td><strong>{deadlineLabel(rfq.deadline)}</strong><small className="rfq-secondary-line">{displayDate(rfq.deadline)}</small></td>
-                        <td>{rfq.invitationCount}</td>
+                        <td><span className="rfq-invitation-count">{rfq.invitationCount} invited</span></td>
                         <td><button type="button" className="quiet-button" disabled={actionBusy} onClick={() => void openRFQ(rfq)}>View</button></td>
                       </tr>
                     ))}
@@ -408,9 +470,62 @@ export default function RFQPanel({ canCreate, defaultCurrency }: Props) {
             {selected.status === 'DRAFT' && canCreate && <button type="button" className="button button-secondary" disabled={actionBusy} onClick={() => beginEdit(selected)}>Edit draft</button>}
             {selected.status === 'DRAFT' && canCreate && <button type="button" className="button button-primary" disabled={actionBusy} onClick={() => void updateStatus(selected, 'publish')}>{actionBusy ? 'Updating…' : 'Publish RFQ'}</button>}
             {selected.status === 'DRAFT' && canCreate && <button type="button" className="quiet-button danger-button" disabled={actionBusy} onClick={() => void deleteRFQ(selected)}>Delete draft</button>}
+            {selected.status === 'OPEN' && canCreate && <button type="button" className="button button-primary" disabled={matchesLoading || inviting} onClick={() => void findSuppliers(selected)}>Find suppliers</button>}
             {selected.status === 'OPEN' && <button type="button" className="button button-secondary" disabled={actionBusy} onClick={() => void updateStatus(selected, 'close')}>{actionBusy ? 'Updating…' : 'Close RFQ'}</button>}
           </div>
           {error && <p className="form-error" role="alert">{error}</p>}
+          {notice && <p className="rfq-success" role="status">{notice}</p>}
+          {matchesVisible && (
+            <section className="rfq-matches" aria-labelledby="rfq-matches-title">
+              <div className="rfq-matches-heading">
+                <div>
+                  <h3 id="rfq-matches-title">Matching verified suppliers</h3>
+                  <p>{selected.category}{selected.location ? ` · ${selected.location}` : ''} · up to 20 results</p>
+                </div>
+                <button type="button" className="quiet-button" onClick={() => setMatchesVisible(false)}>Hide matches</button>
+              </div>
+              {matchesLoading ? (
+                <div className="rfq-match-skeleton" aria-label="Loading matching suppliers"><span /><span /><span /></div>
+              ) : matches.length ? (
+                <>
+                  <div className="rfq-match-list">
+                    {matches.map((match) => (
+                      <label className="rfq-match-row" key={match.id}>
+                        <input
+                          type="checkbox"
+                          checked={selectedSupplierIds.includes(match.supplierOrgId)}
+                          disabled={inviting || (selectedSupplierIds.length >= Math.max(0, 10 - selected.invitationCount) && !selectedSupplierIds.includes(match.supplierOrgId))}
+                          onChange={(event) => setSelectedSupplierIds((current) => event.target.checked
+                            ? [...current, match.supplierOrgId]
+                            : current.filter((id) => id !== match.supplierOrgId))}
+                        />
+                        <span className="rfq-match-copy">
+                          <strong>{match.displayName || 'Supplier profile'}</strong>
+                          <small>{match.serviceCategories.join(', ')} · {match.coverageAreas.join(', ') || 'Coverage not listed'}</small>
+                          {match.description && <span>{match.description}</span>}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                  <div className="rfq-match-actions">
+                    {selected.invitationCount >= 10
+                      ? <p className="rfq-info">This RFQ has reached the 10-invitation limit.</p>
+                      : <>
+                        <p className="rfq-info">{10 - selected.invitationCount} invitation{10 - selected.invitationCount === 1 ? '' : 's'} available.</p>
+                        <button type="button" className="button button-primary" disabled={!selectedSupplierIds.length || inviting} onClick={() => void inviteSelectedSuppliers()}>
+                          {inviting ? 'Inviting…' : `Invite selected${selectedSupplierIds.length ? ` (${selectedSupplierIds.length})` : ''}`}
+                        </button>
+                      </>}
+                  </div>
+                </>
+              ) : (
+                <div className="panel-empty rfq-match-empty">
+                  <h4>No matching suppliers yet</h4>
+                  <p>There are no verified pilot suppliers for this category and coverage area.</p>
+                </div>
+              )}
+            </section>
+          )}
           <dl className="rfq-detail-facts">
             <div><dt>Deadline</dt><dd>{displayDate(selected.deadline)} <span>{deadlineLabel(selected.deadline)}</span></dd></div>
             <div><dt>Budget</dt><dd>{selected.budgetAmount ? formatMoney(Number(selected.budgetAmount), selected.currency) : 'Not set'} <span>{selected.budgetAmount ? selected.budgetVisible ? 'Visible to suppliers' : 'Private' : ''}</span></dd></div>

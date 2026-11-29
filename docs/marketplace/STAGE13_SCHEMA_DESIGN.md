@@ -116,41 +116,34 @@ model RFQ {
 A private invitation to a specific provider organisation to submit a proposal for an RFQ.
 
 ```prisma
-enum InvitationStatus {
-  PENDING
-  ACCEPTED
-  DECLINED
-  EXPIRED
-}
-
 model RFQInvitation {
-  id                String   @id @default(cuid())
-  rfqId             String
-  rfq               RFQ      @relation(fields: [rfqId], references: [id], onDelete: Cascade)
-  providerOrganisationId String
-  providerOrganisation Organisation @relation(fields: [providerOrganisationId], references: [id], onDelete: Cascade)
-  providerProfileId String
-  providerProfile   MarketplaceProfile @relation(fields: [providerProfileId], references: [id], onDelete: Cascade)
-  status            InvitationStatus @default(PENDING)
-  sentAt            DateTime @default(now())
-  respondedAt       DateTime?
-  acceptedAt        DateTime?
-  declinedAt        DateTime?
-  expiredAt         DateTime?
-  createdBy         String   // userId who sent the invitation (buyer or system)
+  id                   String             @id @default(cuid())
+  rfqId                String
+  rfq                  RFQ                @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  supplierOrgId        String
+  supplierOrganisation Organisation       @relation(fields: [supplierOrgId], references: [id], onDelete: Cascade)
+  supplierProfileId    String
+  supplierProfile      MarketplaceProfile @relation(fields: [supplierProfileId], references: [id], onDelete: Cascade)
+  status               String             @default("PENDING") // PENDING | ACCEPTED | DECLINED | WITHDRAWN
+  sentAt               DateTime           @default(now())
+  respondedAt          DateTime?
+  declineReason        String?
+  createdAt            DateTime           @default(now())
+  acceptedAt           DateTime?
+  declinedAt           DateTime?
+  expiredAt            DateTime?
+  createdBy            String
 
-  auditEntries      MarketplaceAudit[]
-
-  @@unique([rfqId, providerOrganisationId]) // no duplicate invitations
-  @@index([providerOrganisationId, status])
+  @@unique([rfqId, supplierOrgId]) // no duplicate invitations
+  @@index([supplierOrgId, status])
   @@index([rfqId, status])
 }
 ```
 
 **Privacy enforcement:**
-- A provider querying `RFQInvitation` can only see rows where `providerOrganisationId = req.organisationId`.
+- A provider querying `RFQInvitation` can only see rows where `supplierOrgId = req.organisationId`.
 - There is no endpoint that lists invitations for an RFQ visible to providers. Only the buyer and platform admins can see the full invitation list for an RFQ.
-- The `@@unique([rfqId, providerOrganisationId])` constraint prevents accidental double-invitation.
+- The `@@unique([rfqId, supplierOrgId])` constraint prevents accidental double-invitation.
 
 ### 2.4 MarketplaceProposal
 
@@ -272,7 +265,7 @@ Organisation (existing)
   │             └── 1:N ── MarketplaceProposal (as provider)
   │
   ├── 1:N ── RFQ (buyerOrganisationId)
-  ├── 1:N ── RFQInvitation (providerOrganisationId)
+  ├── 1:N ── RFQInvitation (supplierOrgId)
   ├── 1:N ── MarketplaceProposal (providerOrganisationId)
   └── 1:N ── Quote (existing, from converted proposals)
 
@@ -316,7 +309,7 @@ Privacy is enforced in the API layer using Prisma `where` clauses, not in the UI
 ```typescript
 prisma.rFQInvitation.findMany({
   where: {
-    providerOrganisationId: req.organisationId,
+    supplierOrgId: req.organisationId,
     // NOT including rfqId in a way that reveals other invitees
   },
   include: {
@@ -324,7 +317,7 @@ prisma.rFQInvitation.findMany({
   }
 })
 ```
-- Provider queries are always filtered by `providerOrganisationId = req.organisationId`.
+- Provider queries are always filtered by `supplierOrgId = req.organisationId`.
 - Provider never gets a list of invitations for an RFQ — only their own.
 - Provider cannot query `RFQInvitation` by `rfqId` alone.
 
@@ -452,10 +445,10 @@ When a buyer selects a proposal, the marketplace proposal converts to an ordinar
 | RFQ published | RFQ_PUBLISHED | buyer user | `{rfqId, deadline}` |
 | RFQ closed manually | RFQ_CLOSED | buyer user | `{rfqId, reason}` |
 | RFQ expired | RFQ_EXPIRED | system | `{rfqId, expiredAt}` |
-| Invitation sent | INVITATION_SENT | buyer user | `{rfqId, providerOrganisationId}` |
-| Invitation accepted | INVITATION_ACCEPTED | provider user | `{rfqId, providerOrganisationId}` |
-| Invitation declined | INVITATION_DECLINED | provider user | `{rfqId, providerOrganisationId, reason?}` |
-| Invitation expired | INVITATION_EXPIRED | system | `{rfqId, providerOrganisationId}` |
+| Invitation sent | INVITATION_SENT | buyer user | `{rfqId, supplierOrgId}` |
+| Invitation accepted | INVITATION_ACCEPTED | provider user | `{rfqId, supplierOrgId}` |
+| Invitation declined | INVITATION_DECLINED | provider user | `{rfqId, supplierOrgId, reason?}` |
+| Invitation withdrawn | INVITATION_WITHDRAWN | buyer user | `{rfqId, supplierOrgId}` |
 | Proposal submitted | PROPOSAL_SUBMITTED | provider user | `{rfqId, proposalId, total}` |
 | Proposal withdrawn | PROPOSAL_WITHDRAWN | provider user | `{rfqId, proposalId, reason?}` |
 | Proposal selected | PROPOSAL_SELECTED | buyer user | `{rfqId, proposalId, providerOrganisationId}` |
@@ -494,7 +487,7 @@ When Stage 12 produces a GO or NARROW decision, the schema is added via a versio
 ### Indexes to verify:
 - `MarketplaceProfile`: `(role, active, verificationStatus)` and `(pilotCohort, active)` — for provider matching queries
 - `RFQ`: `(buyerOrganisationId, status, createdAt)` — for buyer's RFQ list; `(category, status, deadline)` — for matching; `(status, deadline)` — for expiry sweeps
-- `RFQInvitation`: `(providerOrganisationId, status)` — for provider inbox; `(rfqId, status)` — for buyer's invitation overview
+- `RFQInvitation`: `(supplierOrgId, status)` — for provider inbox; `(rfqId, status)` — for buyer's invitation overview
 - `MarketplaceProposal`: `(rfqId, status)` — for buyer's proposal view; `(providerOrganisationId, status)` — for provider's proposal list
 - `MarketplaceAudit`: `(action, createdAt)`, `(actorOrganisationId, createdAt)`, `(rfqId, createdAt)` — for audit queries
 

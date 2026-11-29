@@ -193,23 +193,25 @@ model RFQLineItem {
 }
 
 model RFQInvitation {
-  id                      String             @id @default(cuid())
-  rfqId                   String
-  rfq                     RFQ                @relation(fields: [rfqId], references: [id], onDelete: Cascade)
-  providerOrganisationId  String
-  providerOrganisation    Organisation       @relation(fields: [providerOrganisationId], references: [id], onDelete: Cascade)
-  providerProfileId       String
-  providerProfile         MarketplaceProfile @relation(fields: [providerProfileId], references: [id], onDelete: Cascade)
-  status                  InvitationStatus   @default(PENDING)
-  sentAt                  DateTime           @default(now())
-  respondedAt             DateTime?
-  acceptedAt              DateTime?
-  declinedAt              DateTime?
-  expiredAt               DateTime?
-  createdBy               String
+  id                   String             @id @default(cuid())
+  rfqId                String
+  rfq                  RFQ                @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  supplierOrgId        String
+  supplierOrganisation Organisation       @relation(fields: [supplierOrgId], references: [id], onDelete: Cascade)
+  supplierProfileId    String
+  supplierProfile      MarketplaceProfile @relation(fields: [supplierProfileId], references: [id], onDelete: Cascade)
+  status               String             @default("PENDING")
+  sentAt               DateTime           @default(now())
+  respondedAt          DateTime?
+  declineReason        String?
+  createdAt            DateTime           @default(now())
+  acceptedAt           DateTime?
+  declinedAt           DateTime?
+  expiredAt            DateTime?
+  createdBy            String
 
-  @@unique([rfqId, providerOrganisationId])
-  @@index([providerOrganisationId, status])
+  @@unique([rfqId, supplierOrgId])
+  @@index([supplierOrgId, status])
   @@index([rfqId, status])
 }
 
@@ -489,13 +491,6 @@ enum QuoteStatus {
   SENT
   VIEWED
   APPROVED
-  DECLINED
-  EXPIRED
-}
-
-enum InvitationStatus {
-  PENDING
-  ACCEPTED
   DECLINED
   EXPIRED
 }

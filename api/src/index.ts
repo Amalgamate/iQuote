@@ -4574,6 +4574,26 @@ function parseRfqInput(body: unknown): { value: RfqInput } | { error: string } {
 
 const rfqStatuses = ['DRAFT', 'OPEN', 'CLOSED', 'AWARDED', 'EXPIRED']
 
+async function getMarketplaceOrganisationForRoles(userId: string, roles: readonly string[]) {
+  const organisationId = await getOrganisationId(userId)
+  if (!organisationId) {
+    return { organisationId: null, errorStatus: 409, errorMessage: 'No workspace found.' } as const
+  }
+  const profile = await prisma.marketplaceProfile.findUnique({
+    where: { organisationId },
+    select: { role: true },
+  })
+  if (!profile || !roles.includes(profile.role)) {
+    return { organisationId: null, errorStatus: 403, errorMessage: 'Your marketplace profile does not have the required role.' } as const
+  }
+  return { organisationId, errorStatus: null, errorMessage: null } as const
+}
+
+function marketplaceStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((item): item is string => typeof item === 'string')
+}
+
 app.get('/api/marketplace/profile', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
@@ -4714,6 +4734,297 @@ app.get('/api/marketplace/rfqs/:id', requireAuth, async (req, res) => {
   if (!rfq) return res.status(404).json({ message: 'RFQ not found.' })
   const { _count, ...record } = rfq
   res.json({ rfq: { ...record, invitationCount: _count.invitations } })
+})
+
+app.get('/api/marketplace/rfqs/:id/matches', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['BUYER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+  const rfq = await prisma.rFQ.findFirst({
+    where: { id: String(req.params.id), organisationId: actor.organisationId, status: 'OPEN' },
+    select: { id: true, category: true, location: true },
+  })
+  if (!rfq) return res.status(404).json({ message: 'Open RFQ not found.' })
+
+  const existingInvitations = await prisma.rFQInvitation.findMany({
+    where: { rfqId: rfq.id },
+    select: { supplierOrgId: true },
+  })
+  const invitedSupplierIds = new Set(existingInvitations.map((invitation) => invitation.supplierOrgId))
+  const category = rfq.category.trim().toLocaleLowerCase()
+  const location = rfq.location?.trim().toLocaleLowerCase()
+  const candidates = await prisma.marketplaceProfile.findMany({
+    where: {
+      organisationId: { not: actor.organisationId },
+      role: { in: ['SUPPLIER', 'BOTH'] },
+      verificationStatus: 'VERIFIED',
+      pilotCohort: true,
+    },
+    orderBy: [{ verifiedAt: 'desc' }, { createdAt: 'asc' }],
+    select: {
+      id: true,
+      organisationId: true,
+      displayName: true,
+      description: true,
+      serviceCategories: true,
+      coverageAreas: true,
+      verifiedAt: true,
+    },
+  })
+  const matches = candidates
+    .filter((profile) => {
+      if (invitedSupplierIds.has(profile.organisationId)) return false
+      const categories = marketplaceStringArray(profile.serviceCategories)
+      if (!categories.some((item) => item.trim().toLocaleLowerCase() === category)) return false
+      if (location) {
+        const areas = marketplaceStringArray(profile.coverageAreas)
+        if (!areas.some((item) => item.trim().toLocaleLowerCase() === location)) return false
+      }
+      return true
+    })
+    .slice(0, 20)
+    .map((profile) => ({
+      id: profile.id,
+      supplierOrgId: profile.organisationId,
+      displayName: profile.displayName,
+      description: profile.description,
+      serviceCategories: marketplaceStringArray(profile.serviceCategories),
+      coverageAreas: marketplaceStringArray(profile.coverageAreas),
+      verifiedAt: profile.verifiedAt,
+    }))
+  res.json({ matches })
+})
+
+app.post('/api/marketplace/rfqs/:id/invite', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['BUYER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+
+  const rawSupplierIds = req.body?.supplierOrgIds
+  if (
+    !Array.isArray(rawSupplierIds) ||
+    rawSupplierIds.length < 1 ||
+    rawSupplierIds.length > 10 ||
+    rawSupplierIds.some((id) => typeof id !== 'string')
+  ) {
+    return res.status(400).json({ message: 'Provide between 1 and 10 unique supplier organisation IDs.' })
+  }
+  const supplierOrgIds = rawSupplierIds.map((id: string) => id.trim())
+  if (supplierOrgIds.some((id) => !id) || new Set(supplierOrgIds).size !== supplierOrgIds.length) {
+    return res.status(400).json({ message: 'Provide between 1 and 10 unique supplier organisation IDs.' })
+  }
+  if (supplierOrgIds.includes(actor.organisationId)) {
+    return res.status(400).json({ message: 'You cannot invite your own organisation.' })
+  }
+
+  const result = await prisma.$transaction(async (transaction) => {
+    await transaction.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "RFQ" WHERE "id" = ${String(req.params.id)} FOR UPDATE`
+    const rfq = await transaction.rFQ.findFirst({
+      where: { id: String(req.params.id), organisationId: actor.organisationId },
+      select: { id: true, status: true },
+    })
+    if (!rfq) return { error: 'not-found' as const }
+    if (rfq.status !== 'OPEN') return { error: 'not-open' as const }
+
+    const profiles = await transaction.marketplaceProfile.findMany({
+      where: {
+        organisationId: { in: supplierOrgIds },
+        role: { in: ['SUPPLIER', 'BOTH'] },
+        verificationStatus: 'VERIFIED',
+        pilotCohort: true,
+      },
+      select: { id: true, organisationId: true },
+    })
+    if (profiles.length !== supplierOrgIds.length) return { error: 'invalid-supplier' as const }
+
+    const invitationCount = await transaction.rFQInvitation.count({ where: { rfqId: rfq.id } })
+    if (invitationCount + supplierOrgIds.length > 10) return { error: 'limit' as const }
+    const priorInvitations = await transaction.rFQInvitation.findMany({
+      where: { rfqId: rfq.id, supplierOrgId: { in: supplierOrgIds } },
+      select: { supplierOrgId: true },
+    })
+    if (priorInvitations.length) return { error: 'already-invited' as const }
+
+    await transaction.rFQInvitation.createMany({
+      data: profiles.map((profile) => ({
+        rfqId: rfq.id,
+        supplierOrgId: profile.organisationId,
+        supplierProfileId: profile.id,
+        createdBy: user.id,
+      })),
+    })
+    const invitations = await transaction.rFQInvitation.findMany({
+      where: { rfqId: rfq.id, supplierOrgId: { in: supplierOrgIds } },
+      orderBy: { createdAt: 'asc' },
+      select: {
+        id: true,
+        rfqId: true,
+        supplierOrgId: true,
+        status: true,
+        sentAt: true,
+        respondedAt: true,
+        declineReason: true,
+        createdAt: true,
+      },
+    })
+    return { invitations }
+  })
+
+  if ('error' in result) {
+    if (result.error === 'not-found') return res.status(404).json({ message: 'RFQ not found.' })
+    if (result.error === 'not-open') return res.status(409).json({ message: 'Only open RFQs can receive invitations.' })
+    if (result.error === 'invalid-supplier') return res.status(400).json({ message: 'Every supplier must have a verified supplier marketplace profile in the pilot cohort.' })
+    if (result.error === 'limit') return res.status(409).json({ message: 'An RFQ can have no more than 10 invitations.' })
+    return res.status(409).json({ message: 'One or more suppliers have already been invited.' })
+  }
+  res.status(201).json({ invited: result.invitations.length, invitations: result.invitations })
+})
+
+app.get('/api/marketplace/invitations', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+  const invitations = await prisma.rFQInvitation.findMany({
+    where: { supplierOrgId: actor.organisationId },
+    orderBy: { sentAt: 'desc' },
+    select: {
+      id: true,
+      status: true,
+      sentAt: true,
+      respondedAt: true,
+      declineReason: true,
+      rfq: {
+        select: {
+          title: true,
+          category: true,
+          deadline: true,
+        status: true,
+          _count: { select: { lineItems: true } },
+        },
+      },
+    },
+  })
+  res.json({
+    invitations: invitations.map(({ rfq, ...invitation }) => {
+      const { _count, ...rfqFields } = rfq
+      return { ...invitation, rfq: { ...rfqFields, lineItemCount: _count.lineItems } }
+    }),
+  })
+})
+
+app.get('/api/marketplace/invitations/:id', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+  const invitation = await prisma.rFQInvitation.findFirst({
+    where: { id: String(req.params.id), supplierOrgId: actor.organisationId },
+    select: {
+      id: true,
+      status: true,
+      sentAt: true,
+      respondedAt: true,
+      declineReason: true,
+      createdAt: true,
+      rfq: {
+        select: {
+          id: true,
+          title: true,
+          description: true,
+          category: true,
+          status: true,
+          location: true,
+          currency: true,
+          budgetAmount: true,
+          budgetVisible: true,
+          deadline: true,
+          lineItems: {
+            orderBy: { sortPosition: 'asc' },
+            select: { id: true, description: true, quantity: true, unit: true, specification: true, sortPosition: true },
+          },
+        },
+      },
+    },
+  })
+  if (!invitation) return res.status(404).json({ message: 'Invitation not found.' })
+  const { rfq, ...invitationFields } = invitation
+  res.json({
+    invitation: {
+      ...invitationFields,
+      rfq: {
+        ...rfq,
+        budgetAmount: rfq.budgetVisible ? rfq.budgetAmount : null,
+      },
+    },
+  })
+})
+
+app.post('/api/marketplace/invitations/:id/accept', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+  const id = String(req.params.id)
+  const invitation = await prisma.rFQInvitation.findFirst({
+    where: { id, supplierOrgId: actor.organisationId },
+    select: { id: true, status: true, rfq: { select: { status: true } } },
+  })
+  if (!invitation) return res.status(404).json({ message: 'Invitation not found.' })
+  if (invitation.status !== 'PENDING' || invitation.rfq.status !== 'OPEN') {
+    return res.status(409).json({ message: 'Only pending invitations for open RFQs can be accepted.' })
+  }
+  const respondedAt = new Date()
+  const updated = await prisma.rFQInvitation.updateMany({
+    where: { id, supplierOrgId: actor.organisationId, status: 'PENDING', rfq: { status: 'OPEN' } },
+    data: { status: 'ACCEPTED', respondedAt, acceptedAt: respondedAt },
+  })
+  if (!updated.count) return res.status(409).json({ message: 'This invitation is no longer pending.' })
+  const accepted = await prisma.rFQInvitation.findFirst({
+    where: { id, supplierOrgId: actor.organisationId },
+    select: { id: true, rfqId: true, supplierOrgId: true, status: true, sentAt: true, respondedAt: true, declineReason: true, createdAt: true },
+  })
+  if (!accepted) return res.status(404).json({ message: 'Invitation not found.' })
+  res.json({ invitation: accepted })
+})
+
+app.post('/api/marketplace/invitations/:id/decline', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+  const reason = req.body?.reason
+  if (reason !== undefined && reason !== null && (typeof reason !== 'string' || reason.trim().length > 1000)) {
+    return res.status(400).json({ message: 'Decline reason must be text of at most 1,000 characters.' })
+  }
+  const id = String(req.params.id)
+  const invitation = await prisma.rFQInvitation.findFirst({
+    where: { id, supplierOrgId: actor.organisationId },
+    select: { id: true, status: true, rfq: { select: { status: true } } },
+  })
+  if (!invitation) return res.status(404).json({ message: 'Invitation not found.' })
+  if (invitation.status !== 'PENDING' || invitation.rfq.status !== 'OPEN') {
+    return res.status(409).json({ message: 'Only pending invitations for open RFQs can be declined.' })
+  }
+  const respondedAt = new Date()
+  const updated = await prisma.rFQInvitation.updateMany({
+    where: { id, supplierOrgId: actor.organisationId, status: 'PENDING', rfq: { status: 'OPEN' } },
+    data: {
+      status: 'DECLINED',
+      respondedAt,
+      declinedAt: respondedAt,
+      declineReason: typeof reason === 'string' ? reason.trim() || null : null,
+    },
+  })
+  if (!updated.count) return res.status(409).json({ message: 'This invitation is no longer pending.' })
+  const declined = await prisma.rFQInvitation.findFirst({
+    where: { id, supplierOrgId: actor.organisationId },
+    select: { id: true, rfqId: true, supplierOrgId: true, status: true, sentAt: true, respondedAt: true, declineReason: true, createdAt: true },
+  })
+  if (!declined) return res.status(404).json({ message: 'Invitation not found.' })
+  res.json({ invitation: declined })
 })
 
 app.put('/api/marketplace/rfqs/:id', requireAuth, async (req, res) => {
