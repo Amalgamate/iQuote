@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { apiRequest, formatMoney } from './api'
 import PwaControls from './PwaControls'
+import IndustryPacksAdmin from './IndustryPacksAdmin'
 import './Workspace.css'
 
 type WorkspaceRow = {
@@ -102,7 +103,7 @@ type PlatformPlanPrice = { plan: string; amount: number | null; currency: string
 type User = { id: string; name: string; email: string; role: string }
 
 type SuperadminPage = 'revenue' | 'workspaces' | 'accounts' | 'settings' | 'reports'
-type PlatformSettingsSection = 'operations' | 'billing' | 'system'
+type PlatformSettingsSection = 'operations' | 'billing' | 'industry' | 'system'
 
 type PaginatedWorkspaces = { workspaces: WorkspaceRow[]; totalCount: number; hasMore: boolean }
 
@@ -655,6 +656,7 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
           <div className="admin-settings-nav" role="tablist" aria-label="Platform settings sections">
             <button type="button" role="tab" aria-selected={settingsSection === 'operations'} className={`app-nav-item ${settingsSection === 'operations' ? 'active' : ''}`} onClick={() => setSettingsSection('operations')}>Operations</button>
             <button type="button" role="tab" aria-selected={settingsSection === 'billing'} className={`app-nav-item ${settingsSection === 'billing' ? 'active' : ''}`} onClick={() => setSettingsSection('billing')}>Billing &amp; plans</button>
+            <button type="button" role="tab" aria-selected={settingsSection === 'industry'} className={`app-nav-item ${settingsSection === 'industry' ? 'active' : ''}`} onClick={() => setSettingsSection('industry')}>Industry packs</button>
             <button type="button" role="tab" aria-selected={settingsSection === 'system'} className={`app-nav-item ${settingsSection === 'system' ? 'active' : ''}`} onClick={() => void openSecurity()}>System management</button>
           </div>
         </section>}
@@ -678,6 +680,8 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
             <div className="admin-pricing-actions"><span role="status">{priceMessage}</span><button type="submit" className="button button-primary" disabled={priceBusy || priceReason.trim().length < 5}>{priceBusy ? 'Saving prices…' : 'Save plan prices'}</button></div>
           </form>
         </section>}
+
+        {page === 'settings' && settingsSection === 'industry' && <IndustryPacksAdmin />}
 
         {page === 'workspaces' && (
           <>

@@ -29,6 +29,27 @@ export type StarterQuoteTemplate = {
 
 export type IndustryPack = { services: StarterServiceItem[]; templates: StarterQuoteTemplate[] }
 
+export type IndustryPackDefinition = IndustryPack & { slug: string; name: string; matchKeywords: string[] }
+
+const packMetadata: Array<{ slug: string; name: string; matchKeywords: string[] }> = [
+  { slug: 'handyman', name: 'Handyman / home repair', matchKeywords: ['handyman', 'home repair'] },
+  { slug: 'plumbing', name: 'Plumbing', matchKeywords: ['plumb'] },
+  { slug: 'electrical', name: 'Electrical', matchKeywords: ['electric'] },
+  { slug: 'cleaning', name: 'Cleaning & maintenance', matchKeywords: ['clean'] },
+  { slug: 'construction', name: 'Construction & contracting', matchKeywords: ['construction', 'contract'] },
+  { slug: 'retail', name: 'Retail & product sales', matchKeywords: ['retail', 'product'] },
+  { slug: 'bookshop', name: 'Bookshop / Stationery', matchKeywords: ['book', 'stationery', 'bookshop'] },
+  { slug: 'hardware', name: 'Hardware Store', matchKeywords: ['hardware', 'ironmonger'] },
+  { slug: 'pharmacy', name: 'Pharmacy / Chemist', matchKeywords: ['pharm', 'chemist', 'drug'] },
+  { slug: 'restaurant', name: 'Restaurant / Catering', matchKeywords: ['restaurant', 'cater', 'food', 'cafe'] },
+  { slug: 'auto_repair', name: 'Auto Repair / Garage', matchKeywords: ['auto', 'garage', 'mechanic', 'car repair'] },
+  { slug: 'salon', name: 'Salon / Barbershop', matchKeywords: ['salon', 'barber', 'beauty'] },
+  { slug: 'tailoring', name: 'Tailoring / Fashion', matchKeywords: ['tailor', 'fashion', 'sew'] },
+  { slug: 'printing', name: 'Printing Services', matchKeywords: ['print'] },
+  { slug: 'events', name: 'Event Planning', matchKeywords: ['event', 'wedding'] },
+  { slug: 'photography', name: 'Photography', matchKeywords: ['photo'] },
+]
+
 const commonTerms = 'Pricing covers only the work listed. Any additional work will be quoted for approval before it begins.'
 
 const packs: Record<string, IndustryPack> = {
@@ -380,7 +401,11 @@ const generalPack: IndustryPack = {
   ],
 }
 
-export function getIndustryPack(businessType: string | null | undefined): IndustryPack {
+export function getLegacyIndustryPackDefinitions(): IndustryPackDefinition[] {
+  return packMetadata.map((metadata) => ({ ...metadata, ...packs[metadata.slug] }))
+}
+
+function getFallbackIndustryPack(businessType: string | null | undefined): IndustryPack {
   const value = (businessType ?? '').toLowerCase()
   if (value.includes('handyman') || value.includes('home repair')) return packs.handyman
   if (value.includes('plumb')) return packs.plumbing
@@ -399,4 +424,24 @@ export function getIndustryPack(businessType: string | null | undefined): Indust
   if (value.includes('event') || value.includes('wedding')) return packs.events
   if (value.includes('photo')) return packs.photography
   return generalPack
+}
+
+type IndustryPackResolver = (businessType: string | null | undefined) => Promise<IndustryPack | null | undefined>
+let industryPackResolver: IndustryPackResolver | null = null
+
+export function setIndustryPackResolver(resolver: IndustryPackResolver) {
+  industryPackResolver = resolver
+}
+
+export async function getIndustryPack(businessType: string | null | undefined): Promise<IndustryPack> {
+  if (industryPackResolver) {
+    try {
+      const pack = await industryPackResolver(businessType)
+      if (pack) return pack
+      if (pack === null) return generalPack
+    } catch (error) {
+      console.error('[industry-packs] Database lookup failed; using the built-in fallback.', error instanceof Error ? error.message : 'Unknown error')
+    }
+  }
+  return getFallbackIndustryPack(businessType)
 }

@@ -11,7 +11,7 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
 import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { basename, join, extname, resolve, sep } from 'node:path'
 import sizeOf from 'image-size'
-import { getIndustryPack } from './industry-packs.js'
+import { getIndustryPack, setIndustryPackResolver } from './industry-packs.js'
 import { initiateNcbaStkPush, ncbaPlanPrice, ncbaStkConfigured, normalizeKenyanPhone, queryNcbaStkPush, setPlatformNcbaConfig } from './ncba-client.js'
 import { initiateMerchantStkPush, NcbaMerchantRequestError, normalizeCustomerPhone, normalizeMerchantCode, queryMerchantStkPush, verifyNotificationHash } from './customer-mpesa.js'
 import { verificationEmailHtml, welcomeEmailHtml, quoteDecisionEmailHtml, quoteDeliveryEmailHtml, invoiceDeliveryEmailHtml, receiptDeliveryEmailHtml, trialLimitEmailHtml, trialEndedEmailHtml, emailSubjects } from './email-templates.js'
@@ -24,6 +24,28 @@ import { preparePdfEmailAttachment } from './pdf-email-attachment.js'
 import type { PdfBusiness, PdfData, PdfLine } from './document-pdf.js'
 
 const prisma = new PrismaClient()
+setIndustryPackResolver(async (businessType) => {
+  const value = (businessType ?? '').trim().toLowerCase()
+  if (!value) return null
+  const packs = await prisma.industryPack.findMany({
+    where: { active: true },
+    orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+    select: { id: true, slug: true, name: true, matchKeywords: true },
+  })
+  const totalPacks = await prisma.industryPack.count()
+  if (!totalPacks) return undefined
+  const match = packs.find((pack) => {
+    const keywords = Array.isArray(pack.matchKeywords) ? pack.matchKeywords.filter((item): item is string => typeof item === 'string') : []
+    return [pack.slug, pack.name, ...keywords].some((keyword) => value.includes(keyword.toLowerCase()))
+  })
+  if (!match) return null
+  const fullPack = await prisma.industryPack.findUnique({ where: { id: match.id }, include: { items: { orderBy: { sortOrder: 'asc' } }, templates: { orderBy: { createdAt: 'asc' } } } })
+  if (!fullPack) return null
+  return {
+    services: fullPack.items.map((item) => ({ name: item.name, category: item.category, subcategory: item.subcategory ?? undefined, kind: item.kind === 'PRODUCT' ? 'PRODUCT' as const : 'SERVICE' as const, description: item.description ?? '', unit: item.unit, publisher: item.publisher ?? undefined, gradeLevel: item.gradeLevel ?? undefined, defaultPrice: Number(item.defaultPrice) })),
+    templates: fullPack.templates.map((template) => ({ name: template.name, description: template.description, workflow: template.workflow, lineItems: Array.isArray(template.lineItems) ? template.lineItems as Array<{ description: string; unit: string }> : [], defaultNotes: template.defaultNotes ?? '', defaultTerms: template.defaultTerms ?? '' })),
+  }
+})
 const app = express()
 
 // ---- Login rate limiting (database-backed, works across multiple instances) ----
@@ -559,7 +581,13 @@ async function getOrganisationId(userId: string) {
     where: { ownerId: userId },
     select: { id: true }
   })
-  return owned?.id ?? null
+  if (owned?.id) return owned.id
+  // Tier 3: fall back to any membership, preferring higher roles joined earlier
+  const membership = await prisma.organisationMembership.findFirst({
+    where: { userId },
+    orderBy: [{ role: 'desc' }, { joinedAt: 'asc' }, { id: 'asc' }],
+  })
+  return membership?.organisationId ?? null
 }
 
 async function getWorkspaceSuspension(userId: string) {
@@ -619,7 +647,7 @@ function tenantSubdomainFromHost(host: string) {
 async function ensureIndustryDefaults(organisationId: string) {
   const organisation = await prisma.organisation.findUnique({ where: { id: organisationId }, select: { businessType: true } })
   if (!organisation) return
-  const pack = getIndustryPack(organisation.businessType)
+  const pack = await getIndustryPack(organisation.businessType)
   await prisma.serviceItem.createMany({
     data: pack.services.map((item) => ({ organisationId, ...item, isStarter: true })),
     skipDuplicates: true,
@@ -1281,7 +1309,7 @@ app.post('/api/auth/register', async (req, res) => {
 
   const passwordHash = await bcrypt.hash(password, 10)
   const trialEndsAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000)
-  const industryPack = getIndustryPack(businessType)
+  const industryPack = await getIndustryPack(businessType)
   const user = await prisma.$transaction(async (transaction) => {
     const created = await transaction.user.create({
       data: { name, email, passwordHash, emailVerifiedAt: verification.verifiedAt },
@@ -1998,6 +2026,39 @@ app.get('/api/auth/me', async (req, res) => {
   res.json({ user })
 })
 
+app.get('/api/auth/memberships', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const memberships = await prisma.organisationMembership.findMany({
+    where: { userId: user.id },
+    include: {
+      organisation: {
+        select: { id: true, name: true, businessType: true, logoUrl: true, status: true },
+      },
+    },
+    orderBy: [{ role: 'desc' }, { joinedAt: 'asc' }],
+  })
+  res.json(memberships.map((m) => ({
+    organisationId: m.organisationId,
+    role: m.role,
+    joinedAt: m.joinedAt,
+    organisation: m.organisation,
+  })))
+})
+
+app.post('/api/auth/switch-org', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = String(req.body?.organisationId ?? '').trim()
+  if (!organisationId) return res.status(400).json({ message: 'organisationId is required.' })
+  const membership = await prisma.organisationMembership.findUnique({
+    where: { userId_organisationId: { userId: user.id, organisationId } },
+  })
+  if (!membership) return res.status(403).json({ message: 'You are not a member of this organisation.' })
+  await prisma.user.update({ where: { id: user.id }, data: { activeOrganisationId: organisationId } })
+  res.json({ ok: true, organisationId })
+})
+
 function addOneMonth(from: Date) {
   const result = new Date(from)
   const day = result.getDate()
@@ -2176,6 +2237,11 @@ app.get('/api/billing/payments/:id', requireAuth, async (req, res) => {
 
 // Public plan catalogue for the marketing and signup pages. Prices come from the admin price table
 // (or the environment) and limits from plans.ts, so the website cannot drift from what the app enforces.
+app.get('/api/public/industry-types', publicRateLimit, async (_req, res) => {
+  const packs = await prisma.industryPack.findMany({ where: { active: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], select: { slug: true, name: true } })
+  res.json({ types: packs })
+})
+
 app.get('/api/public/plans', publicRateLimit, async (_req, res) => {
   const prices = await platformPlanPrices()
   res.json({
@@ -2364,6 +2430,178 @@ app.post('/api/customers/:id/restore', requireAuth, async (req, res) => {
   })
 
   res.json({ customer })
+})
+
+// ---- Supplier routes ----
+
+app.get('/api/suppliers', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace before managing suppliers.' })
+
+  const page = Math.max(Number(req.query?.page ?? 1), 1)
+  const limit = Math.min(Math.max(Number(req.query?.limit ?? 20), 1), 200)
+  const offset = (page - 1) * limit
+  const searchQuery = String(req.query?.search ?? '').trim()
+  const archived = req.query?.archived === 'true'
+
+  const where: PrismaTypes.SupplierWhereInput = { organisationId }
+  if (!archived) {
+    where.archivedAt = null
+  }
+  if (searchQuery) {
+    where.OR = [
+      { name: { contains: searchQuery, mode: 'insensitive' } },
+      { contactName: { contains: searchQuery, mode: 'insensitive' } },
+      { email: { contains: searchQuery, mode: 'insensitive' } },
+      { phone: { contains: searchQuery, mode: 'insensitive' } },
+    ]
+  }
+
+  const [suppliers, totalCount] = await Promise.all([
+    prisma.supplier.findMany({
+      where,
+      orderBy: { name: 'asc' },
+      skip: offset,
+      take: limit,
+      select: { id: true, name: true, contactName: true, email: true, phone: true, address: true, website: true, notes: true, active: true, archivedAt: true, createdAt: true, updatedAt: true },
+    }),
+    prisma.supplier.count({ where }),
+  ])
+
+  res.json({ suppliers, totalCount, page, limit, hasMore: offset + suppliers.length < totalCount })
+})
+
+app.post('/api/suppliers', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace before managing suppliers.' })
+
+  const name = String(req.body?.name ?? '').trim()
+  if (!name) return res.status(400).json({ message: 'Supplier name is required.' })
+  if (name.length > 200) return res.status(400).json({ message: 'Supplier name must be 200 characters or fewer.' })
+
+  const contactName = String(req.body?.contactName ?? '').trim() || null
+  const email = String(req.body?.email ?? '').trim().toLowerCase() || null
+  const phone = String(req.body?.phone ?? '').trim() || null
+  const address = String(req.body?.address ?? '').trim() || null
+  const website = String(req.body?.website ?? '').trim() || null
+  const notes = String(req.body?.notes ?? '').trim() || null
+
+  if (email && !isValidEmail(email)) return res.status(400).json({ message: 'Enter a valid email address.' })
+
+  try {
+    const supplier = await prisma.supplier.create({
+      data: { organisationId, name, contactName, email, phone, address, website, notes },
+      select: { id: true, name: true, contactName: true, email: true, phone: true, address: true, website: true, notes: true, active: true, archivedAt: true, createdAt: true, updatedAt: true },
+    })
+    return res.status(201).json({ supplier })
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
+      return res.status(409).json({ message: 'A supplier with this name already exists.' })
+    }
+    throw error
+  }
+})
+
+app.get('/api/suppliers/:id', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace before managing suppliers.' })
+
+  const supplierId = String(req.params.id ?? '')
+  const supplier = await prisma.supplier.findFirst({
+    where: { id: supplierId, organisationId },
+    select: { id: true, name: true, contactName: true, email: true, phone: true, address: true, website: true, notes: true, active: true, archivedAt: true, createdAt: true, updatedAt: true },
+  })
+  if (!supplier) return res.status(404).json({ message: 'Supplier not found.' })
+
+  res.json({ supplier })
+})
+
+app.put('/api/suppliers/:id', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace before managing suppliers.' })
+
+  const supplierId = String(req.params.id ?? '')
+  const existing = await prisma.supplier.findFirst({ where: { id: supplierId, organisationId } })
+  if (!existing) return res.status(404).json({ message: 'Supplier not found.' })
+
+  const name = String(req.body?.name ?? '').trim()
+  if (!name) return res.status(400).json({ message: 'Supplier name is required.' })
+  if (name.length > 200) return res.status(400).json({ message: 'Supplier name must be 200 characters or fewer.' })
+
+  const contactName = String(req.body?.contactName ?? '').trim() || null
+  const email = String(req.body?.email ?? '').trim().toLowerCase() || null
+  const phone = String(req.body?.phone ?? '').trim() || null
+  const address = String(req.body?.address ?? '').trim() || null
+  const website = String(req.body?.website ?? '').trim() || null
+  const notes = String(req.body?.notes ?? '').trim() || null
+
+  if (email && !isValidEmail(email)) return res.status(400).json({ message: 'Enter a valid email address.' })
+
+  try {
+    const supplier = await prisma.supplier.update({
+      where: { id: supplierId },
+      data: { name, contactName, email, phone, address, website, notes },
+      select: { id: true, name: true, contactName: true, email: true, phone: true, address: true, website: true, notes: true, active: true, archivedAt: true, createdAt: true, updatedAt: true },
+    })
+    return res.json({ supplier })
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
+      return res.status(409).json({ message: 'A supplier with this name already exists.' })
+    }
+    throw error
+  }
+})
+
+app.post('/api/suppliers/:id/archive', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace before managing suppliers.' })
+
+  const supplierId = String(req.params.id ?? '')
+  const existing = await prisma.supplier.findFirst({ where: { id: supplierId, organisationId } })
+  if (!existing) return res.status(404).json({ message: 'Supplier not found.' })
+  if (existing.archivedAt !== null) return res.status(409).json({ message: 'This supplier is already archived.' })
+
+  const linkedItems = await prisma.serviceItem.count({ where: { organisationId, supplierName: existing.name, active: true } })
+  if (linkedItems > 0) {
+    return res.status(409).json({ message: 'This supplier has linked service items and cannot be archived. Update or remove those items first.' })
+  }
+
+  const supplier = await prisma.supplier.update({
+    where: { id: supplierId },
+    data: { archivedAt: new Date() },
+    select: { id: true, name: true, contactName: true, email: true, phone: true, address: true, website: true, notes: true, active: true, archivedAt: true, createdAt: true, updatedAt: true },
+  })
+
+  res.json({ supplier })
+})
+
+app.post('/api/suppliers/:id/restore', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace before managing suppliers.' })
+
+  const supplierId = String(req.params.id ?? '')
+  const existing = await prisma.supplier.findFirst({ where: { id: supplierId, organisationId } })
+  if (!existing) return res.status(404).json({ message: 'Supplier not found.' })
+
+  const supplier = await prisma.supplier.update({
+    where: { id: supplierId },
+    data: { archivedAt: null },
+    select: { id: true, name: true, contactName: true, email: true, phone: true, address: true, website: true, notes: true, active: true, archivedAt: true, createdAt: true, updatedAt: true },
+  })
+
+  res.json({ supplier })
 })
 
 app.get('/api/service-items', requireAuth, async (req, res) => {
@@ -3790,7 +4028,7 @@ app.post('/api/business/setup', requireAuth, async (req, res) => {
       })
     })
   } else {
-    const industryPack = getIndustryPack(businessType)
+    const industryPack = await getIndustryPack(businessType)
     organisation = await prisma.$transaction(async (transaction) => {
       const subdomain = await allocateSubdomain(transaction, name)
       const created = await transaction.organisation.create({
@@ -4033,6 +4271,90 @@ app.put('/api/superadmin/billing/ncba', requireSuperadmin, async (req, res) => {
   })
   setPlatformNcbaConfig({ username, secret: decryptPlatformNcbaSecret(saved.stkSecretCiphertext!), paybill: saved.paybillNumber!, tillAccount: saved.tillAccountNumber! })
   res.json({ message: 'NCBA configuration saved securely.', configured: ncbaStkConfigured(), updatedAt: saved.updatedAt })
+})
+
+app.get('/api/superadmin/industry-packs', requireSuperadmin, async (_req, res) => {
+  const packs = await prisma.industryPack.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], include: { items: { orderBy: { sortOrder: 'asc' } }, templates: { orderBy: { createdAt: 'asc' } } } })
+  res.json({ packs: packs.map((pack) => ({ ...pack, items: pack.items.map((item) => ({ ...item, defaultPrice: Number(item.defaultPrice) })) })) })
+})
+
+app.get('/api/superadmin/industry-packs/:id', requireSuperadmin, async (req, res) => {
+  const pack = await prisma.industryPack.findUnique({ where: { id: String(req.params.id) }, include: { items: { orderBy: { sortOrder: 'asc' } }, templates: { orderBy: { createdAt: 'asc' } } } })
+  if (!pack) return res.status(404).json({ message: 'Industry pack not found.' })
+  res.json({ pack: { ...pack, items: pack.items.map((item) => ({ ...item, defaultPrice: Number(item.defaultPrice) })) } })
+})
+
+app.post('/api/superadmin/industry-packs', requireSuperadmin, async (req, res) => {
+  const actor = getRequestUser(req)
+  const slug = String(req.body?.slug ?? '').trim().toLowerCase()
+  const name = String(req.body?.name ?? '').trim().slice(0, 100)
+  const matchKeywords = Array.isArray(req.body?.matchKeywords) ? req.body.matchKeywords.map((item: unknown) => String(item).trim().slice(0, 80)).filter(Boolean).slice(0, 30) : []
+  const sortOrder = Number.isInteger(req.body?.sortOrder) ? Number(req.body.sortOrder) : 0
+  if (!/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/.test(slug) || !name || !matchKeywords.length) return res.status(400).json({ message: 'Provide a valid slug, name, and at least one match keyword.' })
+  try {
+    const pack = await prisma.industryPack.create({ data: { slug, name, matchKeywords, sortOrder } })
+    if (actor) await writeSuperadminAudit(req, actor, 'INDUSTRY_PACK_CREATED', 'INDUSTRY_PACK', pack.id, `Created industry pack ${name}.`, { slug })
+    return res.status(201).json({ pack })
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') return res.status(409).json({ message: 'An industry pack with this slug already exists.' })
+    throw error
+  }
+})
+
+app.put('/api/superadmin/industry-packs/:id', requireSuperadmin, async (req, res) => {
+  const actor = getRequestUser(req)
+  const id = String(req.params.id)
+  const existing = await prisma.industryPack.findUnique({ where: { id }, select: { id: true, name: true } })
+  if (!existing) return res.status(404).json({ message: 'Industry pack not found.' })
+  const name = req.body?.name === undefined ? undefined : String(req.body.name).trim().slice(0, 100)
+  const slug = req.body?.slug === undefined ? undefined : String(req.body.slug).trim().toLowerCase()
+  const matchKeywords = req.body?.matchKeywords === undefined ? undefined : Array.isArray(req.body.matchKeywords) ? req.body.matchKeywords.map((item: unknown) => String(item).trim().slice(0, 80)).filter(Boolean).slice(0, 30) : null
+  const active = req.body?.active === undefined ? undefined : req.body.active
+  const sortOrder = req.body?.sortOrder === undefined ? undefined : Number(req.body.sortOrder)
+  if (name !== undefined && !name) return res.status(400).json({ message: 'Name cannot be empty.' })
+  if (slug !== undefined && !/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/.test(slug)) return res.status(400).json({ message: 'Enter a valid lowercase slug.' })
+  if (matchKeywords === null || (matchKeywords && !matchKeywords.length)) return res.status(400).json({ message: 'Provide at least one match keyword.' })
+  if (active !== undefined && typeof active !== 'boolean') return res.status(400).json({ message: 'Active must be true or false.' })
+  if (sortOrder !== undefined && !Number.isInteger(sortOrder)) return res.status(400).json({ message: 'Sort order must be a whole number.' })
+  const templates = req.body?.templates
+  if (templates !== undefined && (!Array.isArray(templates) || templates.length > 50 || templates.some((template: any) => !String(template?.name ?? '').trim() || !String(template?.description ?? '').trim() || !String(template?.workflow ?? '').trim() || !Array.isArray(template?.lineItems) || template.lineItems.length > 100 || template.lineItems.some((line: any) => !String(line?.description ?? '').trim() || !String(line?.unit ?? '').trim())))) return res.status(400).json({ message: 'Templates need a name, description, workflow, and valid line items.' })
+  const pack = await prisma.$transaction(async (transaction) => {
+    const updated = await transaction.industryPack.update({ where: { id }, data: { name, slug, matchKeywords: matchKeywords ?? undefined, active, sortOrder } })
+    if (templates !== undefined) {
+      await transaction.industryPackTemplate.deleteMany({ where: { packId: id } })
+      if (templates.length) await transaction.industryPackTemplate.createMany({ data: templates.map((template: any) => ({ packId: id, name: String(template.name).trim().slice(0, 120), description: String(template.description).trim().slice(0, 500), workflow: String(template.workflow).trim().slice(0, 80), lineItems: template.lineItems, defaultNotes: template.defaultNotes ? String(template.defaultNotes).slice(0, 2000) : null, defaultTerms: template.defaultTerms ? String(template.defaultTerms).slice(0, 4000) : null })) })
+    }
+    return updated
+  })
+  if (actor) await writeSuperadminAudit(req, actor, 'INDUSTRY_PACK_UPDATED', 'INDUSTRY_PACK', id, `Updated industry pack ${name ?? existing.name}.`, { changedTemplates: templates !== undefined })
+  res.json({ pack })
+})
+
+app.post('/api/superadmin/industry-packs/:id/items', requireSuperadmin, async (req, res) => {
+  const actor = getRequestUser(req)
+  const packId = String(req.params.id)
+  const pack = await prisma.industryPack.findUnique({ where: { id: packId }, select: { id: true, name: true } })
+  if (!pack) return res.status(404).json({ message: 'Industry pack not found.' })
+  const name = String(req.body?.name ?? '').trim().slice(0, 160)
+  const category = String(req.body?.category ?? '').trim().slice(0, 100)
+  const kind = String(req.body?.kind ?? 'SERVICE').toUpperCase()
+  const unit = String(req.body?.unit ?? 'job').trim().slice(0, 40)
+  const defaultPrice = Number(req.body?.defaultPrice ?? 0)
+  if (!name || !category || !unit || !['SERVICE', 'PRODUCT'].includes(kind) || !Number.isFinite(defaultPrice) || defaultPrice < 0 || defaultPrice > 999999999999.99) return res.status(400).json({ message: 'Provide a name, category, valid kind, unit, and a default price within range.' })
+  const item = await prisma.industryPackItem.create({ data: { packId, name, category, kind, unit, defaultPrice, subcategory: req.body?.subcategory ? String(req.body.subcategory).trim().slice(0, 100) : null, description: req.body?.description ? String(req.body.description).trim().slice(0, 500) : null, publisher: req.body?.publisher ? String(req.body.publisher).trim().slice(0, 120) : null, gradeLevel: req.body?.gradeLevel ? String(req.body.gradeLevel).trim().slice(0, 80) : null, source: 'ADMIN', sortOrder: Number.isInteger(req.body?.sortOrder) ? Number(req.body.sortOrder) : 0 } })
+  if (actor) await writeSuperadminAudit(req, actor, 'INDUSTRY_PACK_ITEM_CREATED', 'INDUSTRY_PACK', packId, `Added ${item.name} to ${pack.name}.`, { itemId: item.id })
+  res.status(201).json({ item: { ...item, defaultPrice: Number(item.defaultPrice) } })
+})
+
+app.delete('/api/superadmin/industry-packs/:id/items/:itemId', requireSuperadmin, async (req, res) => {
+  const actor = getRequestUser(req)
+  const packId = String(req.params.id)
+  const itemId = String(req.params.itemId)
+  const item = await prisma.industryPackItem.findFirst({ where: { id: itemId, packId }, select: { id: true, name: true, pack: { select: { name: true } } } })
+  if (!item) return res.status(404).json({ message: 'Industry pack item not found.' })
+  await prisma.industryPackItem.delete({ where: { id: item.id } })
+  if (actor) await writeSuperadminAudit(req, actor, 'INDUSTRY_PACK_ITEM_DELETED', 'INDUSTRY_PACK', packId, `Removed ${item.name} from ${item.pack.name}.`, { itemId })
+  res.json({ deleted: true })
 })
 
 app.get('/api/superadmin/stats', requireSuperadmin, async (_req, res) => {
@@ -6724,6 +7046,84 @@ app.post('/api/team/invitations/:id/revoke', requireTeamRole('OWNER', 'ADMIN'), 
     select: { id: true, email: true, role: true, revokedAt: true },
   })
   res.json({ invitation: revoked })
+})
+
+app.get('/api/team/accept-invite', async (req, res) => {
+  const token = String(req.query?.token ?? '').trim()
+  if (!token) return res.status(400).json({ message: 'token is required.' })
+  const invitation = await prisma.teamInvitation.findUnique({
+    where: { token },
+    include: { organisation: { select: { id: true, name: true, logoUrl: true } } },
+  })
+  if (!invitation) return res.status(404).json({ message: 'Invitation not found.' })
+  if (invitation.revokedAt) return res.status(410).json({ message: 'This invitation has been revoked.' })
+  if (invitation.acceptedAt) return res.status(409).json({ message: 'This invitation has already been accepted.' })
+  if (invitation.expiresAt < new Date()) return res.status(410).json({ message: 'This invitation has expired.' })
+  res.json({
+    email: invitation.email,
+    role: invitation.role,
+    organisation: invitation.organisation,
+    expiresAt: invitation.expiresAt,
+  })
+})
+
+app.post('/api/team/accept-invite', async (req, res) => {
+  const token = String(req.body?.token ?? '').trim()
+  if (!token) return res.status(400).json({ message: 'token is required.' })
+  const invitation = await prisma.teamInvitation.findUnique({
+    where: { token },
+    include: { organisation: { select: { id: true, name: true, logoUrl: true } } },
+  })
+  if (!invitation) return res.status(404).json({ message: 'Invitation not found.' })
+  if (invitation.revokedAt) return res.status(410).json({ message: 'This invitation has been revoked.' })
+  if (invitation.acceptedAt) return res.status(409).json({ message: 'This invitation has already been accepted.' })
+  if (invitation.expiresAt < new Date()) return res.status(410).json({ message: 'This invitation has expired.' })
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      let existingUser = await tx.user.findUnique({ where: { email: invitation.email }, select: { id: true, activeOrganisationId: true } })
+      if (!existingUser) {
+        const name = String(req.body?.name ?? '').trim()
+        const password = String(req.body?.password ?? '')
+        if (!name) {
+          const err = new Error('name is required.') as Error & { status: number }
+          err.status = 400
+          throw err
+        }
+        if (password.length < 8) {
+          const err = new Error('Password must be at least 8 characters.') as Error & { status: number }
+          err.status = 400
+          throw err
+        }
+        const passwordHash = await bcrypt.hash(password, 10)
+        existingUser = await tx.user.create({
+          data: {
+            name,
+            email: invitation.email,
+            passwordHash,
+            emailVerifiedAt: new Date(),
+            role: 'USER',
+            teamRole: invitation.role,
+            activeOrganisationId: invitation.organisationId,
+          },
+          select: { id: true, activeOrganisationId: true },
+        })
+      } else if (!existingUser.activeOrganisationId) {
+        await tx.user.update({ where: { id: existingUser.id }, data: { activeOrganisationId: invitation.organisationId } })
+      }
+      await tx.organisationMembership.upsert({
+        where: { userId_organisationId: { userId: existingUser.id, organisationId: invitation.organisationId } },
+        create: { userId: existingUser.id, organisationId: invitation.organisationId, role: invitation.role, invitedBy: invitation.invitedBy },
+        update: { role: invitation.role },
+      })
+      await tx.teamInvitation.update({ where: { id: invitation.id }, data: { acceptedAt: new Date() } })
+    })
+    res.json({ ok: true })
+  } catch (err: unknown) {
+    const statusErr = err as { status?: number; message?: string }
+    if (statusErr.status === 400) return res.status(400).json({ message: statusErr.message ?? 'Bad request.' })
+    throw err
+  }
 })
 
 app.post('/api/team/members/:id/role', requireTeamRole('OWNER'), async (req, res) => {

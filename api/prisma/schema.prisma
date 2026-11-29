@@ -238,6 +238,54 @@ model PlatformNcbaConfig {
   updatedAt                DateTime @updatedAt
 }
 
+model IndustryPack {
+  id            String                 @id @default(cuid())
+  slug          String                 @unique
+  name          String
+  matchKeywords Json
+  active        Boolean                @default(true)
+  sortOrder     Int                    @default(0)
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+  items         IndustryPackItem[]
+  templates     IndustryPackTemplate[]
+}
+
+model IndustryPackItem {
+  id           String       @id @default(cuid())
+  packId       String
+  pack         IndustryPack @relation(fields: [packId], references: [id], onDelete: Cascade)
+  name         String
+  category     String
+  subcategory  String?
+  kind         String       @default("SERVICE")
+  unit         String       @default("job")
+  defaultPrice Decimal      @default(0) @db.Decimal(14, 2)
+  description  String?
+  publisher    String?
+  gradeLevel   String?
+  source       String       @default("SYSTEM")
+  sortOrder    Int          @default(0)
+  createdAt    DateTime     @default(now())
+
+  @@index([packId, category])
+}
+
+model IndustryPackTemplate {
+  id           String       @id @default(cuid())
+  packId       String
+  pack         IndustryPack @relation(fields: [packId], references: [id], onDelete: Cascade)
+  name         String
+  description  String
+  workflow     String
+  lineItems    Json
+  defaultNotes String?
+  defaultTerms String?
+  createdAt    DateTime     @default(now())
+
+  @@index([packId])
+}
+
 model ServiceItem {
   id             String       @id @default(cuid())
   organisationId String
@@ -863,9 +911,11 @@ model Supplier {
   website        String?
   notes          String?
   active         Boolean      @default(true)
+  archivedAt     DateTime?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
   @@unique([organisationId, name])
   @@index([organisationId, active])
+  @@index([organisationId, archivedAt, name])
 }
