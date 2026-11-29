@@ -4594,6 +4594,16 @@ function marketplaceStringArray(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === 'string')
 }
 
+async function generatePoNumber(tx: PrismaTypes.TransactionClient, organisationId: string): Promise<string> {
+  const year = new Date().getFullYear()
+  const seq = await tx.pOSequence.upsert({
+    where: { organisationId_year: { organisationId, year } },
+    update: { nextNumber: { increment: 1 } },
+    create: { organisationId, year, nextNumber: 1 },
+  })
+  return `PO-${year}-${String(seq.nextNumber).padStart(4, '0')}`
+}
+
 app.get('/api/marketplace/profile', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
@@ -5529,6 +5539,142 @@ app.post('/api/marketplace/rfqs/:id/award', requireAuth, async (req, res) => {
   })
 
   res.json({ rfq: { id: rfqId, status: 'AWARDED' }, awarded: awardedResult })
+})
+
+// POST /api/marketplace/rfqs/:id/purchase-orders — buyer generates POs from awarded proposals
+app.post('/api/marketplace/rfqs/:id/purchase-orders', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['BUYER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+
+  const rfqId = String(req.params.id)
+  const rfq = await prisma.rFQ.findFirst({ where: { id: rfqId, organisationId: actor.organisationId } })
+  if (!rfq) return res.status(404).json({ message: 'RFQ not found.' })
+  if (rfq.status !== 'AWARDED') return res.status(409).json({ message: 'Only awarded RFQs can generate purchase orders.' })
+
+  const awardedProposals = await prisma.marketplaceProposal.findMany({ where: { rfqId, status: 'AWARDED' } })
+  if (awardedProposals.length === 0) return res.status(400).json({ message: 'No awarded proposals found for this RFQ.' })
+
+  const purchaseOrders = await prisma.$transaction(async (tx) => {
+    const created = []
+    for (const proposal of awardedProposals) {
+      const poNumber = await generatePoNumber(tx, actor.organisationId as string)
+      const po = await tx.purchaseOrder.create({
+        data: {
+          poNumber,
+          rfqId,
+          supplierOrgId: proposal.supplierOrgId,
+          proposalId: proposal.id,
+          lineItems: proposal.lineItems as PrismaTypes.InputJsonValue,
+          currency: proposal.currency,
+          subtotal: proposal.subtotal,
+          taxTotal: proposal.taxTotal,
+          total: proposal.total,
+          organisationId: actor.organisationId as string,
+          status: 'ISSUED',
+        },
+      })
+      created.push(po)
+    }
+    return created
+  })
+
+  res.status(201).json({ purchaseOrders })
+})
+
+// GET /api/purchase-orders — buyer lists own POs
+app.get('/api/purchase-orders', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'No workspace found.' })
+
+  const pageValue = Number(req.query.page ?? 1)
+  const limitValue = Number(req.query.limit ?? 25)
+  const page = Number.isInteger(pageValue) && pageValue >= 1 ? pageValue : 1
+  const limit = Math.min(Number.isInteger(limitValue) && limitValue >= 1 ? limitValue : 25, 100)
+  const skip = (page - 1) * limit
+
+  const purchaseOrders = await prisma.purchaseOrder.findMany({
+    where: { organisationId },
+    orderBy: { createdAt: 'desc' },
+    skip,
+    take: limit,
+  })
+  const total = await prisma.purchaseOrder.count({ where: { organisationId } })
+  const hasMore = skip + purchaseOrders.length < total
+  res.json({ purchaseOrders, hasMore })
+})
+
+// GET /api/purchase-orders/:id — buyer or supplier views a PO
+app.get('/api/purchase-orders/:id', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'No workspace found.' })
+
+  const purchaseOrder = await prisma.purchaseOrder.findFirst({
+    where: { id: String(req.params.id), OR: [{ organisationId }, { supplierOrgId: organisationId }] },
+  })
+  if (!purchaseOrder) return res.status(404).json({ message: 'Purchase order not found.' })
+  res.json({ purchaseOrder })
+})
+
+// POST /api/purchase-orders/:id/acknowledge — supplier acknowledges a PO
+app.post('/api/purchase-orders/:id/acknowledge', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+
+  const po = await prisma.purchaseOrder.findFirst({ where: { id: String(req.params.id), supplierOrgId: actor.organisationId } })
+  if (!po) return res.status(404).json({ message: 'Purchase order not found.' })
+  if (po.status !== 'ISSUED') return res.status(409).json({ message: 'Only issued purchase orders can be acknowledged.' })
+
+  const purchaseOrder = await prisma.purchaseOrder.update({
+    where: { id: po.id },
+    data: { status: 'ACKNOWLEDGED', acknowledgedAt: new Date() },
+  })
+  res.json({ purchaseOrder })
+})
+
+// POST /api/purchase-orders/:id/fulfil — supplier marks a PO as fulfilled
+app.post('/api/purchase-orders/:id/fulfil', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+
+  const po = await prisma.purchaseOrder.findFirst({ where: { id: String(req.params.id), supplierOrgId: actor.organisationId } })
+  if (!po) return res.status(404).json({ message: 'Purchase order not found.' })
+  if (po.status !== 'ACKNOWLEDGED') return res.status(409).json({ message: 'Only acknowledged purchase orders can be fulfilled.' })
+
+  const purchaseOrder = await prisma.purchaseOrder.update({
+    where: { id: po.id },
+    data: { status: 'FULFILLED', fulfilledAt: new Date() },
+  })
+  res.json({ purchaseOrder })
+})
+
+// POST /api/purchase-orders/:id/cancel — buyer cancels a PO
+app.post('/api/purchase-orders/:id/cancel', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['BUYER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+
+  const po = await prisma.purchaseOrder.findFirst({ where: { id: String(req.params.id), organisationId: actor.organisationId } })
+  if (!po) return res.status(404).json({ message: 'Purchase order not found.' })
+  if (po.status !== 'ISSUED' && po.status !== 'ACKNOWLEDGED') {
+    return res.status(409).json({ message: 'Only issued or acknowledged purchase orders can be cancelled.' })
+  }
+
+  const purchaseOrder = await prisma.purchaseOrder.update({
+    where: { id: po.id },
+    data: { status: 'CANCELLED', cancelledAt: new Date() },
+  })
+  res.json({ purchaseOrder })
 })
 
 // ---- Superadmin routes ----
