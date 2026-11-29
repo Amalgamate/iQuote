@@ -18,6 +18,8 @@ import { verificationEmailHtml, welcomeEmailHtml, quoteDecisionEmailHtml, quoteD
 import { entitlementsFor, featureAllowed, featureUnavailableMessage, limitReachedMessage, quotaState, startOfMonthEAT, templateAllowed, trialLimitReachedMessage, PLAN_ENTITLEMENTS, PLAN_FEATURE_CODE, PLAN_LIMIT_CODE, TRIAL_LIMITS, type DocumentTemplateKey } from './plans.js'
 import { applyPlanLimits, defaultDesignFor, resolveDesign, validateDocumentDesign, TEMPLATE_KEYS, DEFAULT_TEMPLATE, type DocumentDesign } from './document-design.js'
 import { documentFlags } from './feature-flags.js'
+import { MAX_INPUT_CHARS, PROPOSE_QUOTE_TOOL, validateProposal } from './ai-quote.js'
+import { callOllamaTool, OllamaClientError } from './ollama-client.js'
 import { freezePdfSnapshot, freezeReceiptBalance, loadPdfLogo, pdfFilename, quotePdfLineAmounts, readReceiptBalance, renderDocumentPdf, resolveEffectiveDesign, resolvePdfSnapshot, withLogo } from './pdf-service.js'
 import { pdfRenderClient } from './pdf-worker-client.js'
 import { preparePdfEmailAttachment } from './pdf-email-attachment.js'
@@ -2839,6 +2841,120 @@ app.get('/api/quotes', requireAuth, async (req, res) => {
     prisma.quote.count({ where }),
   ])
   res.json({ quotes: quotes.map(serializeQuote), totalCount, page, limit, hasMore: offset + quotes.length < totalCount })
+})
+
+app.post('/api/quotes/ai-draft', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+
+  const text = typeof req.body?.text === 'string' ? req.body.text.trim() : ''
+  if (!text) return res.status(400).json({ message: 'Describe the work you want to quote.' })
+  if (text.length > MAX_INPUT_CHARS) return res.status(400).json({ message: `Keep the request under ${MAX_INPUT_CHARS} characters.` })
+
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace before drafting a quote.' })
+  const entitlements = await getEntitlements(organisationId)
+  if (!featureAllowed(entitlements, 'aiDraft')) {
+    return res.status(403).json({ message: featureUnavailableMessage('aiDraft', 'AI quote drafting'), code: PLAN_FEATURE_CODE })
+  }
+
+  const customerId = typeof req.body?.customerId === 'string' ? req.body.customerId : null
+  const customer = customerId
+    ? await prisma.customer.findFirst({ where: { id: customerId, organisationId }, select: { name: true } })
+    : null
+  if (customerId && !customer) return res.status(400).json({ message: 'The selected customer is not in this workspace.' })
+
+  const [organisation, serviceItems] = await Promise.all([
+    prisma.organisation.findUnique({ where: { id: organisationId }, select: { defaultTaxRate: true } }),
+    prisma.serviceItem.findMany({
+      where: { organisationId, active: true },
+      select: { id: true, name: true, unit: true, defaultPrice: true, defaultTaxRate: true },
+      orderBy: [{ category: 'asc' }, { name: 'asc' }],
+      take: 500,
+    }),
+  ])
+  if (!organisation) return res.status(404).json({ message: 'Business workspace not found.' })
+
+  const monthStart = startOfMonthEAT()
+  // Lock the workspace row while reserving an attempt so concurrent requests
+  // cannot exceed the organisation's monthly allowance.
+  const log = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "Organisation" WHERE "id" = ${organisationId} FOR UPDATE`
+    const used = await tx.aiDraftLog.count({ where: { organisationId, createdAt: { gte: monthStart } } })
+    if (used >= 100) return null
+    return tx.aiDraftLog.create({
+      data: { organisationId, userId: user.id, userText: text, rawResponse: { state: 'PENDING' }, validatedOk: false },
+      select: { id: true },
+    })
+  })
+  if (!log) return res.status(429).json({ message: 'This workspace has used its 100 AI drafts for this month. The allowance resets next month.', code: 'AI_DRAFT_LIMIT_REACHED', limit: 100 })
+
+  const catalogue = serviceItems.map((item) => ({
+    id: item.id,
+    name: item.name,
+    unit: item.unit,
+    defaultPrice: Number(item.defaultPrice),
+    defaultTaxRate: item.defaultTaxRate === null ? null : Number(item.defaultTaxRate),
+  }))
+  const systemPrompt = [
+    'You help a business owner prepare a quotation draft. Return exactly one propose_quote tool call.',
+    'Never invent prices. Use a catalogue item id only for an item that is a genuine match. Mark all other prices unknown.',
+    'Do not claim a customer, quantity, timeline, or term unless the request supports it. Put assumptions and questions in their respective fields.',
+    `Business catalogue (use exact IDs and names only when matched): ${JSON.stringify(catalogue)}`,
+    customer ? `Selected customer for this quote: ${customer.name}.` : 'No customer has been selected.',
+  ].join('\n')
+
+  try {
+    const modelResponse = await callOllamaTool<unknown>({
+      model: process.env.OLLAMA_MODEL || 'llama3',
+      messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: text }],
+      tools: [PROPOSE_QUOTE_TOOL],
+      toolName: PROPOSE_QUOTE_TOOL.name,
+    })
+    const candidate = modelResponse.result && typeof modelResponse.result === 'object'
+      ? modelResponse.result as Record<string, unknown>
+      : null
+    // Do not allow a plausible but mismatched catalogue ID to set a price.
+    const safeProposal = candidate && Array.isArray(candidate.lines)
+      ? {
+          ...candidate,
+          lines: candidate.lines.map((value) => {
+            if (!value || typeof value !== 'object') return value
+            const line = value as Record<string, unknown>
+            if (typeof line.catalogueItemId !== 'string') return line
+            const matched = catalogue.find((item) => item.id === line.catalogueItemId)
+            const normalize = (value: unknown) => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').toLowerCase() : ''
+            return matched && normalize(line.description) === normalize(matched.name)
+              ? line
+              : { ...line, catalogueItemId: null, priceSource: line.priceSource === 'user' ? 'user' : 'unknown', unitPrice: line.priceSource === 'user' ? line.unitPrice : null }
+          }),
+        }
+      : modelResponse.result
+    const validated = validateProposal(safeProposal, {
+      userText: text,
+      catalogue,
+      defaultTaxRate: Number(organisation.defaultTaxRate ?? 0),
+    })
+    await prisma.aiDraftLog.update({
+      where: { id: log.id },
+      data: {
+        rawResponse: modelResponse.rawResponse as PrismaTypes.InputJsonValue,
+        validatedOk: validated.ok,
+        tokensUsed: modelResponse.tokensUsed,
+      },
+    })
+    if (!validated.ok) return res.status(422).json({ ok: false, message: validated.message })
+    return res.json({ ok: true, lines: validated.lines, customerName: validated.customerName, notes: validated.notes, validDays: validated.validDays, assumptions: validated.assumptions, questions: validated.questions, warnings: validated.warnings })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'AI quote drafting failed.'
+    const code = error instanceof OllamaClientError ? error.code : 'REQUEST_FAILED'
+    await prisma.aiDraftLog.update({
+      where: { id: log.id },
+      data: { rawResponse: { error: { code, message } }, validatedOk: false },
+    }).catch(() => undefined)
+    const unavailable = code === 'OFFLINE' || code === 'MODEL_NOT_FOUND'
+    return res.status(unavailable ? 503 : 502).json({ ok: false, code: `OLLAMA_${code}`, message })
+  }
 })
 
 app.post('/api/quotes', requireAuth, async (req, res) => {

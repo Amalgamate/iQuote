@@ -36,7 +36,7 @@ describe('plan shape', () => {
       expect(STARTER[key]).toBeLessThanOrEqual(GROWTH[key])
       expect(GROWTH[key]).toBeLessThanOrEqual(TEAM[key])
     }
-    for (const key of ['invoices', 'jobs', 'customerMpesa', 'reports', 'customEmailDomain'] as const) {
+    for (const key of ['invoices', 'jobs', 'customerMpesa', 'reports', 'customEmailDomain', 'aiDraft'] as const) {
       if (STARTER[key]) expect(GROWTH[key]).toBe(true)
       if (GROWTH[key]) expect(TEAM[key]).toBe(true)
     }
@@ -54,6 +54,8 @@ describe('plan shape', () => {
 
 describe('features and templates', () => {
   it('gates features by plan', () => {
+    expect(featureAllowed(PLAN_ENTITLEMENTS.STARTER, 'aiDraft')).toBe(false)
+    expect(featureAllowed(PLAN_ENTITLEMENTS.GROWTH, 'aiDraft')).toBe(true)
     expect(featureAllowed(PLAN_ENTITLEMENTS.STARTER, 'customerMpesa')).toBe(false)
     expect(featureAllowed(PLAN_ENTITLEMENTS.GROWTH, 'customerMpesa')).toBe(true)
     expect(featureAllowed(PLAN_ENTITLEMENTS.GROWTH, 'customEmailDomain')).toBe(false)

@@ -32,6 +32,7 @@ model User {
   sentInvitations       TeamInvitation[]
   notifications         Notification[]
   authoredQuoteMessages QuoteMessage[]
+  aiDraftLogs           AiDraftLog[]
 }
 
 model SuperadminAuditEvent {
@@ -118,6 +119,7 @@ model Organisation {
   notifications       Notification[]
   quoteMessages       QuoteMessage[]
   suppliers           Supplier[]
+  aiDraftLogs         AiDraftLog[]
 
   @@index([status, archivedAt])
 }
@@ -196,6 +198,21 @@ model Subscription {
   trialInvoicesUsed   Int          @default(0)
   createdAt           DateTime     @default(now())
   updatedAt           DateTime     @updatedAt
+}
+
+model AiDraftLog {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userText       String       @db.Text
+  rawResponse    Json
+  validatedOk    Boolean      @default(false)
+  tokensUsed     Int?
+  createdAt      DateTime     @default(now())
+
+  @@index([organisationId, createdAt])
 }
 
 model BillingPayment {

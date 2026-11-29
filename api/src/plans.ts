@@ -32,6 +32,8 @@ export type Entitlements = {
   reports: boolean
   /** Send from the business's own verified email domain and Resend key. */
   customEmailDomain: boolean
+  /** Draft quote line items from a customer request with AI assistance. */
+  aiDraft: boolean
 }
 
 export const PLAN_ENTITLEMENTS: Record<PlanName, Entitlements> = {
@@ -45,6 +47,7 @@ export const PLAN_ENTITLEMENTS: Record<PlanName, Entitlements> = {
     customerMpesa: false,
     reports: false,
     customEmailDomain: false,
+    aiDraft: false,
   },
   GROWTH: {
     quotesPerMonth: 500,
@@ -56,6 +59,7 @@ export const PLAN_ENTITLEMENTS: Record<PlanName, Entitlements> = {
     customerMpesa: true,
     reports: true,
     customEmailDomain: false,
+    aiDraft: true,
   },
   TEAM: {
     quotesPerMonth: 2000,
@@ -67,6 +71,7 @@ export const PLAN_ENTITLEMENTS: Record<PlanName, Entitlements> = {
     customerMpesa: true,
     reports: true,
     customEmailDomain: true,
+    aiDraft: true,
   },
 }
 
