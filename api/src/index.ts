@@ -550,9 +550,15 @@ async function sendEmail(
 }
 
 async function getOrganisationId(userId: string) {
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { organisationId: true } })
-  if (user?.organisationId) return user.organisationId
-  const owned = await prisma.organisation.findFirst({ where: { ownerId: userId }, select: { id: true } })
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { activeOrganisationId: true }
+  })
+  if (user?.activeOrganisationId) return user.activeOrganisationId
+  const owned = await prisma.organisation.findFirst({
+    where: { ownerId: userId },
+    select: { id: true }
+  })
   return owned?.id ?? null
 }
 
@@ -1120,10 +1126,10 @@ const requireSuperadmin = async (req: Request, res: Response, next: NextFunction
 
 type TeamRoleName = 'OWNER' | 'ADMIN' | 'MEMBER'
 
-async function loadUserWithTeamRole(userId: string): Promise<{ id: string; name: string; email: string; role: string; teamRole: TeamRoleName; organisationId: string | null } | null> {
+async function loadUserWithTeamRole(userId: string): Promise<{ id: string; name: string; email: string; role: string; teamRole: TeamRoleName; activeOrganisationId: string | null } | null> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { id: true, name: true, email: true, role: true, teamRole: true, organisationId: true },
+    select: { id: true, name: true, email: true, role: true, teamRole: true, activeOrganisationId: true },
   })
   if (!user) return null
   return { ...user, teamRole: user.teamRole as TeamRoleName }
@@ -1302,12 +1308,12 @@ app.post('/api/auth/register', async (req, res) => {
         quotePrefix: 'QT',
         serviceItems: { create: industryPack.services.map((item) => ({ ...item, isStarter: true })) },
         quoteTemplates: { create: industryPack.templates.map((template) => ({ ...template, isStarter: true })) },
-        members: { connect: { id: created.id } },
+        activeUsers: { connect: { id: created.id } },
         subscription: { create: { plan, status: 'TRIALING', trialEndsAt, simulated: true } },
       },
     })
-    await transaction.user.update({ where: { id: created.id }, data: { organisationId: organisation.id } })
-    return { ...created, organisationId: organisation.id, subdomain }
+    await transaction.user.update({ where: { id: created.id }, data: { activeOrganisationId: organisation.id } })
+    return { ...created, activeOrganisationId: organisation.id, subdomain }
   })
 
   const platformUrl = process.env.PLATFORM_URL ?? 'http://localhost:5174'
@@ -1318,7 +1324,7 @@ app.post('/api/auth/register', async (req, res) => {
     emailSubjects.welcome(businessName),
     welcomeEmailHtml({ name, businessName, businessType, country, plan, trialEndsAt, phone, loginUrl: workspaceUrl }),
     `welcome/${createdEmailKey(email)}`,
-    user.organisationId,
+    user.activeOrganisationId,
   ).catch(() => false)
 
   const token = await issueSession(user.id, false, req)
@@ -3803,14 +3809,14 @@ app.post('/api/business/setup', requireAuth, async (req, res) => {
           website,
           paymentInstructions,
           terms,
-          members: { connect: { id: user.id } },
+          activeUsers: { connect: { id: user.id } },
           serviceItems: { create: industryPack.services.map((item) => ({ ...item, isStarter: true })) },
           quoteTemplates: { create: industryPack.templates.map((template) => ({ ...template, isStarter: true })) },
           subscription: { create: { plan: 'STARTER', status: 'TRIALING', trialEndsAt, simulated: true } },
         },
         select,
       })
-      await transaction.user.update({ where: { id: user.id }, data: { organisationId: created.id } })
+      await transaction.user.update({ where: { id: user.id }, data: { activeOrganisationId: created.id } })
       return created
     })
     createdWorkspace = true
@@ -4043,7 +4049,7 @@ app.get('/api/superadmin/stats', requireSuperadmin, async (_req, res) => {
   const recentSignups = await prisma.user.findMany({
     orderBy: { createdAt: 'desc' },
     take: 10,
-    select: { id: true, name: true, email: true, role: true, createdAt: true, organisationId: true, organisation: { select: { name: true } } },
+    select: { id: true, name: true, email: true, role: true, createdAt: true, activeOrganisationId: true, activeOrganisation: { select: { name: true } } },
   })
 
   res.json({
@@ -4055,7 +4061,7 @@ app.get('/api/superadmin/stats', requireSuperadmin, async (_req, res) => {
     totalQuoteCount: quoteAgg._count,
     activeTrials: trialCount,
     currencyBreakdown: currencyBreakdown.map((row) => ({ currency: row.currency, total: Number(row._sum.total ?? 0), count: row._count })),
-    recentSignups: recentSignups.map((u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, createdAt: u.createdAt, organisationName: u.organisation?.name ?? null })),
+    recentSignups: recentSignups.map((u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, createdAt: u.createdAt, organisationName: u.activeOrganisation?.name ?? null })),
   })
 })
 
@@ -4372,7 +4378,7 @@ app.get('/api/superadmin/workspaces/:id', requireSuperadmin, async (req, res) =>
       id: true, name: true, email: true, phone: true, country: true, businessType: true, currency: true, website: true, status: true, suspendedAt: true, suspendedByEmail: true, suspensionReason: true, suspensionCode: true, restoredAt: true, restoredByEmail: true, archivedAt: true, archivedByEmail: true, archiveReason: true, statusBeforeArchive: true, unarchivedAt: true, unarchivedByEmail: true, createdAt: true,
       owner: { select: { id: true, name: true, email: true, createdAt: true, mfaEnabled: true } },
       subscription: { select: { plan: true, status: true, trialEndsAt: true, simulated: true, billingInterval: true } },
-      members: { select: { id: true, name: true, email: true, role: true, teamRole: true, createdAt: true }, orderBy: { createdAt: 'asc' } },
+      activeUsers: { select: { id: true, name: true, email: true, role: true, teamRole: true, createdAt: true }, orderBy: { createdAt: 'asc' } },
       _count: { select: { quotes: true, customers: true, jobs: true, invoices: true } },
     },
   })
@@ -4386,7 +4392,7 @@ app.get('/api/superadmin/workspaces/:id', requireSuperadmin, async (req, res) =>
   ])
 
   res.json({
-    workspace: { ...organisation, members: organisation.members, metrics: { quoteCount: organisation._count.quotes, customerCount: organisation._count.customers, jobCount: organisation._count.jobs, invoiceCount: organisation._count.invoices, totalQuotedValue: Number(quoted._sum.total ?? 0) } },
+    workspace: { ...organisation, members: organisation.activeUsers, metrics: { quoteCount: organisation._count.quotes, customerCount: organisation._count.customers, jobCount: organisation._count.jobs, invoiceCount: organisation._count.invoices, totalQuotedValue: Number(quoted._sum.total ?? 0) } },
     recentQuotes: latestQuotes.map((quote) => ({ ...quote, total: Number(quote.total), delivery: quote.deliveries[0] ?? null })),
     recentJobs: latestJobs,
     recentInvoices: latestInvoices.map((invoice) => ({ ...invoice, total: Number(invoice.total), amountPaid: Number(invoice.amountPaid), balanceDue: Number(invoice.balanceDue) })),
@@ -4538,7 +4544,7 @@ app.post('/api/superadmin/workspaces/:id/archive', requireSuperadmin, async (req
   if (existing.status === 'ARCHIVED') return res.status(409).json({ message: 'This workspace is already archived.' })
   const workspace = await prisma.$transaction(async (transaction) => {
     const updated = await transaction.organisation.update({ where: { id }, data: { status: 'ARCHIVED', statusBeforeArchive: existing.status, archivedAt: new Date(), archivedByEmail: user.email, archiveReason: reason, unarchivedAt: null, unarchivedByEmail: null }, select: { id: true, name: true, status: true, archivedAt: true, archivedByEmail: true, archiveReason: true, statusBeforeArchive: true } })
-    const memberIds = await transaction.user.findMany({ where: { OR: [{ organisationId: id }, { ownedOrganisation: { is: { id } } }] }, select: { id: true } })
+    const memberIds = await transaction.user.findMany({ where: { OR: [{ activeOrganisationId: id }, { ownedOrganisation: { is: { id } } }] }, select: { id: true } })
     if (memberIds.length) await transaction.session.deleteMany({ where: { userId: { in: memberIds.map((member) => member.id) } } })
     await writeSuperadminAudit(req, user, 'WORKSPACE_ARCHIVED', 'WORKSPACE', id, `Archived workspace ${existing.name ?? id}.`, { reason, previousStatus: existing.status }, transaction)
     return updated
@@ -4574,7 +4580,7 @@ app.post('/api/superadmin/workspaces/:id/permanent-delete', requireSuperadmin, a
     where: { id },
     select: {
       id: true, name: true, status: true, ownerId: true, logoUrl: true,
-      members: { select: { id: true } },
+      activeUsers: { select: { id: true } },
       jobs: { select: { attachments: { select: { storageKey: true } } } },
       subscription: { select: { plan: true, status: true, trialEndsAt: true, trialQuotesUsed: true, trialInvoicesUsed: true } },
     },
@@ -4584,7 +4590,7 @@ app.post('/api/superadmin/workspaces/:id/permanent-delete', requireSuperadmin, a
   const expectedName = organisation.name ?? 'Unnamed workspace'
   if (confirmName !== expectedName) return res.status(400).json({ message: 'The typed workspace name does not match exactly.' })
 
-  const affectedUserIds = [...new Set([organisation.ownerId, ...organisation.members.map((member) => member.id)])]
+  const affectedUserIds = [...new Set([organisation.ownerId, ...organisation.activeUsers.map((member) => member.id)])]
   const attachmentKeys = organisation.jobs.flatMap((job) => job.attachments.map((attachment) => attachment.storageKey))
   const deletedCounts = await prisma.$transaction(async (transaction) => {
     const [quotes, invoices, payments, jobs, customers] = await Promise.all([
@@ -4597,7 +4603,7 @@ app.post('/api/superadmin/workspaces/:id/permanent-delete', requireSuperadmin, a
 
     // Remove workspace membership and revoke sessions, while retaining user accounts so a team
     // member who also owns another workspace is not accidentally deleted.
-    await transaction.user.updateMany({ where: { id: { in: affectedUserIds }, organisationId: id }, data: { organisationId: null } })
+    await transaction.user.updateMany({ where: { id: { in: affectedUserIds }, activeOrganisationId: id }, data: { activeOrganisationId: null } })
     await transaction.session.deleteMany({ where: { userId: { in: affectedUserIds } } })
 
     // Delete restricted dependents before customers. Cascades remove their lines, delivery rows,
@@ -4705,13 +4711,13 @@ app.get('/api/superadmin/users', requireSuperadmin, async (req, res) => {
     { name: { contains: search, mode: 'insensitive' as const } },
     { email: { contains: search, mode: 'insensitive' as const } },
     { role: { contains: search, mode: 'insensitive' as const } },
-    { organisation: { is: { name: { contains: search, mode: 'insensitive' as const } } } },
+    { activeOrganisation: { is: { name: { contains: search, mode: 'insensitive' as const } } } },
     { ownedOrganisation: { is: { name: { contains: search, mode: 'insensitive' as const } } } },
   ] } : {}
   const [users, totalCount] = await Promise.all([
     prisma.user.findMany({ where, orderBy: { createdAt: 'desc' }, take: limit, skip: offset, select: {
       id: true, name: true, email: true, role: true, mfaEnabled: true, createdAt: true,
-      organisation: { select: { id: true, name: true, status: true } },
+      activeOrganisation: { select: { id: true, name: true, status: true } },
       ownedOrganisation: { select: { id: true, name: true, status: true } },
     } }),
     prisma.user.count({ where }),
@@ -4719,7 +4725,7 @@ app.get('/api/superadmin/users', requireSuperadmin, async (req, res) => {
   const userIds = users.map((account) => account.id)
   const counts = userIds.length ? await prisma.session.groupBy({ by: ['userId'], where: { userId: { in: userIds }, expiresAt: { gt: new Date() } }, _count: { _all: true } }) : []
   const countByUser = new Map(counts.map((row) => [row.userId, row._count._all]))
-  res.json({ users: users.map(({ organisation, ownedOrganisation, ...account }) => ({ ...account, workspace: organisation ?? ownedOrganisation, activeSessionCount: countByUser.get(account.id) ?? 0 })), totalCount, hasMore: offset + limit < totalCount })
+  res.json({ users: users.map(({ activeOrganisation, ownedOrganisation, ...account }) => ({ ...account, workspace: activeOrganisation ?? ownedOrganisation, activeSessionCount: countByUser.get(account.id) ?? 0 })), totalCount, hasMore: offset + limit < totalCount })
 })
 
 app.get('/api/superadmin/users/:id/sessions', requireSuperadmin, async (req, res) => {
@@ -5078,7 +5084,7 @@ app.post('/api/jobs', requireAuth, async (req, res) => {
 
   if (!title) return res.status(400).json({ message: 'Job title is required.' })
   if (!VALID_JOB_STATUSES.includes(status)) return res.status(400).json({ message: 'Invalid job status.' })
-  const assignedOwner = await prisma.user.findFirst({ where: { id: requestedOwnerId, organisationId }, select: { id: true, name: true } })
+  const assignedOwner = await prisma.user.findFirst({ where: { id: requestedOwnerId, activeOrganisationId: organisationId }, select: { id: true, name: true } })
   if (!assignedOwner) return res.status(400).json({ message: 'Choose a job owner from your workspace team.' })
   if (requestedOwnerId !== user.id && !['OWNER', 'ADMIN'].includes(user.teamRole ?? '')) return res.status(403).json({ message: 'Only workspace owners and admins can assign jobs to another team member.' })
 
@@ -5353,7 +5359,7 @@ app.put('/api/jobs/:id', requireAuth, async (req, res) => {
   }
   if (requestedOwnerId !== undefined) {
     if (!['OWNER', 'ADMIN'].includes(user.teamRole ?? '')) return res.status(403).json({ message: 'Only workspace owners and admins can reassign jobs.' })
-    const assignee = await prisma.user.findFirst({ where: { id: requestedOwnerId, organisationId }, select: { id: true, name: true } })
+    const assignee = await prisma.user.findFirst({ where: { id: requestedOwnerId, activeOrganisationId: organisationId }, select: { id: true, name: true } })
     if (!assignee) return res.status(400).json({ message: 'Choose a job owner from your workspace team.' })
     requestedOwnerName = assignee.name
   }
@@ -6523,7 +6529,7 @@ app.get('/api/export/workspace.json', requireTeamRole('OWNER', 'ADMIN'), async (
 
   const [organisation, members, customers, quotes, jobs, invoices, paymentAttempts, serviceItems, quoteTemplates, subscription, emailSettings] = await Promise.all([
     prisma.organisation.findUnique({ where: { id: organisationId }, select: { id: true, name: true, email: true, phone: true, country: true, businessType: true, currency: true, defaultTaxRate: true, quotePrefix: true, logoUrl: true, logoWidth: true, logoHeight: true, website: true, paymentInstructions: true, terms: true, createdAt: true, updatedAt: true } }),
-    prisma.user.findMany({ where: { organisationId }, orderBy: { createdAt: 'asc' }, select: { id: true, name: true, email: true, role: true, teamRole: true, emailVerifiedAt: true, createdAt: true } }),
+    prisma.user.findMany({ where: { activeOrganisationId: organisationId }, orderBy: { createdAt: 'asc' }, select: { id: true, name: true, email: true, role: true, teamRole: true, emailVerifiedAt: true, createdAt: true } }),
     prisma.customer.findMany({ where: { organisationId }, orderBy: { createdAt: 'asc' }, select: { id: true, name: true, phone: true, email: true, archivedAt: true, createdAt: true, updatedAt: true } }),
     prisma.quote.findMany({ where: { organisationId }, orderBy: { createdAt: 'asc' }, select: { id: true, documentNumber: true, status: true, currency: true, validUntil: true, notes: true, terms: true, subtotal: true, taxTotal: true, total: true, viewedAt: true, decisionComment: true, decidedAt: true, tokenRevokedAt: true, version: true, parentQuoteId: true, createdAt: true, updatedAt: true, customerId: true, lines: { orderBy: { position: 'asc' }, select: { id: true, description: true, quantity: true, unit: true, unitPrice: true, taxRate: true, position: true } } } }),
     prisma.job.findMany({ where: { organisationId }, orderBy: { createdAt: 'asc' }, select: { id: true, quoteId: true, ownerId: true, owner: { select: { id: true, name: true, email: true } }, customerId: true, title: true, description: true, status: true, currency: true, startDate: true, endDate: true, acceptedQuoteSnapshot: true, createdAt: true, updatedAt: true, milestones: { orderBy: { position: 'asc' }, select: { id: true, title: true, description: true, dueDate: true, completedAt: true, position: true, customerVisible: true, createdAt: true } }, costs: { orderBy: { incurredAt: 'asc' }, select: { id: true, category: true, description: true, amount: true, currency: true, incurredBy: true, incurredAt: true, createdAt: true } }, activities: { orderBy: { createdAt: 'asc' }, select: { id: true, actorId: true, actorName: true, action: true, details: true, createdAt: true } }, attachments: { orderBy: { createdAt: 'asc' }, select: { id: true, originalFilename: true, mimeType: true, sizeBytes: true, uploadedBy: true, uploaderName: true, createdAt: true } } } }),
@@ -6660,7 +6666,7 @@ app.get('/api/team', requireAuth, async (req, res) => {
   if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
 
   const members = await prisma.user.findMany({
-    where: { organisationId },
+    where: { activeOrganisationId: organisationId },
     select: { id: true, name: true, email: true, teamRole: true, createdAt: true },
     orderBy: { createdAt: 'asc' },
   })
@@ -6684,7 +6690,7 @@ app.post('/api/team/invitations', requireTeamRole('OWNER', 'ADMIN'), async (req,
   if (!['ADMIN', 'MEMBER'].includes(role)) return res.status(400).json({ message: 'Invite role must be ADMIN or MEMBER.' })
 
   const existingUser = await prisma.user.findUnique({ where: { email } })
-  if (existingUser?.organisationId === organisationId) {
+  if (existingUser?.activeOrganisationId === organisationId) {
     return res.status(409).json({ message: 'This user is already a member of your workspace.' })
   }
 
@@ -6730,7 +6736,7 @@ app.post('/api/team/members/:id/role', requireTeamRole('OWNER'), async (req, res
   const role = String(req.body?.role ?? '').toUpperCase()
   if (!['OWNER', 'ADMIN', 'MEMBER'].includes(role)) return res.status(400).json({ message: 'Invalid team role.' })
 
-  const member = await prisma.user.findFirst({ where: { id: memberId, organisationId } })
+  const member = await prisma.user.findFirst({ where: { id: memberId, activeOrganisationId: organisationId } })
   if (!member) return res.status(404).json({ message: 'Team member not found.' })
   if (member.id === user.id) return res.status(409).json({ message: 'You cannot change your own role.' })
 
@@ -6749,11 +6755,11 @@ app.delete('/api/team/members/:id', requireTeamRole('OWNER'), async (req, res) =
   if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
 
   const memberId = String(req.params.id ?? '')
-  const member = await prisma.user.findFirst({ where: { id: memberId, organisationId } })
+  const member = await prisma.user.findFirst({ where: { id: memberId, activeOrganisationId: organisationId } })
   if (!member) return res.status(404).json({ message: 'Team member not found.' })
   if (member.id === user.id) return res.status(409).json({ message: 'You cannot remove yourself.' })
 
-  await prisma.user.update({ where: { id: member.id }, data: { organisationId: null } })
+  await prisma.user.update({ where: { id: member.id }, data: { activeOrganisationId: null } })
   res.json({ success: true })
 })
 

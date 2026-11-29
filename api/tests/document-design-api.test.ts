@@ -46,11 +46,11 @@ async function makeWorkspace(slug: string, plan: 'STARTER' | 'GROWTH' | 'TEAM', 
       currency: 'KES',
       quotePrefix: 'TD',
       ownerId: owner.id,
-      members: { connect: { id: owner.id } },
+      activeUsers: { connect: { id: owner.id } },
       subscription: { create: { plan, status: 'ACTIVE', trialEndsAt: new Date(Date.now() + 30 * 86400000), currentPeriodEndsAt: new Date(Date.now() + 30 * 86400000), simulated: true } },
     },
   })
-  await prisma.user.update({ where: { id: owner.id }, data: { organisationId: org.id } })
+  await prisma.user.update({ where: { id: owner.id }, data: { activeOrganisationId: org.id } })
 
   const ownerLogin = await login(email, password)
   expect(ownerLogin.status).toBe(200)
@@ -65,7 +65,7 @@ async function makeWorkspace(slug: string, plan: 'STARTER' | 'GROWTH' | 'TEAM', 
       emailVerifiedAt: new Date(),
       role: 'USER',
       teamRole: 'MEMBER',
-      organisationId: org.id,
+      activeOrganisationId: org.id,
     },
   })
   const memberLogin = await login(`${EMAIL_PREFIX}${slug}-member@test.com`, memberPassword)
@@ -82,7 +82,7 @@ async function makeWorkspace(slug: string, plan: 'STARTER' | 'GROWTH' | 'TEAM', 
         emailVerifiedAt: new Date(),
         role: 'USER',
         teamRole: 'ADMIN',
-        organisationId: org.id,
+        activeOrganisationId: org.id,
       },
     })
     const adminLogin = await login(`${EMAIL_PREFIX}${slug}-admin@test.com`, adminPassword)
@@ -371,7 +371,7 @@ describe('Document design settings API', { skip: !TEST_DB && 'No DATABASE_URL â€
 
     it('exposes design snapshots only through the owning workspace', async () => {
       // A quote living in alpha, with a snapshot, is invisible to beta.
-      const alphaOwner = await prisma.user.findFirst({ where: { organisationId: alpha.orgId, teamRole: 'OWNER' }, select: { id: true } })
+      const alphaOwner = await prisma.user.findFirst({ where: { activeOrganisationId: alpha.orgId, teamRole: 'OWNER' }, select: { id: true } })
       const customer = await prisma.customer.create({
         data: { name: `${PREFIX}customer-alpha`, phone: '+254700000010', organisationId: alpha.orgId, ownerId: alphaOwner!.id },
       })

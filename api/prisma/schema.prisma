@@ -8,21 +8,22 @@ datasource db {
 }
 
 model User {
-  id                    String           @id @default(cuid())
+  id                    String                   @id @default(cuid())
   name                  String
-  email                 String           @unique
+  email                 String                   @unique
   passwordHash          String
-  role                  String           @default("USER")
-  teamRole              TeamRole         @default(OWNER)
+  role                  String                   @default("USER")
+  teamRole              TeamRole                 @default(OWNER)
   mfaSecret             String?
-  mfaEnabled            Boolean          @default(false)
+  mfaEnabled            Boolean                  @default(false)
   mfaEnabledAt          DateTime?
-  createdAt             DateTime         @default(now())
-  updatedAt             DateTime         @updatedAt
+  createdAt             DateTime                 @default(now())
+  updatedAt             DateTime                 @updatedAt
   emailVerifiedAt       DateTime?
-  organisationId        String?
-  organisation          Organisation?    @relation("UserOrganisation", fields: [organisationId], references: [id])
-  ownedOrganisation     Organisation?    @relation("OrganisationOwner")
+  activeOrganisationId  String?
+  activeOrganisation    Organisation?            @relation("ActiveOrg", fields: [activeOrganisationId], references: [id])
+  ownedOrganisation     Organisation?            @relation("OrganisationOwner")
+  memberships           OrganisationMembership[] @relation("UserMemberships")
   sessions              Session[]
   customers             Customer[]
   quotes                Quote[]
@@ -94,7 +95,8 @@ model Organisation {
   unarchivedByEmail   String?
   ownerId             String               @unique
   owner               User                 @relation("OrganisationOwner", fields: [ownerId], references: [id])
-  members             User[]               @relation("UserOrganisation")
+  activeUsers         User[]               @relation("ActiveOrg")
+  memberships         OrganisationMembership[] @relation("OrgMemberships")
   customers           Customer[]
   serviceItems        ServiceItem[]
   quoteTemplates      QuoteTemplate[]
@@ -118,6 +120,21 @@ model Organisation {
   suppliers           Supplier[]
 
   @@index([status, archivedAt])
+}
+
+model OrganisationMembership {
+  id             String       @id @default(cuid())
+  userId         String
+  user           User         @relation("UserMemberships", fields: [userId], references: [id], onDelete: Cascade)
+  organisationId String
+  organisation   Organisation @relation("OrgMemberships", fields: [organisationId], references: [id], onDelete: Cascade)
+  role           TeamRole
+  joinedAt       DateTime     @default(now())
+  invitedBy      String?
+
+  @@unique([userId, organisationId])
+  @@index([userId, role])
+  @@index([organisationId, role])
 }
 
 model TenantEmailSettings {

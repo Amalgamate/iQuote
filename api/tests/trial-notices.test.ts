@@ -75,7 +75,7 @@ describe('trial notices by email', { skip: !TEST_DB && 'No DATABASE_URL — skip
         quotePrefix: 'TN',
         defaultTaxRate: 16,
         ownerId: owner.id,
-        members: { connect: { id: owner.id } },
+        activeUsers: { connect: { id: owner.id } },
         // Already at the quote cap; the invoice counter is untouched.
         subscription: {
           create: {
@@ -89,7 +89,7 @@ describe('trial notices by email', { skip: !TEST_DB && 'No DATABASE_URL — skip
       },
     })
     orgId = org.id
-    await prisma.user.update({ where: { id: owner.id }, data: { organisationId: org.id } })
+    await prisma.user.update({ where: { id: owner.id }, data: { activeOrganisationId: org.id } })
 
     const customer = await prisma.customer.create({
       data: { name: `TEST-${SUFFIX} Customer`, phone: '+254700000777', organisationId: org.id, ownerId: owner.id },
@@ -170,7 +170,7 @@ describe('trial notices by email', { skip: !TEST_DB && 'No DATABASE_URL — skip
         email: `${SUFFIX}@test.com`,
         quotePrefix: 'TI',
         ownerId: invoiceOwner,
-        members: { connect: { id: invoiceOwner } },
+        activeUsers: { connect: { id: invoiceOwner } },
         subscription: {
           create: { plan: 'STARTER', status: 'TRIALING', trialEndsAt: new Date(Date.now() + 14 * 86400000), simulated: true, trialInvoicesUsed: 7 },
         },
@@ -178,7 +178,7 @@ describe('trial notices by email', { skip: !TEST_DB && 'No DATABASE_URL — skip
     })
     try {
       const hashed = await bcrypt.hash(password, 10)
-      await prisma.user.update({ where: { id: invoiceOwner }, data: { organisationId: invoiceOrg.id, passwordHash: hashed } })
+      await prisma.user.update({ where: { id: invoiceOwner }, data: { activeOrganisationId: invoiceOrg.id, passwordHash: hashed } })
       const customer = await prisma.customer.create({ data: { name: `TEST-${SUFFIX} Inv Customer`, organisationId: invoiceOrg.id, ownerId: invoiceOwner } })
       // Invoicing is only allowed from an approved quote, so seed one directly.
       const quote = await prisma.quote.create({

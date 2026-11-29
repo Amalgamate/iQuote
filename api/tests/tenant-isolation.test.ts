@@ -60,11 +60,11 @@ describe('Stage 8 — Security & Tenant Isolation', { skip: !TEST_DB && 'No DATA
         quotePrefix: 'TA',
         defaultTaxRate: 16,
         ownerId: userA.id,
-        members: { connect: { id: userA.id } },
+        activeUsers: { connect: { id: userA.id } },
         subscription: { create: { plan: 'STARTER', status: 'TRIALING', trialEndsAt: new Date(Date.now() + 14 * 86400000), simulated: true } },
       },
     })
-    await prisma.user.update({ where: { id: userA.id }, data: { organisationId: orgA.id } })
+    await prisma.user.update({ where: { id: userA.id }, data: { activeOrganisationId: orgA.id } })
 
     const customerA = await prisma.customer.create({
       data: { name: 'TEST-Customer A', phone: '+254700000001', organisationId: orgA.id, ownerId: userA.id },
@@ -110,11 +110,11 @@ describe('Stage 8 — Security & Tenant Isolation', { skip: !TEST_DB && 'No DATA
         quotePrefix: 'TB',
         defaultTaxRate: 16,
         ownerId: userB.id,
-        members: { connect: { id: userB.id } },
+        activeUsers: { connect: { id: userB.id } },
         subscription: { create: { plan: 'STARTER', status: 'TRIALING', trialEndsAt: new Date(Date.now() + 14 * 86400000), simulated: true } },
       },
     })
-    await prisma.user.update({ where: { id: userB.id }, data: { organisationId: orgB.id } })
+    await prisma.user.update({ where: { id: userB.id }, data: { activeOrganisationId: orgB.id } })
 
     const customerB = await prisma.customer.create({
       data: { name: 'TEST-Customer B', phone: '+254700000002', organisationId: orgB.id, ownerId: userB.id },

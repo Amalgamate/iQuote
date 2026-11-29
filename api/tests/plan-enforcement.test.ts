@@ -67,7 +67,7 @@ describe(
           quotePrefix: 'PS',
           defaultTaxRate: 16,
           ownerId: userStarter.id,
-          members: { connect: { id: userStarter.id } },
+          activeUsers: { connect: { id: userStarter.id } },
           subscription: {
             create: {
               plan: 'STARTER',
@@ -78,7 +78,7 @@ describe(
           },
         },
       })
-      await prisma.user.update({ where: { id: userStarter.id }, data: { organisationId: orgStarter.id } })
+      await prisma.user.update({ where: { id: userStarter.id }, data: { activeOrganisationId: orgStarter.id } })
 
       // Create a customer for the Starter org (needed for invoice creation)
       const customerStarter = await prisma.customer.create({
@@ -133,7 +133,7 @@ describe(
           quotePrefix: 'PG',
           defaultTaxRate: 16,
           ownerId: userGrowth.id,
-          members: { connect: { id: userGrowth.id } },
+          activeUsers: { connect: { id: userGrowth.id } },
           subscription: {
             create: {
               plan: 'GROWTH',
@@ -144,7 +144,7 @@ describe(
           },
         },
       })
-      await prisma.user.update({ where: { id: userGrowth.id }, data: { organisationId: orgGrowth.id } })
+      await prisma.user.update({ where: { id: userGrowth.id }, data: { activeOrganisationId: orgGrowth.id } })
 
       // Log in as Growth user
       const loginGrowth = await login('plantest-growth@test.com', passwordGrowth)
