@@ -1,0 +1,25 @@
+{
+  "project_type": "Node/Express API + React SPA (TypeScript). Two packages: api/ and web/.",
+  "language": "TypeScript",
+  "build_system": "api: tsc (npm run build). web: tsc -b && vite build (npm run build). No monorepo root build script — run commands inside the api/ or web/ directory.",
+  "test_framework": "Vitest (api only). Config at api/vitest.config.ts. Tests in api/tests/. fileParallelism: false — tests run sequentially because they share a PostgreSQL database.",
+  "build_command": "cd api && npx tsc --noEmit   |   cd web && npx tsc -b --noEmit",
+  "test_command": "cd api && npx vitest run",
+  "verification_instructions": "1. cd api && npx vitest run tests/ai-draft-endpoint.test.ts — both tests pass (or suite skips if DATABASE_URL absent). 2. cd api && npx tsc --noEmit — zero errors. 3. cd web && npx tsc -b --noEmit — zero errors.",
+  "snapshot_or_generated_files": null,
+  "environment_constraints": "Tests that need PostgreSQL guard themselves with: const TEST_DB = Boolean(process.env.DATABASE_URL). If DATABASE_URL is absent the entire describe block is skipped cleanly. Never restart any running dev server. Never push to remote.",
+  "contribution_requirements": "Follow the supertest integration-test pattern from api/tests/plan-enforcement.test.ts exactly: import { app, prisma } from '../src/index.js', use bcryptjs to hash passwords, seed test data in beforeAll, clean up in reverse FK order in afterAll, call prisma.$disconnect() in afterAll. Use a unique PREFIX constant to namespace all test records so cleanup is safe.",
+  "key_patterns": "1. Auth cookie extracted from set-cookie header with authCookie() helper (see plan-enforcement.test.ts line 24). 2. fetch is stubbed per-test with vi.stubGlobal('fetch', vi.fn(...)); restored in afterEach via vi.unstubAllGlobals(). 3. Ollama mock returns a Response with status 200 and JSON shaped as { message: { tool_calls: [{ function: { name: 'propose_quote', arguments: { lines: [...] } } }] } }. 4. Entitlement gate: STARTER/ACTIVE returns 403 { code: 'PLAN_FEATURE_UNAVAILABLE' }; GROWTH/ACTIVE passes through.",
+  "relevant_files": [
+    "api/tests/ai-draft-endpoint.test.ts (CREATE THIS — full code is in plan.md)",
+    "api/tests/plan-enforcement.test.ts (pattern to follow)",
+    "api/tests/ollama-client.test.ts (vi.stubGlobal fetch pattern)",
+    "api/src/index.ts (line 2943: existing POST /api/quotes/ai-draft implementation)",
+    "api/src/ollama-client.ts (callOllamaTool — exported async function)",
+    "api/src/ai-quote.ts (validateProposal, PROPOSE_QUOTE_TOOL, MAX_INPUT_CHARS)",
+    "api/src/plans.ts (featureAllowed, PLAN_FEATURE_CODE, featureUnavailableMessage)",
+    "api/prisma/schema.prisma (AiDraftLog model)",
+    "web/src/QuoteWorkspace.tsx (AI Draft button line 1507, modal line 1654)"
+  ],
+  "directory_structure": "api/src/ — Express app (index.ts is the monolithic server), ai-quote.ts, ollama-client.ts, plans.ts, document-intake.ts, pdf-service.ts. api/tests/ — Vitest test files. api/prisma/ — Prisma schema and migrations. web/src/ — React SPA; QuoteWorkspace.tsx is the main application shell."
+}

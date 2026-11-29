@@ -22,7 +22,7 @@ function assertAwsConfigured(requireBucket: boolean) {
 }
 
 function clients() {
-  const region = process.env.AWS_REGION || 'af-south-1'
+  const region = process.env.AWS_REGION || 'ap-south-1'
   return {
     textract: new TextractClient({ region }),
     s3: new S3Client({ region }),
