@@ -1,7 +1,13 @@
-const SHELL_CACHE = 'iquote-shell-v2'
-const STATIC_CACHE = 'iquote-static-v2'
-const SERVICE_ITEMS_CACHE = 'iq-service-items-v1'
-const CUSTOMERS_CACHE = 'iq-customers-v1'
+// Build stamp. Vite replaces __BUILD_ID__ at build time (see vite.config.ts),
+// so every deploy produces a new value and therefore a new set of cache names.
+// Without this, a returning user's browser keeps serving the previous
+// bundle from Cache Storage and the UI looks stuck on the old version.
+const BUILD_ID = '__BUILD_ID__'
+
+const SHELL_CACHE = `iquote-shell-${BUILD_ID}`
+const STATIC_CACHE = `iquote-static-${BUILD_ID}`
+const SERVICE_ITEMS_CACHE = `iq-service-items-v1`
+const CUSTOMERS_CACHE = `iq-customers-v1`
 const QUEUE_DB = 'iquote-offline'
 const QUEUE_STORE = 'quote-queue'
 const CACHE_TTL = {
@@ -10,13 +16,18 @@ const CACHE_TTL = {
 }
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(SHELL_CACHE).then((cache) => cache.add('/offline.html')))
+  event.waitUntil(
+    caches.open(SHELL_CACHE)
+      .then((cache) => cache.add('/offline.html'))
+      .then(() => self.skipWaiting()),
+  )
 })
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((key) => ![SHELL_CACHE, STATIC_CACHE, SERVICE_ITEMS_CACHE, CUSTOMERS_CACHE].includes(key)).map((key) => caches.delete(key))))
+      // Any cache from an earlier build is stale by definition — drop it all.
+      .then((keys) => Promise.all(keys.filter((key) => ![SERVICE_ITEMS_CACHE, CUSTOMERS_CACHE].includes(key)).map((key) => caches.delete(key))))
       .then(() => self.clients.claim()),
   )
 })
@@ -99,6 +110,9 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (url.pathname.startsWith('/assets/')) {
+    // Cache-first is safe here because Vite emits content-hashed filenames, and
+    // STATIC_CACHE is versioned per build — a new deploy lands in a brand new
+    // cache, so a previous build's assets can never be served by mistake.
     event.respondWith(caches.open(STATIC_CACHE).then(async (cache) => {
       const cached = await cache.match(request)
       if (cached) return cached
