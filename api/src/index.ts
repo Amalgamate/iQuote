@@ -52,6 +52,30 @@ setIndustryPackResolver(async (businessType) => {
 })
 const app = express()
 
+// ---- Async error safety ----
+// Express 4 does not catch rejected promises from async handlers: a database error
+// would leave the request hanging and, on Node 15+, terminate the process. Wrap every
+// route handler registered below so a rejection is forwarded to the global error handler.
+function forwardAsyncErrors(handler: unknown): unknown {
+  if (typeof handler !== 'function' || handler.length >= 4) return handler // leave error middleware alone
+  return (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const result = (handler as (req: Request, res: Response, next: NextFunction) => unknown)(req, res, next)
+      if (result && typeof (result as Promise<unknown>).catch === 'function') (result as Promise<unknown>).catch(next)
+    } catch (error) {
+      next(error)
+    }
+  }
+}
+for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {
+  const register = (app[method] as (...args: unknown[]) => unknown).bind(app)
+  ;(app as unknown as Record<string, unknown>)[method] = (path: unknown, ...handlers: unknown[]) =>
+    handlers.length === 0 ? register(path) : register(path, ...handlers.flat().map(forwardAsyncErrors))
+}
+process.on('unhandledRejection', (reason) => {
+  console.error('[unhandledRejection]', reason instanceof Error ? reason.stack ?? reason.message : reason)
+})
+
 // ---- Login rate limiting (database-backed, works across multiple instances) ----
 const MAX_LOGIN_ATTEMPTS = 5
 const LOGIN_LOCK_MS = 15 * 60 * 1000 // 15 minutes
@@ -2362,6 +2386,224 @@ app.get('/api/public/plans', publicRateLimit, async (_req, res) => {
       currency: price.currency,
       entitlements: PLAN_ENTITLEMENTS[price.plan as keyof typeof PLAN_ENTITLEMENTS],
     })),
+  })
+})
+
+// ---- Public marketplace endpoints ----
+
+app.get('/api/public/marketplace/suppliers', publicRateLimit, async (req, res) => {
+  const category = req.query?.category ? String(req.query.category).trim() : undefined
+  const location = req.query?.location ? String(req.query.location).trim() : undefined
+  const page = Math.max(Number(req.query?.page ?? 1), 1)
+  const limit = Math.min(Math.max(Number(req.query?.limit ?? 20), 1), 50)
+  const offset = (page - 1) * limit
+
+  const where: PrismaTypes.MarketplaceProfileWhereInput = {
+    verificationStatus: 'VERIFIED',
+    role: { in: ['SUPPLIER', 'BOTH'] },
+  }
+  if (category) {
+    where.serviceCategories = { array_contains: category }
+  }
+  if (location) {
+    where.coverageAreas = { array_contains: location }
+  }
+
+  const [profiles, total] = await Promise.all([
+    prisma.marketplaceProfile.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip: offset,
+      take: limit,
+      select: {
+        id: true,
+        organisationId: true,
+        role: true,
+        displayName: true,
+        description: true,
+        serviceCategories: true,
+        coverageAreas: true,
+        website: true,
+        logoUrl: true,
+        verifiedAt: true,
+        pilotCohort: true,
+        organisation: {
+          select: {
+            name: true,
+            logoUrl: true,
+            businessType: true,
+            country: true,
+          },
+        },
+      },
+    }),
+    prisma.marketplaceProfile.count({ where }),
+  ])
+
+  const suppliers = profiles.map((p) => ({
+    orgId: p.organisationId,
+    displayName: p.displayName,
+    role: p.role,
+    description: p.description,
+    serviceCategories: p.serviceCategories,
+    coverageAreas: p.coverageAreas,
+    website: p.website,
+    logoUrl: p.logoUrl ?? p.organisation.logoUrl,
+    businessType: p.organisation.businessType,
+    country: p.organisation.country,
+    name: p.organisation.name,
+    verifiedAt: p.verifiedAt,
+    pilotCohort: p.pilotCohort,
+  }))
+
+  res.json({ suppliers, total, page, pages: Math.ceil(total / limit) })
+})
+
+app.get('/api/public/marketplace/suppliers/:orgId', publicRateLimit, async (req, res) => {
+  const orgId = String(req.params.orgId ?? '').trim()
+  if (!orgId) return res.status(400).json({ message: 'orgId is required.' })
+
+  const profile = await prisma.marketplaceProfile.findFirst({
+    where: { organisationId: orgId, verificationStatus: 'VERIFIED' },
+    select: {
+      organisationId: true,
+      role: true,
+      displayName: true,
+      description: true,
+      serviceCategories: true,
+      coverageAreas: true,
+      website: true,
+      logoUrl: true,
+      verifiedAt: true,
+      pilotCohort: true,
+      organisation: {
+        select: {
+          name: true,
+          logoUrl: true,
+          businessType: true,
+          country: true,
+        },
+      },
+    },
+  })
+
+  if (!profile) return res.status(404).json({ message: 'Supplier not found.' })
+
+  const serviceItems = await prisma.serviceItem.findMany({
+    where: { organisationId: orgId, active: true },
+    select: {
+      name: true,
+      category: true,
+      unit: true,
+      defaultPrice: true,
+      description: true,
+      imageUrl: true,
+      gradeLevel: true,
+      publisher: true,
+    },
+    orderBy: [{ category: 'asc' }, { name: 'asc' }],
+  })
+
+  res.json({
+    orgId: profile.organisationId,
+    displayName: profile.displayName,
+    role: profile.role,
+    businessType: profile.organisation.businessType,
+    country: profile.organisation.country,
+    logoUrl: profile.logoUrl ?? profile.organisation.logoUrl,
+    name: profile.organisation.name,
+    description: profile.description,
+    serviceCategories: profile.serviceCategories,
+    coverageAreas: profile.coverageAreas,
+    verifiedAt: profile.verifiedAt,
+    website: profile.website,
+    pilotCohort: profile.pilotCohort,
+    items: serviceItems.map((item) => ({
+      name: item.name,
+      category: item.category,
+      unit: item.unit,
+      defaultPrice: item.defaultPrice,
+      description: item.description,
+      imageUrl: item.imageUrl,
+      gradeLevel: item.gradeLevel,
+      publisher: item.publisher,
+    })),
+  })
+})
+
+app.post('/api/public/bookshop-enquiry', publicRateLimit, async (req, res) => {
+  const parentName = String(req.body?.parentName ?? '').trim()
+  const phone = String(req.body?.phone ?? '').trim()
+  const schoolName = String(req.body?.schoolName ?? '').trim()
+  const grade = String(req.body?.grade ?? '').trim()
+  const location = String(req.body?.location ?? '').trim()
+  const bookshopOrgId = String(req.body?.bookshopOrgId ?? '').trim()
+  const instructions = req.body?.instructions ? String(req.body.instructions).trim() : undefined
+  const attachmentUrl = req.body?.attachmentUrl ? String(req.body.attachmentUrl).trim() : undefined
+
+  const missing: string[] = []
+  if (!parentName) missing.push('parentName')
+  if (!phone) missing.push('phone')
+  if (!schoolName) missing.push('schoolName')
+  if (!grade) missing.push('grade')
+  if (!location) missing.push('location')
+  if (!bookshopOrgId) missing.push('bookshopOrgId')
+  if (missing.length > 0) {
+    return res.status(400).json({ message: `Missing required fields: ${missing.join(', ')}.` })
+  }
+
+  const profile = await prisma.marketplaceProfile.findFirst({
+    where: { organisationId: bookshopOrgId, verificationStatus: 'VERIFIED', role: { in: ['SUPPLIER', 'BOTH'] } },
+    select: { organisationId: true, organisation: { select: { ownerId: true } } },
+  })
+  if (!profile) return res.status(404).json({ message: 'Bookshop not found.' })
+
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000)
+  const recentCount = await prisma.bookshopEnquiry.count({
+    where: { phone, createdAt: { gte: since } },
+  })
+  if (recentCount >= 10) {
+    return res.status(429).json({ message: 'Too many enquiries from this phone number. Please try again tomorrow.' })
+  }
+
+  const today = new Date()
+  const yyyymmdd = `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0')}${String(today.getDate()).padStart(2, '0')}`
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+  let suffix = ''
+  for (let i = 0; i < 4; i++) {
+    suffix += chars[Math.floor(Math.random() * chars.length)]
+  }
+  const reference = `BQ-${yyyymmdd}-${suffix}`
+
+  await prisma.bookshopEnquiry.create({
+    data: {
+      bookshopOrgId,
+      reference,
+      parentName,
+      phone,
+      schoolName,
+      grade,
+      location,
+      instructions: instructions ?? null,
+      attachmentUrl: attachmentUrl ?? null,
+    },
+  })
+
+  const ownerUserId = profile.organisation.ownerId
+  await prisma.notification.create({
+    data: {
+      recipientUserId: ownerUserId,
+      organisationId: bookshopOrgId,
+      type: 'BOOKSHOP_ENQUIRY',
+      title: 'New booklist request',
+      body: `New booklist request from ${parentName} for ${schoolName}`,
+      sourceKey: `bookshop-enquiry:${reference}`,
+    },
+  })
+
+  return res.status(201).json({
+    reference,
+    message: `Your request has been received. Reference: ${reference}. The bookshop will contact you within 24 hours.`,
   })
 })
 
@@ -6480,7 +6722,7 @@ async function createMarketplaceInvoiceDraft(
     throw new Error('Purchase order totals are invalid.')
   }
 
-  const invoiceNumber = await generateInvoiceNumber(supplierOrganisationId, supplier.quotePrefix ?? 'INV')
+  const invoiceNumber = await generateInvoiceNumber(supplierOrganisationId, 'INV')
   await tx.invoice.create({
     data: {
       organisationId: supplierOrganisationId,
@@ -9310,9 +9552,12 @@ app.get('/api/jobs/:id/costs', requireAuth, async (req, res) => {
 
 async function generateInvoiceNumber(organisationId: string, prefix: string): Promise<string> {
   const year = new Date().getFullYear()
-  // Count existing invoices for this org to build a sequential number
-  const count = await prisma.invoice.count({ where: { organisationId } })
-  return `${prefix || 'INV'}-${year}-${String(count + 1).padStart(4, '0')}`
+  // Continue from the highest number already used this year (a plain count breaks
+  // after a deletion and would repeat a number). The unique index still guards races.
+  const stem = `${prefix || 'INV'}-${year}-`
+  const last = await prisma.invoice.findFirst({ where: { organisationId, invoiceNumber: { startsWith: stem } }, orderBy: { invoiceNumber: 'desc' }, select: { invoiceNumber: true } })
+  const lastSequence = last ? Number.parseInt(last.invoiceNumber.slice(stem.length), 10) : 0
+  return `${stem}${String((Number.isFinite(lastSequence) ? lastSequence : 0) + 1).padStart(4, '0')}`
 }
 
 app.post('/api/invoices', requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
@@ -9343,8 +9588,7 @@ app.post('/api/invoices', requireTeamRole('OWNER', 'ADMIN'), async (req, res) =>
     if (!Number.isFinite(depositRequired) || depositRequired < 0) return res.status(400).json({ message: 'Deposit required must be a non-negative number.' })
     if (depositRequired > total) return res.status(400).json({ message: 'Deposit required cannot exceed the invoice total.' })
   }
-  const org = await prisma.organisation.findUnique({ where: { id: organisationId }, select: { quotePrefix: true } })
-  const invoiceNumber = await generateInvoiceNumber(organisationId, org?.quotePrefix ?? 'INV')
+  const invoiceNumber = await generateInvoiceNumber(organisationId, 'INV') // never the quote prefix: invoices must not look like quotes
   try {
     const invoice = await prisma.$transaction(async (tx) => {
       await reserveTrialSlot(tx, organisationId, 'invoices')
@@ -11723,6 +11967,10 @@ function startTrialExpirySweep() {
 const isMainModule = process.argv[1]?.endsWith('index.js') || process.argv[1]?.endsWith('index.ts') ||
   process.argv[1]?.includes('src/index') || process.argv[1]?.includes('dist/index')
 if (isMainModule) {
+  if (isProduction && !process.env.PLATFORM_URL) {
+    // Quote links in emails would point at http://localhost:5174. Fail loudly in the logs.
+    console.error('[config] PLATFORM_URL is not set in production: emailed links will point at localhost. Set it to the public web URL.')
+  }
   startTrialExpirySweep()
   startRestockingScheduler()
   void hydratePlatformNcbaConfig().catch((error: unknown) => console.error('[billing] Could not load saved NCBA configuration:', error instanceof Error ? error.message : 'unknown error')).finally(() => {

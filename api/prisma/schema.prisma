@@ -1571,3 +1571,22 @@ model ProcurementApproval {
   @@index([requisitionId, level])
   @@index([approverId, status])
 }
+
+model BookshopEnquiry {
+  id             String   @id @default(cuid())
+  bookshopOrgId  String
+  reference      String   @unique
+  parentName     String
+  phone          String
+  schoolName     String
+  grade          String
+  location       String
+  instructions   String?
+  attachmentUrl  String?
+  status         String   @default("NEW")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([bookshopOrgId, createdAt])
+  @@index([status, createdAt])
+}
