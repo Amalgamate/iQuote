@@ -2569,11 +2569,25 @@ app.post('/api/public/bookshop-enquiry', publicRateLimit, async (req, res) => {
   const today = new Date()
   const yyyymmdd = `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0')}${String(today.getDate()).padStart(2, '0')}`
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
-  let suffix = ''
-  for (let i = 0; i < 4; i++) {
-    suffix += chars[Math.floor(Math.random() * chars.length)]
+
+  const makeReference = () => {
+    let suffix = ''
+    const bytes = randomBytes(4)
+    for (let i = 0; i < 4; i++) {
+      suffix += chars[bytes[i] % chars.length]
+    }
+    return `BQ-${yyyymmdd}-${suffix}`
   }
-  const reference = `BQ-${yyyymmdd}-${suffix}`
+
+  let reference: string | null = null
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const candidate = makeReference()
+    const existing = await prisma.bookshopEnquiry.findUnique({ where: { reference: candidate }, select: { reference: true } })
+    if (!existing) { reference = candidate; break }
+  }
+  if (!reference) {
+    return res.status(500).json({ message: 'Could not generate a unique reference. Please try again.' })
+  }
 
   await prisma.bookshopEnquiry.create({
     data: {

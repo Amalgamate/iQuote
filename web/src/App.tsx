@@ -115,6 +115,7 @@ function App() {
   if (mpBooklistRequest) return <BooklistEnquiryForm />
   if (mpBookshops) return <BookshopLanding />
   if (supplierProfile) return <SupplierPublicProfile />
+  if (mpCategory) return <MarketplaceCategoryPage />
 
   if (loading) {
     return (
@@ -125,7 +126,7 @@ function App() {
   }
 
   if (!user) {
-    if (pathname === '/' || mpMarketplace || mpCategory) return <MarketplaceHome />
+    if (pathname === '/' || mpMarketplace) return <MarketplaceHome />
     if (isBusinessPage) return <MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} />
     return <MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} />
   }

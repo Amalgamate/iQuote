@@ -2,10 +2,9 @@ import { useState, useEffect } from 'react'
 import './Marketplace.css'
 
 interface ServiceItem {
-  id: string
   name: string
   description: string | null
-  unitPrice: number | null
+  defaultPrice: number | null
   unit: string | null
   category: string | null
 }
@@ -20,7 +19,7 @@ interface SupplierProfile {
   serviceCategories: string[]
   coverageAreas: string[]
   website: string | null
-  serviceItems: ServiceItem[]
+  items: ServiceItem[]
 }
 
 type LoadState = 'loading' | 'notfound' | 'error' | 'ready'
@@ -134,7 +133,7 @@ export default function SupplierPublicProfile() {
     )
   }
 
-  const grouped = groupByCategory(profile.serviceItems ?? [])
+  const grouped = groupByCategory(profile.items ?? [])
   const showBooklistButton = isBookshopCategory(profile.serviceCategories)
 
   return (
@@ -247,7 +246,7 @@ export default function SupplierPublicProfile() {
                   <div className="product-category" key={cat}>
                     <div className="product-category-name">{cat}</div>
                     {items.map((item) => (
-                      <div className="product-item" key={item.id}>
+                      <div className="product-item" key={item.name}>
                         <div>
                           <p className="product-item-name">{item.name}</p>
                           {item.description && (
@@ -256,9 +255,9 @@ export default function SupplierPublicProfile() {
                             </p>
                           )}
                         </div>
-                        {item.unitPrice != null && (
+                        {item.defaultPrice != null && (
                           <span className="product-item-price">
-                            KSh {item.unitPrice.toLocaleString('en-KE')}
+                            KSh {item.defaultPrice.toLocaleString('en-KE')}
                             {item.unit ? ' / ' + item.unit : ''}
                           </span>
                         )}
