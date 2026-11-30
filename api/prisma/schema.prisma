@@ -54,103 +54,112 @@ model SuperadminAuditEvent {
 }
 
 model Organisation {
-  id                  String               @id @default(cuid())
-  subdomain           String?              @unique
-  name                String?
-  email               String?
-  phone               String?
-  country             String?
-  businessType        String?
-  currency            String               @default("KES")
-  defaultTaxRate      Decimal?             @db.Decimal(5, 2)
-  quotePrefix         String?
-  logoUrl             String?
-  logoWidth           Int?
-  logoHeight          Int?
-  website             String?
-  paymentInstructions String?
-  terms               String?
+  id                      String                   @id @default(cuid())
+  subdomain               String?                  @unique
+  name                    String?
+  email                   String?
+  phone                   String?
+  country                 String?
+  businessType            String?
+  currency                String                   @default("KES")
+  defaultTaxRate          Decimal?                 @db.Decimal(5, 2)
+  quotePrefix             String?
+  logoUrl                 String?
+  logoWidth               Int?
+  logoHeight              Int?
+  website                 String?
+  paymentInstructions     String?
+  terms                   String?
   /// Document design (docs/DOCUMENT_DESIGN_PLAN.md). Null means never saved; the renderer and the
   /// settings API both fall back to the default design, so no backfill is needed.
-  documentDesign      Json?
+  documentDesign          Json?
   /// Tax and identity numbers printed on documents. Free text, validated by the settings API.
-  kraPin              String?
-  vatNumber           String?
-  address             String?
-  createdAt           DateTime             @default(now())
-  updatedAt           DateTime             @updatedAt
-  status              String               @default("ACTIVE")
-  suspendedAt         DateTime?
-  suspendedByEmail    String?
-  suspensionReason    String?
+  kraPin                  String?
+  vatNumber               String?
+  address                 String?
+  createdAt               DateTime                 @default(now())
+  updatedAt               DateTime                 @updatedAt
+  status                  String                   @default("ACTIVE")
+  suspendedAt             DateTime?
+  suspendedByEmail        String?
+  suspensionReason        String?
   /// Why the workspace is on hold: BILLING (automatic, cleared by a confirmed payment) or
   /// POLICY (manual super-admin hold, only cleared by a super-admin).
-  suspensionCode      String?
-  restoredAt          DateTime?
-  restoredByEmail     String?
-  archivedAt          DateTime?
-  archivedByEmail     String?
-  archiveReason       String?
-  statusBeforeArchive String?
-  unarchivedAt        DateTime?
-  unarchivedByEmail   String?
-  ownerId             String               @unique
-  owner               User                 @relation("OrganisationOwner", fields: [ownerId], references: [id])
-  activeUsers         User[]               @relation("ActiveOrg")
-  memberships         OrganisationMembership[] @relation("OrgMemberships")
-  customers           Customer[]
-  serviceItems        ServiceItem[]
-  quoteTemplates      QuoteTemplate[]
-  quotes              Quote[]
-  quoteSequences      QuoteSequence[]
-  subscription        Subscription?
-  billingPayments     BillingPayment[]
-  emailSettings       TenantEmailSettings?
-  paymentSettings     TenantPaymentSettings?
-  paymentAttempts     InvoicePaymentAttempt[]
-  jobs                Job[]
-  invoices            Invoice[]
-  invoiceDeliveries   InvoiceDelivery[]
-  payments            Payment[]
-  refunds              PaymentRefund[]
-  paymentAllocations PaymentAllocation[]
-  receiptDeliveries ReceiptDelivery[]
-  invitations         TeamInvitation[]
-  notifications       Notification[]
-  quoteMessages       QuoteMessage[]
-  suppliers           Supplier[]
-  aiDraftLogs         AiDraftLog[]
-  marketplaceProfile  MarketplaceProfile?
-  rfqs                RFQ[]
-  rfqInvitations      RFQInvitation[]
-  purchaseOrders      PurchaseOrder[]
-  poSequences         POSequence[]
+  suspensionCode          String?
+  restoredAt              DateTime?
+  restoredByEmail         String?
+  archivedAt              DateTime?
+  archivedByEmail         String?
+  archiveReason           String?
+  statusBeforeArchive     String?
+  unarchivedAt            DateTime?
+  unarchivedByEmail       String?
+  ownerId                 String                   @unique
+  owner                   User                     @relation("OrganisationOwner", fields: [ownerId], references: [id])
+  activeUsers             User[]                   @relation("ActiveOrg")
+  memberships             OrganisationMembership[] @relation("OrgMemberships")
+  customers               Customer[]
+  serviceItems            ServiceItem[]
+  quoteTemplates          QuoteTemplate[]
+  quotes                  Quote[]
+  quoteSequences          QuoteSequence[]
+  subscription            Subscription?
+  billingPayments         BillingPayment[]
+  emailSettings           TenantEmailSettings?
+  paymentSettings         TenantPaymentSettings?
+  paymentAttempts         InvoicePaymentAttempt[]
+  jobs                    Job[]
+  invoices                Invoice[]
+  invoiceDeliveries       InvoiceDelivery[]
+  payments                Payment[]
+  refunds                 PaymentRefund[]
+  paymentAllocations      PaymentAllocation[]
+  receiptDeliveries       ReceiptDelivery[]
+  invitations             TeamInvitation[]
+  notifications           Notification[]
+  quoteMessages           QuoteMessage[]
+  suppliers               Supplier[]
+  aiDraftLogs             AiDraftLog[]
+  marketplaceProfile      MarketplaceProfile?
+  supplierSubscription    SupplierSubscription?
+  supplierBillingPayments SupplierBillingPayment[]
+  featuredListings        FeaturedListing[]
+  leadCredit              LeadCredit?
+  leadCreditTransactions  LeadCreditTransaction[]
+  enterpriseAccount       EnterpriseAccount?
+  platformFees            PlatformFee[]
+  rfqs                    RFQ[]
+  rfqInvitations          RFQInvitation[]
+  purchaseOrders          PurchaseOrder[]
+  poSequences             POSequence[]
+  institutionProfile      InstitutionProfile?
 
   @@index([status, archivedAt])
 }
 
 model MarketplaceProfile {
-  id                 String       @id @default(cuid())
-  organisationId     String       @unique
-  organisation       Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  role               String       @default("SUPPLIER")
-  verificationStatus String       @default("UNVERIFIED")
+  id                 String          @id @default(cuid())
+  organisationId     String          @unique
+  organisation       Organisation    @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  role               String          @default("SUPPLIER")
+  verificationStatus String          @default("UNVERIFIED")
   displayName        String?
   description        String?
-  serviceCategories  Json         @default("[]")
-  coverageAreas      Json         @default("[]")
+  serviceCategories  Json            @default("[]")
+  coverageAreas      Json            @default("[]")
   contactEmail       String?
   contactPhone       String?
   website            String?
   logoUrl            String?
   capacityPerMonth   Int?
-  pilotCohort        Boolean      @default(false)
+  pilotCohort        Boolean         @default(false)
   verifiedAt         DateTime?
   verifiedBy         String?
   rejectedAt         DateTime?
   rejectionReason    String?
-  createdAt          DateTime     @default(now())
-  updatedAt          DateTime     @updatedAt
+  premiumUntil       DateTime?
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
   invitations        RFQInvitation[]
 
   @@index([role, verificationStatus])
@@ -158,25 +167,27 @@ model MarketplaceProfile {
 }
 
 model RFQ {
-  id              String       @id @default(cuid())
-  organisationId  String
-  organisation    Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  title           String
-  description     String?
-  category        String
-  location        String?
-  currency        String       @default("KES")
-  budgetAmount    Decimal?     @db.Decimal(14, 2)
-  budgetVisible   Boolean      @default(false)
-  deadline        DateTime?
-  status          String       @default("DRAFT")
-  attachments     Json         @default("[]")
-  createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
-  lineItems       RFQLineItem[]
-  invitations     RFQInvitation[]
-  proposals       MarketplaceProposal[]
-  purchaseOrders  PurchaseOrder[]
+  id               String                   @id @default(cuid())
+  organisationId   String
+  organisation     Organisation             @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  title            String
+  description      String?
+  category         String
+  location         String?
+  currency         String                   @default("KES")
+  budgetAmount     Decimal?                 @db.Decimal(14, 2)
+  budgetVisible    Boolean                  @default(false)
+  deadline         DateTime?
+  status           String                   @default("DRAFT")
+  priorityMatching Boolean                  @default(false)
+  attachments      Json                     @default("[]")
+  createdAt        DateTime                 @default(now())
+  updatedAt        DateTime                 @updatedAt
+  lineItems        RFQLineItem[]
+  invitations      RFQInvitation[]
+  proposals        MarketplaceProposal[]
+  purchaseOrders   PurchaseOrder[]
+  requisitions     ProcurementRequisition[]
 
   @@index([organisationId, status])
   @@index([status, deadline])
@@ -197,18 +208,18 @@ model RFQLineItem {
 }
 
 model RFQInvitation {
-  id                   String             @id @default(cuid())
+  id                   String               @id @default(cuid())
   rfqId                String
-  rfq                  RFQ                @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  rfq                  RFQ                  @relation(fields: [rfqId], references: [id], onDelete: Cascade)
   supplierOrgId        String
-  supplierOrganisation Organisation       @relation(fields: [supplierOrgId], references: [id], onDelete: Cascade)
+  supplierOrganisation Organisation         @relation(fields: [supplierOrgId], references: [id], onDelete: Cascade)
   supplierProfileId    String
-  supplierProfile      MarketplaceProfile @relation(fields: [supplierProfileId], references: [id], onDelete: Cascade)
-  status               String             @default("PENDING")
-  sentAt               DateTime           @default(now())
+  supplierProfile      MarketplaceProfile   @relation(fields: [supplierProfileId], references: [id], onDelete: Cascade)
+  status               String               @default("PENDING")
+  sentAt               DateTime             @default(now())
   respondedAt          DateTime?
   declineReason        String?
-  createdAt            DateTime           @default(now())
+  createdAt            DateTime             @default(now())
   acceptedAt           DateTime?
   declinedAt           DateTime?
   expiredAt            DateTime?
@@ -280,22 +291,22 @@ model SignupVerification {
 }
 
 model Subscription {
-  id                  String       @id @default(cuid())
-  organisationId      String       @unique
-  organisation        Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  plan                String       @default("STARTER")
-  status              String       @default("TRIALING")
-  billingInterval     String       @default("MONTHLY")
-  trialStartedAt      DateTime     @default(now())
-  trialEndsAt         DateTime
-  currentPeriodEndsAt DateTime?
-  simulated           Boolean      @default(true)
-  trialQuotesUsed     Int          @default(0)
-  trialInvoicesUsed   Int          @default(0)
-  documentUploadsUsed Int          @default(0)
+  id                   String       @id @default(cuid())
+  organisationId       String       @unique
+  organisation         Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  plan                 String       @default("STARTER")
+  status               String       @default("TRIALING")
+  billingInterval      String       @default("MONTHLY")
+  trialStartedAt       DateTime     @default(now())
+  trialEndsAt          DateTime
+  currentPeriodEndsAt  DateTime?
+  simulated            Boolean      @default(true)
+  trialQuotesUsed      Int          @default(0)
+  trialInvoicesUsed    Int          @default(0)
+  documentUploadsUsed  Int          @default(0)
   documentUploadsMonth String?
-  createdAt           DateTime     @default(now())
-  updatedAt           DateTime     @updatedAt
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
 }
 
 model AiDraftLog {
@@ -344,13 +355,172 @@ model PlatformPlanPrice {
 }
 
 model PlatformNcbaConfig {
-  id                       String   @id @default("platform")
-  stkUsernameCiphertext    String?
-  stkSecretCiphertext      String?
-  paybillNumber            String?
-  tillAccountNumber        String?
-  updatedByEmail           String?
-  updatedAt                DateTime @updatedAt
+  id                    String   @id @default("platform")
+  stkUsernameCiphertext String?
+  stkSecretCiphertext   String?
+  paybillNumber         String?
+  tillAccountNumber     String?
+  updatedByEmail        String?
+  updatedAt             DateTime @updatedAt
+}
+
+model SupplierSubscription {
+  id                       String                   @id @default(cuid())
+  organisationId           String                   @unique
+  organisation             Organisation             @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  plan                     String                   @default("FREE")
+  status                   String                   @default("ACTIVE")
+  billingInterval          String                   @default("MONTHLY")
+  currentPeriodStart       DateTime                 @default(now())
+  currentPeriodEnd         DateTime?
+  invitationsUsedThisMonth Int                      @default(0)
+  invitationsMonthStart    DateTime?
+  createdAt                DateTime                 @default(now())
+  updatedAt                DateTime                 @updatedAt
+  payments                 SupplierBillingPayment[]
+
+  @@index([plan, status])
+  @@index([organisationId, status])
+}
+
+model SupplierBillingPayment {
+  id                     String               @id @default(cuid())
+  organisationId         String
+  organisation           Organisation         @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  supplierSubscriptionId String
+  supplierSubscription   SupplierSubscription @relation(fields: [supplierSubscriptionId], references: [id], onDelete: Cascade)
+  plan                   String
+  leadCreditPackId       String?
+  amount                 Decimal              @db.Decimal(14, 2)
+  currency               String               @default("KES")
+  phone                  String
+  status                 String               @default("PENDING")
+  idempotencyKey         String               @unique
+  transactionId          String?              @unique
+  providerReference      String?
+  statusDescription      String?
+  paidAt                 DateTime?
+  periodEndsAt           DateTime?
+  createdAt              DateTime             @default(now())
+  updatedAt              DateTime             @updatedAt
+
+  @@index([organisationId, createdAt])
+  @@index([status, createdAt])
+}
+
+model FeaturedListing {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  category       String?
+  startDate      DateTime     @default(now())
+  endDate        DateTime
+  priority       Int          @default(10)
+  active         Boolean      @default(true)
+  grantedBy      String
+  grantedAt      DateTime     @default(now())
+  revokedAt      DateTime?
+  revokedBy      String?
+  revokeReason   String?
+  paymentRef     String?
+  monthlyFeeKes  Decimal?     @db.Decimal(14, 2)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([organisationId, active, endDate])
+  @@index([category, active, endDate, priority])
+}
+
+model LeadCredit {
+  id             String                  @id @default(cuid())
+  organisationId String                  @unique
+  organisation   Organisation            @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  balance        Int                     @default(0)
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+  transactions   LeadCreditTransaction[]
+}
+
+model LeadCreditTransaction {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  leadCreditId   String
+  leadCredit     LeadCredit   @relation(fields: [leadCreditId], references: [id], onDelete: Cascade)
+  type           String
+  amount         Int
+  description    String
+  invitationId   String?
+  rfqId          String?
+  billingRef     String?
+  actorId        String?
+  createdAt      DateTime     @default(now())
+
+  @@index([organisationId, createdAt])
+  @@index([leadCreditId, createdAt])
+  @@index([type, createdAt])
+}
+
+model LeadCreditPack {
+  id        String   @id @default(cuid())
+  credits   Int
+  priceKes  Decimal  @db.Decimal(14, 2)
+  active    Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model PlatformConfig {
+  key       String   @id
+  value     String
+  updatedBy String?
+  updatedAt DateTime @updatedAt
+}
+
+model PlatformFee {
+  id              String        @id @default(cuid())
+  purchaseOrderId String        @unique
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  organisationId  String
+  organisation    Organisation  @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  feePercent      Decimal       @db.Decimal(5, 4)
+  feeAmount       Decimal       @db.Decimal(14, 2)
+  currency        String        @default("KES")
+  status          String        @default("PENDING")
+  invoicedAt      DateTime?
+  paidAt          DateTime?
+  waivedAt        DateTime?
+  waivedBy        String?
+  waivedReason    String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([organisationId, status])
+  @@index([status, createdAt])
+}
+
+model EnterpriseAccount {
+  id                    String       @id @default(cuid())
+  organisationId        String       @unique
+  organisation          Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  accountManager        String
+  accountManagerEmail   String
+  accountManagerPhone   String?
+  contractStart         DateTime
+  contractEnd           DateTime
+  monthlyRFQLimit       Int          @default(0)
+  dedicatedSupplierPool Json         @default("[]")
+  priorityMatching      Boolean      @default(true)
+  status                String       @default("ACTIVE")
+  suspendedAt           DateTime?
+  suspendedReason       String?
+  createdBy             String
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+
+  @@index([status, contractEnd])
+  @@index([organisationId, status])
 }
 
 model IndustryPack {
@@ -501,42 +671,42 @@ enum QuoteStatus {
 }
 
 model Quote {
-  id              String          @id @default(cuid())
-  organisationId  String
-  organisation    Organisation    @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  ownerId         String
-  owner           User            @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  customerId      String
-  customer        Customer        @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  documentNumber  String
-  publicToken     String?         @unique
-  status          QuoteStatus     @default(DRAFT)
-  currency        String
-  validUntil      DateTime?
-  notes           String?
-  terms           String?
-  subtotal        Decimal         @default(0) @db.Decimal(14, 2)
-  taxTotal        Decimal         @default(0) @db.Decimal(14, 2)
-  total           Decimal         @default(0) @db.Decimal(14, 2)
-  viewedAt        DateTime?
-  decisionComment String?
-  decidedAt       DateTime?
-  tokenRevokedAt  DateTime?
-  tokenRevokedBy  String?
-  version         Int             @default(1)
-  parentQuoteId   String?
+  id                 String          @id @default(cuid())
+  organisationId     String
+  organisation       Organisation    @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  ownerId            String
+  owner              User            @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  customerId         String
+  customer           Customer        @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  documentNumber     String
+  publicToken        String?         @unique
+  status             QuoteStatus     @default(DRAFT)
+  currency           String
+  validUntil         DateTime?
+  notes              String?
+  terms              String?
+  subtotal           Decimal         @default(0) @db.Decimal(14, 2)
+  taxTotal           Decimal         @default(0) @db.Decimal(14, 2)
+  total              Decimal         @default(0) @db.Decimal(14, 2)
+  viewedAt           DateTime?
+  decisionComment    String?
+  decidedAt          DateTime?
+  tokenRevokedAt     DateTime?
+  tokenRevokedBy     String?
+  version            Int             @default(1)
+  parentQuoteId      String?
   publishedVersionId String?
   /// Design frozen when the quote was sent. Renders after sending use this, so editing branding
   /// later never changes a document the customer already received. Null for drafts.
-  designSnapshot  Json?
-  createdAt       DateTime        @default(now())
-  updatedAt       DateTime        @updatedAt
-  lines           QuoteLine[]
-  deliveries      QuoteDelivery[]
-  jobs            Job[]
-  invoice         Invoice?
-  messages        QuoteMessage[]
-  notifications   Notification[]
+  designSnapshot     Json?
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+  lines              QuoteLine[]
+  deliveries         QuoteDelivery[]
+  jobs               Job[]
+  invoice            Invoice?
+  messages           QuoteMessage[]
+  notifications      Notification[]
 
   @@unique([organisationId, documentNumber])
   @@index([ownerId, updatedAt])
@@ -800,11 +970,11 @@ model Invoice {
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 
-  payments        Payment[]
-  deliveries      InvoiceDelivery[]
-  reconciliations InvoiceReconciliation[]
-  paymentAttempts InvoicePaymentAttempt[]
-  refunds         PaymentRefund[]
+  payments           Payment[]
+  deliveries         InvoiceDelivery[]
+  reconciliations    InvoiceReconciliation[]
+  paymentAttempts    InvoicePaymentAttempt[]
+  refunds            PaymentRefund[]
   paymentAllocations PaymentAllocation[]
 
   @@unique([organisationId, invoiceNumber])
@@ -813,26 +983,26 @@ model Invoice {
 }
 
 model Payment {
-  id             String       @id @default(cuid())
-  receiptNumber  String       @unique
-  idempotencyKey String?      @unique
-  invoiceId      String
-  invoice        Invoice      @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
-  organisationId String
-  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  refunds        PaymentRefund[]
-  allocations    PaymentAllocation[]
+  id                String              @id @default(cuid())
+  receiptNumber     String              @unique
+  idempotencyKey    String?             @unique
+  invoiceId         String
+  invoice           Invoice             @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  organisationId    String
+  organisation      Organisation        @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  refunds           PaymentRefund[]
+  allocations       PaymentAllocation[]
   receiptDeliveries ReceiptDelivery[]
-  amount         Decimal      @db.Decimal(14, 2)
-  currency       String
-  method         String
-  reference      String?
-  isDeposit      Boolean      @default(false)
-  paymentDate    DateTime     @default(now())
-  receivedBy     String
+  amount            Decimal             @db.Decimal(14, 2)
+  currency          String
+  method            String
+  reference         String?
+  isDeposit         Boolean             @default(false)
+  paymentDate       DateTime            @default(now())
+  receivedBy        String
   /// Design frozen when the receipt was issued. See Quote.designSnapshot.
-  designSnapshot Json?
-  createdAt      DateTime     @default(now())
+  designSnapshot    Json?
+  createdAt         DateTime            @default(now())
 
   @@index([invoiceId])
   @@index([organisationId, paymentDate])
@@ -851,7 +1021,7 @@ model InvoicePaymentAttempt {
   merchantCode              String
   invoiceNumber             String
   transactionId             String?      @unique
-  providerReference          String?
+  providerReference         String?
   phone                     String
   amount                    Decimal      @db.Decimal(14, 2)
   currency                  String       @default("KES")
@@ -914,18 +1084,18 @@ model PaymentAllocation {
 }
 
 model ReceiptDelivery {
-  id                String    @id @default(cuid())
+  id                String       @id @default(cuid())
   paymentId         String
-  payment           Payment   @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  payment           Payment      @relation(fields: [paymentId], references: [id], onDelete: Cascade)
   organisationId    String
   organisation      Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
   recipientEmail    String
   recipientName     String?
   providerMessageId String?
-  status            String    @default("PENDING")
+  status            String       @default("PENDING")
   errorMessage      String?
   /// Whether the customer email carried the PDF attachment (Phase 5).
-  attachedPdf       Boolean   @default(false)
+  attachedPdf       Boolean      @default(false)
   /// Size of the attached PDF, for support and reporting. Null when nothing was attached.
   pdfBytes          Int?
   /// Why the attachment was skipped, kept even when the email itself succeeded.
@@ -935,7 +1105,7 @@ model ReceiptDelivery {
   /// Set when the provider accepted the message but never sent it, usually
   /// because the address is on a suppression list after an earlier bounce.
   suppressedAt      DateTime?
-  createdAt         DateTime  @default(now())
+  createdAt         DateTime     @default(now())
 
   @@index([paymentId, createdAt])
   @@index([status])
@@ -1036,25 +1206,25 @@ model Supplier {
 }
 
 model MarketplaceProposal {
-  id             String            @id @default(cuid())
-  rfqId          String
-  rfq            RFQ               @relation(fields: [rfqId], references: [id], onDelete: Cascade)
-  supplierOrgId  String
-  invitationId   String            @unique
-  invitation     RFQInvitation     @relation(fields: [invitationId], references: [id], onDelete: Cascade)
-  status         String            @default("SUBMITTED")
-  lineItems      Json
-  notes          String?
-  timeline       String?
-  currency       String            @default("KES")
-  subtotal       Decimal           @db.Decimal(14, 2)
-  taxTotal       Decimal           @default(0) @db.Decimal(14, 2)
-  total          Decimal           @db.Decimal(14, 2)
-  submittedAt    DateTime          @default(now())
-  withdrawnAt    DateTime?
-  createdAt      DateTime          @default(now())
-  updatedAt      DateTime          @updatedAt
-  revisions      ProposalRevision[]
+  id            String             @id @default(cuid())
+  rfqId         String
+  rfq           RFQ                @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  supplierOrgId String
+  invitationId  String             @unique
+  invitation    RFQInvitation      @relation(fields: [invitationId], references: [id], onDelete: Cascade)
+  status        String             @default("SUBMITTED")
+  lineItems     Json
+  notes         String?
+  timeline      String?
+  currency      String             @default("KES")
+  subtotal      Decimal            @db.Decimal(14, 2)
+  taxTotal      Decimal            @default(0) @db.Decimal(14, 2)
+  total         Decimal            @db.Decimal(14, 2)
+  submittedAt   DateTime           @default(now())
+  withdrawnAt   DateTime?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  revisions     ProposalRevision[]
 
   @@unique([rfqId, supplierOrgId])
   @@index([rfqId, status])
@@ -1117,10 +1287,29 @@ model PurchaseOrder {
   cancelledAt     DateTime?
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt
+  deliveries      PODelivery[]
+  platformFee     PlatformFee?
 
   @@unique([organisationId, poNumber])
   @@index([organisationId, status])
   @@index([supplierOrgId, status])
+}
+
+model PODelivery {
+  id              String        @id @default(cuid())
+  purchaseOrderId String
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  status          String        @default("PENDING")
+  dispatchedAt    DateTime?
+  deliveredAt     DateTime?
+  deliveryNotes   String?
+  trackingRef     String?
+  confirmedBy     String?
+  confirmedAt     DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([purchaseOrderId])
 }
 
 model POSequence {
@@ -1130,4 +1319,85 @@ model POSequence {
   nextNumber     Int          @default(0)
 
   @@id([organisationId, year])
+}
+
+// ---- Phase 3: Institutional Procurement ----
+
+model InstitutionProfile {
+  id              String                   @id @default(cuid())
+  organisationId  String                   @unique
+  organisation    Organisation             @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  institutionType String
+  registrationNo  String?
+  department      String?
+  budgetYear      Int?
+  annualBudget    Decimal?                 @db.Decimal(14, 2)
+  currency        String                   @default("KES")
+  approvalLevels  Int                      @default(2)
+  createdAt       DateTime                 @default(now())
+  updatedAt       DateTime                 @updatedAt
+  budgets         ProcurementBudget[]
+  requisitions    ProcurementRequisition[]
+}
+
+model ProcurementBudget {
+  id            String                   @id @default(cuid())
+  institutionId String
+  institution   InstitutionProfile       @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  name          String
+  totalAmount   Decimal                  @db.Decimal(14, 2)
+  spentAmount   Decimal                  @default(0) @db.Decimal(14, 2)
+  currency      String                   @default("KES")
+  periodStart   DateTime
+  periodEnd     DateTime
+  status        String                   @default("ACTIVE")
+  createdAt     DateTime                 @default(now())
+  updatedAt     DateTime                 @updatedAt
+  requisitions  ProcurementRequisition[]
+
+  @@index([institutionId, status])
+}
+
+model ProcurementRequisition {
+  id              String                @id @default(cuid())
+  institutionId   String
+  institution     InstitutionProfile    @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  budgetId        String?
+  budget          ProcurementBudget?    @relation(fields: [budgetId], references: [id], onDelete: SetNull)
+  rfqId           String?
+  rfq             RFQ?                  @relation(fields: [rfqId], references: [id], onDelete: SetNull)
+  title           String
+  description     String?
+  requestedBy     String
+  requestedByName String
+  department      String?
+  estimatedAmount Decimal?              @db.Decimal(14, 2)
+  currency        String                @default("KES")
+  status          String                @default("DRAFT")
+  priority        String                @default("NORMAL")
+  requiredBy      DateTime?
+  lineItems       Json                  @default("[]")
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+  approvals       ProcurementApproval[]
+
+  @@index([institutionId, status])
+  @@index([budgetId])
+}
+
+model ProcurementApproval {
+  id            String                 @id @default(cuid())
+  requisitionId String
+  requisition   ProcurementRequisition @relation(fields: [requisitionId], references: [id], onDelete: Cascade)
+  level         Int
+  approverId    String
+  approverName  String
+  approverRole  String
+  status        String                 @default("PENDING")
+  comments      String?
+  decidedAt     DateTime?
+  createdAt     DateTime               @default(now())
+
+  @@index([requisitionId, level])
+  @@index([approverId, status])
 }

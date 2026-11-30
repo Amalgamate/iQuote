@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { apiRequest, formatMoney } from './api'
+import MarketplaceCommercialAdmin from './MarketplaceCommercialAdmin'
 import PwaControls from './PwaControls'
 import IndustryPacksAdmin from './IndustryPacksAdmin'
 import './Workspace.css'
@@ -221,6 +222,7 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
   const [marketplaceRoleFilter, setMarketplaceRoleFilter] = useState('ALL')
   const [marketplacePage, setMarketplacePage] = useState(1)
   const [marketplaceActionId, setMarketplaceActionId] = useState('')
+  const [marketplaceAdminTab, setMarketplaceAdminTab] = useState<'profiles' | 'commercial'>('profiles')
 
   const WORKSPACE_PAGE_SIZE = 50
   const loadAll = async () => {
@@ -807,6 +809,11 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
 
         {page === 'marketplace' && (
           <section className="workspace-content">
+            <div className="filter-row marketplace-admin-tabs" role="tablist" aria-label="Marketplace administration">
+              <button type="button" role="tab" aria-selected={marketplaceAdminTab === 'profiles'} className={`quiet-button${marketplaceAdminTab === 'profiles' ? ' active' : ''}`} onClick={() => setMarketplaceAdminTab('profiles')}>Profile review</button>
+              <button type="button" role="tab" aria-selected={marketplaceAdminTab === 'commercial'} className={`quiet-button${marketplaceAdminTab === 'commercial' ? ' active' : ''}`} onClick={() => setMarketplaceAdminTab('commercial')}>Commercial tools</button>
+            </div>
+            {marketplaceAdminTab === 'profiles' ? <>
             <div className="list-toolbar">
               <div><p className="workspace-eyebrow">Review queue</p><h2>Marketplace profiles</h2><p>Verify supplier participation and manage buyer and supplier profile status.</p></div>
               <span className="workspace-eyebrow">{marketplaceProfilesTotal} profiles</span>
@@ -854,6 +861,7 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
               {!marketplaceProfiles.length && !marketplaceProfilesLoading && <div className="panel-empty"><h3>No marketplace profiles</h3><p>Profiles matching these filters will appear here.</p></div>}
               {marketplaceProfilesHasMore && <div className="load-more-row"><button type="button" className="quiet-button" disabled={marketplaceProfilesLoading} onClick={() => void loadMarketplaceProfiles(marketplacePage + 1, true)}>{marketplaceProfilesLoading ? 'Loading…' : `Load more (${marketplaceProfiles.length} of ${marketplaceProfilesTotal})`}</button></div>}
             </section>
+            </> : <MarketplaceCommercialAdmin />}
           </section>
         )}
 

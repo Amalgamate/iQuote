@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import request from 'supertest'
 import { app, prisma } from '../src/index.js'
+import { startOfMonthEAT } from '../src/plans.js'
 
 const TEST_DB = Boolean(process.env.DATABASE_URL)
 
@@ -462,6 +463,11 @@ describe('Marketplace proposals, awards, and purchase orders', { skip: !TEST_DB 
     })
     organisationIds2.push(organisation.id)
     await prisma.user.update({ where: { id: user.id }, data: { activeOrganisationId: organisation.id } })
+    if (role === 'SUPPLIER' || role === 'BOTH') {
+      await prisma.supplierSubscription.create({
+        data: { organisationId: organisation.id, plan: 'ENTERPRISE', status: 'ACTIVE' },
+      })
+    }
     await prisma.marketplaceProfile.create({
       data: {
         organisationId: organisation.id,
@@ -497,6 +503,24 @@ describe('Marketplace proposals, awards, and purchase orders', { skip: !TEST_DB 
     notes: 'Ready to deliver within 3 days.',
     timeline: '3 business days',
   })
+
+  const createOpenRfq = async (buyer: Tenant = buyerP) => {
+    const draft = await request(app).post('/api/marketplace/rfqs').set('Cookie', buyer.cookie).send(rfqBody2())
+    expect(draft.status).toBe(201)
+    const rfqId = draft.body.rfq.id as string
+    const published = await request(app).post(`/api/marketplace/rfqs/${rfqId}/publish`).set('Cookie', buyer.cookie)
+    expect(published.status).toBe(200)
+    return rfqId
+  }
+
+  const inviteOneSupplier = async (rfqId: string, buyer: Tenant, supplier: Tenant) => {
+    const response = await request(app)
+      .post(`/api/marketplace/rfqs/${rfqId}/invite`)
+      .set('Cookie', buyer.cookie)
+      .send({ supplierOrgIds: [supplier.organisationId] })
+    expect(response.status).toBe(201)
+    return response.body.invitations[0].id as string
+  }
 
   const setupOpenRfqWithInvitations = async (buyer: Tenant, suppliers: Tenant[]) => {
     const draft = await request(app)
@@ -733,5 +757,161 @@ describe('Marketplace proposals, awards, and purchase orders', { skip: !TEST_DB 
     expect(crossAccess.status).toBe(404)
 
     await prisma.rFQ.delete({ where: { id: rfqId } })
+  })
+  it('enforces supplier monthly allowances and lets PRO suppliers accept beyond the free allowance', async () => {
+    const rfqId = await createOpenRfq()
+    const invitationId = await inviteOneSupplier(rfqId, buyerP, supplierP)
+    await prisma.supplierSubscription.update({
+      where: { organisationId: supplierP.organisationId },
+      data: { plan: 'FREE', status: 'ACTIVE', invitationsUsedThisMonth: 5, invitationsMonthStart: startOfMonthEAT(), currentPeriodEnd: null },
+    })
+    await prisma.leadCredit.upsert({
+      where: { organisationId: supplierP.organisationId },
+      create: { organisationId: supplierP.organisationId, balance: 0 },
+      update: { balance: 0 },
+    })
+
+    const blocked = await request(app)
+      .post(`/api/marketplace/invitations/${invitationId}/accept`)
+      .set('Cookie', supplierP.cookie)
+    expect(blocked.status).toBe(402)
+    expect(blocked.body.code).toBe('SUPPLIER_INVITATION_LIMIT')
+
+    await prisma.supplierSubscription.update({
+      where: { organisationId: supplierP.organisationId },
+      data: { plan: 'PRO', invitationsUsedThisMonth: 49, currentPeriodEnd: new Date(Date.now() + 30 * 86400000) },
+    })
+    const accepted = await request(app)
+      .post(`/api/marketplace/invitations/${invitationId}/accept`)
+      .set('Cookie', supplierP.cookie)
+    expect(accepted.status).toBe(200)
+    const updated = await prisma.supplierSubscription.findUniqueOrThrow({ where: { organisationId: supplierP.organisationId } })
+    expect(updated.invitationsUsedThisMonth).toBe(50)
+  })
+
+  it('deducts a lead credit after the free allowance and refunds it when the buyer closes before proposals', async () => {
+    const rfqId = await createOpenRfq()
+    const invitationId = await inviteOneSupplier(rfqId, buyerP, supplierP)
+    await prisma.supplierSubscription.update({
+      where: { organisationId: supplierP.organisationId },
+      data: { plan: 'FREE', status: 'ACTIVE', invitationsUsedThisMonth: 5, invitationsMonthStart: startOfMonthEAT(), currentPeriodEnd: null },
+    })
+    await prisma.leadCredit.upsert({
+      where: { organisationId: supplierP.organisationId },
+      create: { organisationId: supplierP.organisationId, balance: 3 },
+      update: { balance: 3 },
+    })
+
+    const accepted = await request(app)
+      .post(`/api/marketplace/invitations/${invitationId}/accept`)
+      .set('Cookie', supplierP.cookie)
+    expect(accepted.status).toBe(200)
+    expect((await prisma.leadCredit.findUniqueOrThrow({ where: { organisationId: supplierP.organisationId } })).balance).toBe(2)
+    expect(await prisma.leadCreditTransaction.findFirst({ where: { invitationId, type: 'DEDUCTION', amount: -1 } })).toBeTruthy()
+
+    const closed = await request(app).post(`/api/marketplace/rfqs/${rfqId}/close`).set('Cookie', buyerP.cookie)
+    expect(closed.status).toBe(200)
+    expect((await prisma.leadCredit.findUniqueOrThrow({ where: { organisationId: supplierP.organisationId } })).balance).toBe(3)
+    expect(await prisma.leadCreditTransaction.findFirst({ where: { invitationId, type: 'REFUND', amount: 1 } })).toBeTruthy()
+  })
+
+  it('ranks featured suppliers first and applies an enterprise supplier-pool boost', async () => {
+    await prisma.featuredListing.create({
+      data: {
+        organisationId: supplierQ.organisationId,
+        category: 'PRINTING',
+        priority: 20,
+        startDate: new Date(Date.now() - 86400000),
+        endDate: new Date(Date.now() + 86400000),
+        grantedBy: 'test-superadmin',
+      },
+    })
+    const rfqId = await createOpenRfq()
+    const matches = await request(app).get(`/api/marketplace/rfqs/${rfqId}/matches`).set('Cookie', buyerP.cookie)
+    expect(matches.status).toBe(200)
+    expect(matches.body.matches[0]).toMatchObject({ supplierOrgId: supplierQ.organisationId, featured: true })
+
+    const now = new Date()
+    await prisma.enterpriseAccount.upsert({
+      where: { organisationId: buyerP.organisationId },
+      create: {
+        organisationId: buyerP.organisationId,
+        accountManager: 'Test Manager',
+        accountManagerEmail: 'manager@example.test',
+        contractStart: new Date(now.getTime() - 86400000),
+        contractEnd: new Date(now.getTime() + 30 * 86400000),
+        monthlyRFQLimit: 0,
+        dedicatedSupplierPool: [supplierP.organisationId],
+        priorityMatching: true,
+        createdBy: 'test-superadmin',
+      },
+      update: { dedicatedSupplierPool: [supplierP.organisationId], priorityMatching: true, status: 'ACTIVE' },
+    })
+    await prisma.rFQ.update({ where: { id: rfqId }, data: { priorityMatching: true } })
+    const pooledMatches = await request(app).get(`/api/marketplace/rfqs/${rfqId}/matches`).set('Cookie', buyerP.cookie)
+    expect(pooledMatches.body.matches[0].supplierOrgId).toBe(supplierP.organisationId)
+  })
+
+  it('enforces the enterprise monthly RFQ limit', async () => {
+    const limitBuyer = await createTenant2('LimitBuyer', 'BUYER')
+    const now = new Date()
+    await prisma.enterpriseAccount.upsert({
+      where: { organisationId: limitBuyer.organisationId },
+      create: {
+        organisationId: limitBuyer.organisationId,
+        accountManager: 'Test Manager',
+        accountManagerEmail: 'manager@example.test',
+        contractStart: new Date(now.getTime() - 86400000),
+        contractEnd: new Date(now.getTime() + 30 * 86400000),
+        monthlyRFQLimit: 1,
+        dedicatedSupplierPool: [],
+        createdBy: 'test-superadmin',
+      },
+      update: { monthlyRFQLimit: 1, contractStart: new Date(now.getTime() - 86400000), contractEnd: new Date(now.getTime() + 30 * 86400000), status: 'ACTIVE' },
+    })
+    const first = await request(app).post('/api/marketplace/rfqs').set('Cookie', limitBuyer.cookie).send(rfqBody2())
+    expect(first.status).toBe(201)
+    const second = await request(app).post('/api/marketplace/rfqs').set('Cookie', limitBuyer.cookie).send(rfqBody2())
+    expect(second.status).toBe(403)
+    expect(second.body.code).toBe('PLAN_LIMIT_REACHED')
+    const enterprise = await request(app).get('/api/marketplace/enterprise').set('Cookie', limitBuyer.cookie)
+    expect(enterprise.body.rfqsRemaining).toBe(0)
+  })
+
+  it('calculates buyer platform fees when issuing a PO and hides them from suppliers', async () => {
+    const { rfqId, invitationIds } = await setupOpenRfqWithInvitations(buyerP, [supplierP])
+    await prisma.platformConfig.upsert({
+      where: { key: 'transaction_fee_percent' },
+      create: { key: 'transaction_fee_percent', value: '0.0150' },
+      update: { value: '0.0150' },
+    })
+    const proposal = await request(app)
+      .post(`/api/marketplace/invitations/${invitationIds[supplierP.organisationId]}/proposal`)
+      .set('Cookie', supplierP.cookie)
+      .send({ currency: 'KES', lineItems: [{ description: 'Bulk printing', quantity: 1, unit: 'job', unitPrice: 100000, taxRate: 0 }] })
+    expect(proposal.status).toBe(201)
+    const awarded = await request(app)
+      .post(`/api/marketplace/rfqs/${rfqId}/award`)
+      .set('Cookie', buyerP.cookie)
+      .send({ awards: [{ proposalId: proposal.body.proposal.id }] })
+    expect(awarded.status).toBe(200)
+    const issued = await request(app)
+      .post(`/api/marketplace/rfqs/${rfqId}/purchase-orders`)
+      .set('Cookie', buyerP.cookie)
+    expect(issued.status).toBe(201)
+    const po = issued.body.purchaseOrders[0]
+    expect(po.platformFee).toMatchObject({ status: 'PENDING', currency: 'KES' })
+    expect(Number(po.platformFee.feeAmount)).toBe(1500)
+
+    const buyerFee = await request(app)
+      .get(`/api/marketplace/rfqs/${rfqId}/purchase-orders/${po.id}/fee`)
+      .set('Cookie', buyerP.cookie)
+    expect(buyerFee.status).toBe(200)
+    expect(buyerFee.body.fee.feeAmount).toBe(1500)
+    const supplierFee = await request(app)
+      .get(`/api/marketplace/rfqs/${rfqId}/purchase-orders/${po.id}/fee`)
+      .set('Cookie', supplierP.cookie)
+    expect(supplierFee.status).toBe(403)
+    await prisma.platformConfig.update({ where: { key: 'transaction_fee_percent' }, data: { value: '0.0000' } })
   })
 })

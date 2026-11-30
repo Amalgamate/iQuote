@@ -16,7 +16,7 @@ import { getIndustryPack, setIndustryPackResolver } from './industry-packs.js'
 import { initiateNcbaStkPush, ncbaPlanPrice, ncbaStkConfigured, normalizeKenyanPhone, queryNcbaStkPush, setPlatformNcbaConfig } from './ncba-client.js'
 import { initiateMerchantStkPush, NcbaMerchantRequestError, normalizeCustomerPhone, normalizeMerchantCode, queryMerchantStkPush, verifyNotificationHash } from './customer-mpesa.js'
 import { verificationEmailHtml, welcomeEmailHtml, quoteDecisionEmailHtml, quoteDeliveryEmailHtml, invoiceDeliveryEmailHtml, receiptDeliveryEmailHtml, trialLimitEmailHtml, trialEndedEmailHtml, emailSubjects } from './email-templates.js'
-import { entitlementsFor, featureAllowed, featureUnavailableMessage, limitReachedMessage, quotaState, startOfMonthEAT, templateAllowed, trialLimitReachedMessage, PLAN_ENTITLEMENTS, PLAN_FEATURE_CODE, PLAN_LIMIT_CODE, TRIAL_LIMITS, type DocumentTemplateKey } from './plans.js'
+import { entitlementsFor, featureAllowed, featureUnavailableMessage, limitReachedMessage, quotaState, startOfMonthEAT, supplierEntitlementsFor, SUPPLIER_PLAN_PRICES_KES, SUPPLIER_PLAN_NAMES, templateAllowed, trialLimitReachedMessage, PLAN_ENTITLEMENTS, PLAN_FEATURE_CODE, PLAN_LIMIT_CODE, TRIAL_LIMITS, type DocumentTemplateKey, type SupplierPlanName } from './plans.js'
 import { applyPlanLimits, defaultDesignFor, resolveDesign, validateDocumentDesign, TEMPLATE_KEYS, DEFAULT_TEMPLATE, type DocumentDesign } from './document-design.js'
 import { documentFlags } from './feature-flags.js'
 import { MAX_INPUT_CHARS, PROPOSE_QUOTE_TOOL, validateProposal } from './ai-quote.js'
@@ -836,6 +836,14 @@ async function refreshSubscriptionState(organisationId: string) {
 }
 
 const BILLING_PLANS = ['STARTER', 'GROWTH', 'TEAM'] as const
+
+function isActiveSupplierSubscription(subscription: { plan: string; status: string; currentPeriodEnd: Date | null } | null, now = new Date()) {
+  return Boolean(subscription && subscription.status === 'ACTIVE' && (!subscription.currentPeriodEnd || subscription.currentPeriodEnd > now))
+}
+
+function isActiveEnterpriseAccount(account: { status: string; contractStart: Date; contractEnd: Date } | null, now = new Date()) {
+  return Boolean(account && account.status === 'ACTIVE' && account.contractStart <= now && account.contractEnd >= now)
+}
 
 async function platformPlanPrices() {
   const saved = await prisma.platformPlanPrice.findMany({ where: { plan: { in: [...BILLING_PLANS] } } })
@@ -2145,6 +2153,84 @@ async function activateSubscriptionFromPayment(paymentId: string, providerStatus
     })
     await reopenWorkspaceAfterPayment(tx, payment.organisationId, 'PAYMENT')
     return updated
+  })
+}
+
+async function applySupplierBillingPayment(paymentId: string, providerStatus: string, description: string | null) {
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "SupplierBillingPayment" WHERE "id" = ${paymentId} FOR UPDATE`
+    const payment = await tx.supplierBillingPayment.findUnique({ where: { id: paymentId } })
+    if (!payment || payment.status !== 'PENDING') return payment
+
+    const normalizedStatus = providerStatus.trim().toUpperCase()
+    if (normalizedStatus === 'FAILED' || normalizedStatus === 'CANCELLED') {
+      return tx.supplierBillingPayment.update({
+        where: { id: payment.id },
+        data: { status: 'FAILED', statusDescription: description || 'The payment was not completed.' },
+      })
+    }
+    if (normalizedStatus !== 'SUCCESS') {
+      return tx.supplierBillingPayment.update({
+        where: { id: payment.id },
+        data: { statusDescription: description || 'Waiting for payment confirmation.' },
+      })
+    }
+
+    await tx.$queryRaw`SELECT "id" FROM "Organisation" WHERE "id" = ${payment.organisationId} FOR UPDATE`
+    const now = new Date()
+    if (payment.plan === 'CREDIT_PACK') {
+      const pack = payment.leadCreditPackId
+        ? await tx.leadCreditPack.findUnique({ where: { id: payment.leadCreditPackId } })
+        : null
+      if (!pack) {
+        return tx.supplierBillingPayment.update({
+          where: { id: payment.id },
+          data: { status: 'FAILED', statusDescription: 'The purchased credit pack is no longer available.' },
+        })
+      }
+      const credit = await tx.leadCredit.upsert({
+        where: { organisationId: payment.organisationId },
+        create: { organisationId: payment.organisationId, balance: pack.credits },
+        update: { balance: { increment: pack.credits } },
+      })
+      await tx.leadCreditTransaction.create({
+        data: {
+          organisationId: payment.organisationId,
+          leadCreditId: credit.id,
+          type: 'PURCHASE',
+          amount: pack.credits,
+          description: `Purchased ${pack.credits} lead credits.`,
+          billingRef: payment.idempotencyKey,
+        },
+      })
+      return tx.supplierBillingPayment.update({
+        where: { id: payment.id },
+        data: { status: 'COMPLETED', statusDescription: description || 'Payment confirmed by NCBA.', paidAt: now },
+      })
+    }
+
+    const plan = payment.plan as SupplierPlanName
+    if (plan !== 'PRO' && plan !== 'ENTERPRISE') {
+      return tx.supplierBillingPayment.update({
+        where: { id: payment.id },
+        data: { status: 'FAILED', statusDescription: 'The supplier plan in this payment is invalid.' },
+      })
+    }
+    const periodEndsAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
+    await tx.supplierSubscription.update({
+      where: { organisationId: payment.organisationId },
+      data: {
+        plan,
+        status: 'ACTIVE',
+        billingInterval: 'MONTHLY',
+        currentPeriodStart: now,
+        currentPeriodEnd: periodEndsAt,
+      },
+    })
+    return tx.supplierBillingPayment.update({
+      where: { id: payment.id },
+      data: { status: 'COMPLETED', statusDescription: description || 'Payment confirmed by NCBA.', paidAt: now, periodEndsAt },
+    })
   })
 }
 
@@ -4604,6 +4690,15 @@ async function generatePoNumber(tx: PrismaTypes.TransactionClient, organisationI
   return `PO-${year}-${String(seq.nextNumber).padStart(4, '0')}`
 }
 
+function parseDeliveryText(value: unknown, label: string, maxLength: number): { value?: string | null; error?: string } {
+  if (value === undefined) return {}
+  if (value === null) return { value: null }
+  if (typeof value !== 'string') return { error: `${label} must be text.` }
+  const normalized = value.trim()
+  if (normalized.length > maxLength) return { error: `${label} must be ${maxLength} characters or fewer.` }
+  return { value: normalized || null }
+}
+
 app.get('/api/marketplace/profile', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
@@ -4664,6 +4759,220 @@ app.put('/api/marketplace/profile', requireAuth, async (req, res) => {
   res.json({ profile })
 })
 
+app.get('/api/marketplace/supplier/subscription', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+  const subscription = await prisma.supplierSubscription.findUnique({ where: { organisationId: actor.organisationId } })
+  const monthStart = startOfMonthEAT()
+  const active = isActiveSupplierSubscription(subscription)
+  const plan = active ? subscription!.plan : 'FREE'
+  const entitlements = supplierEntitlementsFor(plan)
+  const invitationsUsedThisMonth = subscription?.invitationsMonthStart && subscription.invitationsMonthStart >= monthStart
+    ? subscription.invitationsUsedThisMonth
+    : 0
+  res.json({
+    plan,
+    status: subscription?.status ?? 'ACTIVE',
+    invitationsUsedThisMonth,
+    freeInvitationsPerMonth: entitlements.freeInvitationsPerMonth,
+    currentPeriodEnd: subscription?.currentPeriodEnd ?? null,
+    prices: { FREE: SUPPLIER_PLAN_PRICES_KES.FREE, PRO: SUPPLIER_PLAN_PRICES_KES.PRO },
+  })
+})
+
+app.post('/api/marketplace/supplier/subscription/pay', requireAuth, async (req, res) => {
+  await hydratePlatformNcbaConfig()
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+  const plan = String(req.body?.plan ?? '').toUpperCase()
+  if (plan !== 'PRO') return res.status(400).json({ message: 'Only the PRO supplier plan can be purchased online.' })
+  const amount = SUPPLIER_PLAN_PRICES_KES.PRO
+  if (amount === null) return res.status(503).json({ message: 'The PRO supplier plan is not configured for billing.' })
+  const phone = normalizeKenyanPhone(req.body?.phone)
+  if (!phone) return res.status(400).json({ message: 'Enter a valid Kenyan Safaricom number, for example 0712345678.' })
+  if (!ncbaStkConfigured()) return res.status(503).json({ message: 'NCBA STK credentials and merchant Till details are not configured yet.' })
+  const existing = await prisma.supplierSubscription.findUnique({ where: { organisationId: actor.organisationId } })
+  if (isActiveSupplierSubscription(existing) && existing?.plan === 'PRO') {
+    return res.status(409).json({ message: 'Your PRO supplier subscription is already active.' })
+  }
+  const pending = await prisma.supplierBillingPayment.findFirst({
+    where: { organisationId: actor.organisationId, status: 'PENDING', createdAt: { gt: new Date(Date.now() - 15 * 60 * 1000) } },
+    orderBy: { createdAt: 'desc' },
+  })
+  if (pending) return res.status(409).json({ message: 'A supplier payment request is already waiting. Confirm it or wait for it to expire before retrying.' })
+
+  const subscription = await prisma.supplierSubscription.upsert({
+    where: { organisationId: actor.organisationId },
+    create: { organisationId: actor.organisationId, plan: 'FREE', status: 'ACTIVE', invitationsMonthStart: startOfMonthEAT() },
+    update: {},
+  })
+  const idempotencyKey = `SUB-SUPPLIER-${actor.organisationId}-${randomBytes(16).toString('hex')}`
+  const payment = await prisma.supplierBillingPayment.create({
+    data: {
+      organisationId: actor.organisationId,
+      supplierSubscriptionId: subscription.id,
+      plan,
+      amount,
+      phone,
+      idempotencyKey,
+      status: 'PENDING',
+      statusDescription: 'Starting secure payment request.',
+    },
+  })
+  try {
+    const provider = await initiateNcbaStkPush({ telephone: phone, amount })
+    const updated = await prisma.supplierBillingPayment.update({
+      where: { id: payment.id },
+      data: { transactionId: provider.TransactionID, providerReference: provider.ReferenceID, statusDescription: provider.StatusDescription || 'Approve the M-Pesa prompt on your phone.' },
+    })
+    return res.status(201).json({ ok: true, paymentId: updated.id, status: updated.status, statusDescription: updated.statusDescription })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'NCBA could not start this payment.'
+    await prisma.supplierBillingPayment.update({ where: { id: payment.id }, data: { status: 'FAILED', statusDescription: message } })
+    return res.status(502).json({ message })
+  }
+})
+
+app.get('/api/marketplace/supplier/credits', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+  const [credit, transactions] = await Promise.all([
+    prisma.leadCredit.findUnique({ where: { organisationId: actor.organisationId }, select: { balance: true } }),
+    prisma.leadCreditTransaction.findMany({ where: { organisationId: actor.organisationId }, orderBy: { createdAt: 'desc' }, take: 20 }),
+  ])
+  res.json({ balance: credit?.balance ?? 0, transactions })
+})
+
+app.get('/api/marketplace/supplier/credits/packs', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+  const packs = await prisma.leadCreditPack.findMany({ where: { active: true }, orderBy: [{ sortOrder: 'asc' }, { credits: 'asc' }] })
+  res.json({ packs: packs.map((pack) => ({ ...pack, priceKes: Number(pack.priceKes) })) })
+})
+
+app.post('/api/marketplace/supplier/credits/pay', requireAuth, async (req, res) => {
+  await hydratePlatformNcbaConfig()
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+  const packId = String(req.body?.packId ?? '').trim()
+  const pack = await prisma.leadCreditPack.findFirst({ where: { id: packId, active: true } })
+  if (!pack) return res.status(400).json({ message: 'Select an active credit pack.' })
+  const phone = normalizeKenyanPhone(req.body?.phone)
+  if (!phone) return res.status(400).json({ message: 'Enter a valid Kenyan Safaricom number, for example 0712345678.' })
+  if (!ncbaStkConfigured()) return res.status(503).json({ message: 'NCBA STK credentials and merchant Till details are not configured yet.' })
+  const pending = await prisma.supplierBillingPayment.findFirst({
+    where: { organisationId: actor.organisationId, status: 'PENDING', createdAt: { gt: new Date(Date.now() - 15 * 60 * 1000) } },
+    orderBy: { createdAt: 'desc' },
+  })
+  if (pending) return res.status(409).json({ message: 'A supplier payment request is already waiting. Confirm it or wait for it to expire before retrying.' })
+  const subscription = await prisma.supplierSubscription.upsert({
+    where: { organisationId: actor.organisationId },
+    create: { organisationId: actor.organisationId, plan: 'FREE', status: 'ACTIVE', invitationsMonthStart: startOfMonthEAT() },
+    update: {},
+  })
+  const idempotencyKey = `CREDIT-${actor.organisationId}-${pack.id}-${randomBytes(16).toString('hex')}`
+  const payment = await prisma.supplierBillingPayment.create({
+    data: {
+      organisationId: actor.organisationId,
+      supplierSubscriptionId: subscription.id,
+      plan: 'CREDIT_PACK',
+      leadCreditPackId: pack.id,
+      amount: pack.priceKes,
+      phone,
+      idempotencyKey,
+      status: 'PENDING',
+      statusDescription: 'Starting secure payment request.',
+    },
+  })
+  try {
+    const provider = await initiateNcbaStkPush({ telephone: phone, amount: Number(pack.priceKes) })
+    const updated = await prisma.supplierBillingPayment.update({
+      where: { id: payment.id },
+      data: { transactionId: provider.TransactionID, providerReference: provider.ReferenceID, statusDescription: provider.StatusDescription || 'Approve the M-Pesa prompt on your phone.' },
+    })
+    return res.status(201).json({ ok: true, paymentId: updated.id, status: updated.status, statusDescription: updated.statusDescription })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'NCBA could not start this payment.'
+    await prisma.supplierBillingPayment.update({ where: { id: payment.id }, data: { status: 'FAILED', statusDescription: message } })
+    return res.status(502).json({ message })
+  }
+})
+
+async function pollSupplierBillingPayment(req: Request, res: Response) {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+  let payment = await prisma.supplierBillingPayment.findFirst({ where: { id: String(req.params.id), organisationId: actor.organisationId } })
+  if (!payment) return res.status(404).json({ message: 'Supplier payment was not found.' })
+  if (payment.status === 'PENDING' && payment.transactionId && Date.now() - payment.updatedAt.getTime() >= 5_000) {
+    try {
+      const result = await queryNcbaStkPush(payment.transactionId)
+      payment = await applySupplierBillingPayment(payment.id, String(result.status ?? 'PENDING'), String(result.description ?? '')) ?? payment
+    } catch {
+      // Keep payment pending when NCBA is temporarily unavailable; the supplier can check again.
+    }
+  }
+  return res.json({
+    payment: {
+      id: payment.id,
+      plan: payment.plan,
+      amount: Number(payment.amount),
+      currency: payment.currency,
+      status: payment.status,
+      statusDescription: payment.statusDescription,
+      paidAt: payment.paidAt,
+      periodEndsAt: payment.periodEndsAt,
+    },
+  })
+}
+
+app.get('/api/marketplace/supplier/subscription/payments/:id', requireAuth, pollSupplierBillingPayment)
+app.get('/api/marketplace/supplier/credits/payments/:id', requireAuth, pollSupplierBillingPayment)
+
+app.get('/api/marketplace/supplier/analytics', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+  const subscription = await prisma.supplierSubscription.findUnique({ where: { organisationId: actor.organisationId } })
+  const plan = isActiveSupplierSubscription(subscription) ? subscription!.plan : 'FREE'
+  if (!supplierEntitlementsFor(plan).analyticsAccess) {
+    return res.status(403).json({ code: 'SUPPLIER_PLAN_FEATURE_UNAVAILABLE', message: 'Invitation analytics are available on the PRO plan and above.' })
+  }
+  const [invitations, proposals, awarded] = await Promise.all([
+    prisma.rFQInvitation.count({ where: { supplierOrgId: actor.organisationId } }),
+    prisma.marketplaceProposal.count({ where: { supplierOrgId: actor.organisationId } }),
+    prisma.marketplaceProposal.count({ where: { supplierOrgId: actor.organisationId, status: 'AWARDED' } }),
+  ])
+  res.json({ invitations, proposals, awarded, responseRate: invitations ? proposals / invitations : 0, winRate: proposals ? awarded / proposals : 0 })
+})
+
+app.get('/api/marketplace/enterprise', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'No workspace found.' })
+  const account = await prisma.enterpriseAccount.findUnique({ where: { organisationId } })
+  if (!account) return res.json({ account: null, rfqsUsedThisMonth: 0, rfqsRemaining: null })
+  const rfqsUsedThisMonth = await prisma.rFQ.count({ where: { organisationId, createdAt: { gte: startOfMonthEAT() } } })
+  const active = isActiveEnterpriseAccount(account)
+  const rfqsRemaining = active && account.monthlyRFQLimit > 0
+    ? Math.max(0, account.monthlyRFQLimit - rfqsUsedThisMonth)
+    : null
+  res.json({ account, active, rfqsUsedThisMonth, rfqsRemaining })
+})
+
 app.post('/api/marketplace/rfqs', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
@@ -4676,19 +4985,36 @@ app.post('/api/marketplace/rfqs', requireAuth, async (req, res) => {
   const parsed = parseRfqInput(req.body)
   if ('error' in parsed) return res.status(400).json({ message: parsed.error })
   const { lineItems, ...fields } = parsed.value
-  const rfq = await prisma.rFQ.create({
-    data: {
-      organisationId,
-      ...fields,
-      status: 'DRAFT',
-      lineItems: { create: lineItems },
-    },
-    include: {
-      lineItems: { orderBy: { sortPosition: 'asc' } },
-      _count: { select: { invitations: true } },
-    },
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "Organisation" WHERE "id" = ${organisationId} FOR UPDATE`
+    const account = await tx.enterpriseAccount.findUnique({ where: { organisationId } })
+    const activeEnterprise = isActiveEnterpriseAccount(account)
+    if (account && activeEnterprise && account.monthlyRFQLimit > 0) {
+      const used = await tx.rFQ.count({ where: { organisationId, createdAt: { gte: startOfMonthEAT() } } })
+      if (used >= account.monthlyRFQLimit) return { error: true as const, used, limit: account.monthlyRFQLimit }
+    }
+    const rfq = await tx.rFQ.create({
+      data: {
+        organisationId,
+        ...fields,
+        priorityMatching: Boolean(account && activeEnterprise && account.priorityMatching),
+        status: 'DRAFT',
+        lineItems: { create: lineItems },
+      },
+      include: {
+        lineItems: { orderBy: { sortPosition: 'asc' } },
+        _count: { select: { invitations: true } },
+      },
+    })
+    return { rfq }
   })
-  const { _count, ...record } = rfq
+  if ('error' in result && result.error) {
+    return res.status(403).json({
+      code: 'PLAN_LIMIT_REACHED',
+      message: `Your enterprise plan allows ${result.limit} RFQs per month. You have already created ${result.used}.`,
+    })
+  }
+  const { _count, ...record } = result.rfq
   res.status(201).json({ rfq: { ...record, invitationCount: _count.invitations } })
 })
 
@@ -4753,7 +5079,7 @@ app.get('/api/marketplace/rfqs/:id/matches', requireAuth, async (req, res) => {
   if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
   const rfq = await prisma.rFQ.findFirst({
     where: { id: String(req.params.id), organisationId: actor.organisationId, status: 'OPEN' },
-    select: { id: true, category: true, location: true },
+    select: { id: true, organisationId: true, category: true, location: true, priorityMatching: true },
   })
   if (!rfq) return res.status(404).json({ message: 'Open RFQ not found.' })
 
@@ -4782,8 +5108,33 @@ app.get('/api/marketplace/rfqs/:id/matches', requireAuth, async (req, res) => {
       verifiedAt: true,
     },
   })
+  const enterprise = rfq.priorityMatching
+    ? await prisma.enterpriseAccount.findUnique({ where: { organisationId: rfq.organisationId } })
+    : null
+  const supplierPool = isActiveEnterpriseAccount(enterprise) && enterprise
+    ? new Set(marketplaceStringArray(enterprise.dedicatedSupplierPool))
+    : new Set<string>()
+  const now = new Date()
+  const featuredRows = candidates.length
+    ? await prisma.featuredListing.findMany({
+      where: {
+        organisationId: { in: candidates.map((profile) => profile.organisationId) },
+        active: true,
+        startDate: { lte: now },
+        endDate: { gte: now },
+        revokedAt: null,
+      },
+      select: { organisationId: true, category: true, priority: true },
+    })
+    : []
+  const featuredByOrg = new Map<string, number>()
+  for (const listing of featuredRows) {
+    if (listing.category && listing.category.trim().toLocaleLowerCase() !== category) continue
+    featuredByOrg.set(listing.organisationId, Math.max(featuredByOrg.get(listing.organisationId) ?? 0, listing.priority))
+  }
   const matches = candidates
-    .filter((profile) => {
+    .map((profile, basePosition) => ({ profile, basePosition }))
+    .filter(({ profile }) => {
       if (invitedSupplierIds.has(profile.organisationId)) return false
       const categories = marketplaceStringArray(profile.serviceCategories)
       if (!categories.some((item) => item.trim().toLocaleLowerCase() === category)) return false
@@ -4793,8 +5144,13 @@ app.get('/api/marketplace/rfqs/:id/matches', requireAuth, async (req, res) => {
       }
       return true
     })
+    .sort((left, right) => {
+      const leftScore = (supplierPool.has(left.profile.organisationId) ? 50 : 0) + (featuredByOrg.get(left.profile.organisationId) ?? 0)
+      const rightScore = (supplierPool.has(right.profile.organisationId) ? 50 : 0) + (featuredByOrg.get(right.profile.organisationId) ?? 0)
+      return rightScore - leftScore || left.basePosition - right.basePosition
+    })
     .slice(0, 20)
-    .map((profile) => ({
+    .map(({ profile }) => ({
       id: profile.id,
       supplierOrgId: profile.organisationId,
       displayName: profile.displayName,
@@ -4802,6 +5158,7 @@ app.get('/api/marketplace/rfqs/:id/matches', requireAuth, async (req, res) => {
       serviceCategories: marketplaceStringArray(profile.serviceCategories),
       coverageAreas: marketplaceStringArray(profile.coverageAreas),
       verifiedAt: profile.verifiedAt,
+      featured: featuredByOrg.has(profile.organisationId),
     }))
   res.json({ matches })
 })
@@ -4882,7 +5239,7 @@ app.post('/api/marketplace/rfqs/:id/invite', requireAuth, async (req, res) => {
     return { invitations }
   })
 
-  if ('error' in result) {
+  if ('error' in result && result.error) {
     if (result.error === 'not-found') return res.status(404).json({ message: 'RFQ not found.' })
     if (result.error === 'not-open') return res.status(409).json({ message: 'Only open RFQs can receive invitations.' })
     if (result.error === 'invalid-supplier') return res.status(400).json({ message: 'Every supplier must have a verified supplier marketplace profile in the pilot cohort.' })
@@ -4978,26 +5335,93 @@ app.post('/api/marketplace/invitations/:id/accept', requireAuth, async (req, res
   const actor = await getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH'])
   if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
   const id = String(req.params.id)
-  const invitation = await prisma.rFQInvitation.findFirst({
-    where: { id, supplierOrgId: actor.organisationId },
-    select: { id: true, status: true, rfq: { select: { status: true } } },
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "Organisation" WHERE "id" = ${actor.organisationId} FOR UPDATE`
+    const invitation = await tx.rFQInvitation.findFirst({
+      where: { id, supplierOrgId: actor.organisationId },
+      select: { id: true, status: true, rfqId: true, rfq: { select: { status: true, title: true } } },
+    })
+    if (!invitation) return { error: { status: 404, message: 'Invitation not found.' } as const }
+    if (invitation.status !== 'PENDING' || invitation.rfq.status !== 'OPEN') {
+      return { error: { status: 409, message: 'Only pending invitations for open RFQs can be accepted.' } as const }
+    }
+
+    const monthStart = startOfMonthEAT()
+    const now = new Date()
+    const subscription = await tx.supplierSubscription.upsert({
+      where: { organisationId: actor.organisationId },
+      create: {
+        organisationId: actor.organisationId,
+        plan: 'FREE',
+        status: 'ACTIVE',
+        currentPeriodStart: now,
+        invitationsMonthStart: monthStart,
+      },
+      update: {},
+    })
+    const monthMatches = Boolean(subscription.invitationsMonthStart && subscription.invitationsMonthStart >= monthStart)
+    const used = monthMatches ? subscription.invitationsUsedThisMonth : 0
+    const plan = isActiveSupplierSubscription(subscription, now) ? subscription.plan : 'FREE'
+    const freeLimit = supplierEntitlementsFor(plan).freeInvitationsPerMonth
+    const credit = await tx.leadCredit.findUnique({ where: { organisationId: actor.organisationId } })
+    const useCredit = used >= freeLimit
+    if (useCredit && (credit?.balance ?? 0) < 1) {
+      return {
+        error: {
+          status: 402,
+          code: 'SUPPLIER_INVITATION_LIMIT',
+          message: 'You have used your monthly invitation allowance. Purchase credits or upgrade to PRO to accept more invitations.',
+        } as const,
+      }
+    }
+
+    const respondedAt = new Date()
+    const updated = await tx.rFQInvitation.updateMany({
+      where: { id, supplierOrgId: actor.organisationId, status: 'PENDING', rfq: { status: 'OPEN' } },
+      data: { status: 'ACCEPTED', respondedAt, acceptedAt: respondedAt },
+    })
+    if (!updated.count) return { error: { status: 409, message: 'This invitation is no longer pending.' } as const }
+
+    if (useCredit && credit) {
+      await tx.leadCredit.update({ where: { organisationId: actor.organisationId }, data: { balance: { decrement: 1 } } })
+      await tx.leadCreditTransaction.create({
+        data: {
+          organisationId: actor.organisationId,
+          leadCreditId: credit.id,
+          type: 'DEDUCTION',
+          amount: -1,
+          invitationId: invitation.id,
+          rfqId: invitation.rfqId,
+          description: `Invitation accepted: ${invitation.rfq.title}`,
+        },
+      })
+    }
+    await tx.supplierSubscription.update({
+      where: { organisationId: actor.organisationId },
+      data: { invitationsUsedThisMonth: used + 1, invitationsMonthStart: monthStart },
+    })
+    await tx.marketplaceAudit.create({
+      data: {
+        organisationId: actor.organisationId,
+        rfqId: invitation.rfqId,
+        actorId: user.id,
+        actorName: user.name,
+        event: 'INVITATION_ACCEPTED',
+        details: { invitationId: invitation.id, chargedLeadCredit: useCredit },
+      },
+    })
+    const accepted = await tx.rFQInvitation.findFirst({
+      where: { id, supplierOrgId: actor.organisationId },
+      select: { id: true, rfqId: true, supplierOrgId: true, status: true, sentAt: true, respondedAt: true, declineReason: true, createdAt: true },
+    })
+    return { accepted }
   })
-  if (!invitation) return res.status(404).json({ message: 'Invitation not found.' })
-  if (invitation.status !== 'PENDING' || invitation.rfq.status !== 'OPEN') {
-    return res.status(409).json({ message: 'Only pending invitations for open RFQs can be accepted.' })
+  if ('error' in result && result.error) {
+    const { status, ...body } = result.error
+    return res.status(status).json(body)
   }
-  const respondedAt = new Date()
-  const updated = await prisma.rFQInvitation.updateMany({
-    where: { id, supplierOrgId: actor.organisationId, status: 'PENDING', rfq: { status: 'OPEN' } },
-    data: { status: 'ACCEPTED', respondedAt, acceptedAt: respondedAt },
-  })
-  if (!updated.count) return res.status(409).json({ message: 'This invitation is no longer pending.' })
-  const accepted = await prisma.rFQInvitation.findFirst({
-    where: { id, supplierOrgId: actor.organisationId },
-    select: { id: true, rfqId: true, supplierOrgId: true, status: true, sentAt: true, respondedAt: true, declineReason: true, createdAt: true },
-  })
-  if (!accepted) return res.status(404).json({ message: 'Invitation not found.' })
-  res.json({ invitation: accepted })
+  if (!result.accepted) return res.status(404).json({ message: 'Invitation not found.' })
+  res.json({ invitation: result.accepted })
 })
 
 app.post('/api/marketplace/invitations/:id/decline', requireAuth, async (req, res) => {
@@ -5388,20 +5812,61 @@ app.post('/api/marketplace/rfqs/:id/close', requireAuth, async (req, res) => {
   const organisationId = await getOrganisationId(user.id)
   if (!organisationId) return res.status(409).json({ message: 'No workspace found.' })
   const id = String(req.params.id)
-  const existing = await prisma.rFQ.findFirst({ where: { id, organisationId }, select: { status: true } })
-  if (!existing) return res.status(404).json({ message: 'RFQ not found.' })
-  if (existing.status !== 'OPEN') return res.status(409).json({ message: 'Only open RFQs can be closed.' })
-  const updated = await prisma.rFQ.updateMany({
-    where: { id, organisationId, status: 'OPEN' },
-    data: { status: 'CLOSED' },
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "RFQ" WHERE "id" = ${id} FOR UPDATE`
+    const existing = await tx.rFQ.findFirst({ where: { id, organisationId }, select: { status: true } })
+    if (!existing) return { error: { status: 404, message: 'RFQ not found.' } as const }
+    if (existing.status !== 'OPEN') return { error: { status: 409, message: 'Only open RFQs can be closed.' } as const }
+
+    const proposalCount = await tx.marketplaceProposal.count({ where: { rfqId: id, status: { not: 'WITHDRAWN' } } })
+    const updated = await tx.rFQ.updateMany({
+      where: { id, organisationId, status: 'OPEN' },
+      data: { status: 'CLOSED' },
+    })
+    if (!updated.count) return { error: { status: 409, message: 'This RFQ is no longer open.' } as const }
+
+    if (proposalCount === 0) {
+      const accepted = await tx.rFQInvitation.findMany({
+        where: { rfqId: id, status: 'ACCEPTED' },
+        select: { id: true, supplierOrgId: true },
+      })
+      for (const invitation of accepted) {
+        const [deduction, refund] = await Promise.all([
+          tx.leadCreditTransaction.findFirst({ where: { invitationId: invitation.id, type: 'DEDUCTION' } }),
+          tx.leadCreditTransaction.findFirst({ where: { invitationId: invitation.id, type: 'REFUND' } }),
+        ])
+        if (!deduction || refund) continue
+        const credit = await tx.leadCredit.upsert({
+          where: { organisationId: invitation.supplierOrgId },
+          create: { organisationId: invitation.supplierOrgId, balance: 1 },
+          update: { balance: { increment: 1 } },
+        })
+        await tx.leadCreditTransaction.create({
+          data: {
+            organisationId: invitation.supplierOrgId,
+            leadCreditId: credit.id,
+            type: 'REFUND',
+            amount: 1,
+            invitationId: invitation.id,
+            rfqId: id,
+            description: 'Lead credit refunded because the buyer closed the RFQ before receiving proposals.',
+          },
+        })
+      }
+    }
+
+    const rfq = await tx.rFQ.findUnique({
+      where: { id },
+      include: { lineItems: { orderBy: { sortPosition: 'asc' } }, _count: { select: { invitations: true } } },
+    })
+    return { rfq }
   })
-  if (!updated.count) return res.status(409).json({ message: 'This RFQ is no longer open.' })
-  const rfq = await prisma.rFQ.findUnique({
-    where: { id },
-    include: { lineItems: { orderBy: { sortPosition: 'asc' } }, _count: { select: { invitations: true } } },
-  })
-  if (!rfq) return res.status(404).json({ message: 'RFQ not found.' })
-  const { _count, ...record } = rfq
+  if ('error' in result && result.error) {
+    const { status, ...body } = result.error
+    return res.status(status).json(body)
+  }
+  if (!result.rfq) return res.status(404).json({ message: 'RFQ not found.' })
+  const { _count, ...record } = result.rfq
   res.json({ rfq: { ...record, invitationCount: _count.invitations } })
 })
 
@@ -5557,6 +6022,9 @@ app.post('/api/marketplace/rfqs/:id/purchase-orders', requireAuth, async (req, r
   if (awardedProposals.length === 0) return res.status(400).json({ message: 'No awarded proposals found for this RFQ.' })
 
   const purchaseOrders = await prisma.$transaction(async (tx) => {
+    const feeConfig = await tx.platformConfig.findUnique({ where: { key: 'transaction_fee_percent' } })
+    const configuredFeePercent = Number(feeConfig?.value ?? 0)
+    const feePercent = Number.isFinite(configuredFeePercent) && configuredFeePercent > 0 ? configuredFeePercent : 0
     const created = []
     for (const proposal of awardedProposals) {
       const poNumber = await generatePoNumber(tx, actor.organisationId as string)
@@ -5573,14 +6041,45 @@ app.post('/api/marketplace/rfqs/:id/purchase-orders', requireAuth, async (req, r
           total: proposal.total,
           organisationId: actor.organisationId as string,
           status: 'ISSUED',
+          deliveries: { create: {} },
         },
+        include: { deliveries: { orderBy: { createdAt: 'asc' } } },
       })
-      created.push(po)
+      if (feePercent > 0) {
+        await tx.platformFee.create({
+          data: {
+            purchaseOrderId: po.id,
+            organisationId: po.organisationId,
+            feePercent,
+            feeAmount: roundMoney(Number(po.total) * feePercent),
+            currency: po.currency,
+            status: 'PENDING',
+          },
+        })
+      }
+      const withFee = await tx.purchaseOrder.findUnique({ where: { id: po.id }, include: { deliveries: { orderBy: { createdAt: 'asc' } }, platformFee: true } })
+      if (withFee) created.push(withFee)
     }
     return created
   })
 
   res.status(201).json({ purchaseOrders })
+})
+
+app.get('/api/marketplace/rfqs/:id/purchase-orders/:poId/fee', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['BUYER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+  const po = await prisma.purchaseOrder.findFirst({
+    where: { id: String(req.params.poId), rfqId: String(req.params.id), organisationId: actor.organisationId },
+    select: { id: true },
+  })
+  if (!po) return res.status(404).json({ message: 'Purchase order not found.' })
+  const fee = await prisma.platformFee.findUnique({ where: { purchaseOrderId: po.id } })
+  res.json({
+    fee: fee ? { feePercent: Number(fee.feePercent), feeAmount: Number(fee.feeAmount), currency: fee.currency, status: fee.status } : null,
+  })
 })
 
 // GET /api/purchase-orders — buyer lists own POs
@@ -5595,16 +6094,18 @@ app.get('/api/purchase-orders', requireAuth, async (req, res) => {
   const page = Number.isInteger(pageValue) && pageValue >= 1 ? pageValue : 1
   const limit = Math.min(Number.isInteger(limitValue) && limitValue >= 1 ? limitValue : 25, 100)
   const skip = (page - 1) * limit
+  const where = { OR: [{ organisationId }, { supplierOrgId: organisationId }] }
 
   const purchaseOrders = await prisma.purchaseOrder.findMany({
-    where: { organisationId },
+    where,
+    include: { deliveries: { orderBy: { createdAt: 'asc' } } },
     orderBy: { createdAt: 'desc' },
     skip,
     take: limit,
   })
-  const total = await prisma.purchaseOrder.count({ where: { organisationId } })
+  const total = await prisma.purchaseOrder.count({ where })
   const hasMore = skip + purchaseOrders.length < total
-  res.json({ purchaseOrders, hasMore })
+  res.json({ purchaseOrders, hasMore, viewerOrganisationId: organisationId })
 })
 
 // GET /api/purchase-orders/:id — buyer or supplier views a PO
@@ -5616,6 +6117,137 @@ app.get('/api/purchase-orders/:id', requireAuth, async (req, res) => {
 
   const purchaseOrder = await prisma.purchaseOrder.findFirst({
     where: { id: String(req.params.id), OR: [{ organisationId }, { supplierOrgId: organisationId }] },
+    include: { deliveries: { orderBy: { createdAt: 'asc' } } },
+  })
+  if (!purchaseOrder) return res.status(404).json({ message: 'Purchase order not found.' })
+  res.json({ purchaseOrder })
+})
+
+// POST /api/purchase-orders/:id/deliveries — supplier prepares a delivery record
+app.post('/api/purchase-orders/:id/deliveries', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+
+  const po = await prisma.purchaseOrder.findFirst({
+    where: { id: String(req.params.id), supplierOrgId: actor.organisationId },
+  })
+  if (!po) return res.status(404).json({ message: 'Purchase order not found.' })
+  if (po.status !== 'ACKNOWLEDGED' && po.status !== 'FULFILLED') {
+    return res.status(409).json({ message: 'The purchase order must be acknowledged before delivery tracking can start.' })
+  }
+
+  const deliveryNotes = parseDeliveryText(req.body?.deliveryNotes, 'Delivery notes', 2000)
+  const trackingRef = parseDeliveryText(req.body?.trackingRef, 'Tracking reference', 200)
+  if (deliveryNotes.error || trackingRef.error) {
+    return res.status(400).json({ message: deliveryNotes.error ?? trackingRef.error })
+  }
+
+  const existingDelivery = await prisma.pODelivery.findFirst({
+    where: { purchaseOrderId: po.id, status: { in: ['PENDING', 'DISPATCHED', 'DELIVERED'] } },
+  })
+  if (existingDelivery) {
+    return res.status(409).json({ message: 'Resolve the current delivery before adding another one.' })
+  }
+
+  await prisma.pODelivery.create({
+    data: {
+      purchaseOrderId: po.id,
+      ...(deliveryNotes.value !== undefined ? { deliveryNotes: deliveryNotes.value } : {}),
+      ...(trackingRef.value !== undefined ? { trackingRef: trackingRef.value } : {}),
+    },
+  })
+  const purchaseOrder = await prisma.purchaseOrder.findUnique({
+    where: { id: po.id },
+    include: { deliveries: { orderBy: { createdAt: 'asc' } } },
+  })
+  if (!purchaseOrder) return res.status(404).json({ message: 'Purchase order not found.' })
+  res.status(201).json({ purchaseOrder })
+})
+
+// POST /api/purchase-orders/:id/deliveries/:deliveryId/dispatch — supplier dispatches a delivery
+app.post('/api/purchase-orders/:id/deliveries/:deliveryId/dispatch', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+
+  const po = await prisma.purchaseOrder.findFirst({
+    where: { id: String(req.params.id), supplierOrgId: actor.organisationId },
+  })
+  if (!po) return res.status(404).json({ message: 'Purchase order not found.' })
+  if (po.status !== 'ACKNOWLEDGED' && po.status !== 'FULFILLED') {
+    return res.status(409).json({ message: 'The purchase order must be acknowledged before dispatch.' })
+  }
+  const delivery = await prisma.pODelivery.findFirst({
+    where: { id: String(req.params.deliveryId), purchaseOrderId: po.id },
+  })
+  if (!delivery) return res.status(404).json({ message: 'Delivery record not found.' })
+  if (delivery.status !== 'PENDING') {
+    return res.status(409).json({ message: 'Only pending deliveries can be dispatched.' })
+  }
+
+  const deliveryNotes = parseDeliveryText(req.body?.deliveryNotes, 'Delivery notes', 2000)
+  const trackingRef = parseDeliveryText(req.body?.trackingRef, 'Tracking reference', 200)
+  if (deliveryNotes.error || trackingRef.error) {
+    return res.status(400).json({ message: deliveryNotes.error ?? trackingRef.error })
+  }
+
+  const dispatched = await prisma.pODelivery.updateMany({
+    where: { id: delivery.id, status: 'PENDING' },
+    data: {
+      status: 'DISPATCHED',
+      dispatchedAt: new Date(),
+      ...(deliveryNotes.value !== undefined ? { deliveryNotes: deliveryNotes.value } : {}),
+      ...(trackingRef.value !== undefined ? { trackingRef: trackingRef.value } : {}),
+    },
+  })
+  if (!dispatched.count) return res.status(409).json({ message: 'Only pending deliveries can be dispatched.' })
+  const purchaseOrder = await prisma.purchaseOrder.findUnique({
+    where: { id: po.id },
+    include: { deliveries: { orderBy: { createdAt: 'asc' } } },
+  })
+  if (!purchaseOrder) return res.status(404).json({ message: 'Purchase order not found.' })
+  res.json({ purchaseOrder })
+})
+
+// POST /api/purchase-orders/:id/deliveries/:deliveryId/confirm — buyer confirms receipt
+app.post('/api/purchase-orders/:id/deliveries/:deliveryId/confirm', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['BUYER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+
+  const po = await prisma.purchaseOrder.findFirst({
+    where: { id: String(req.params.id), organisationId: actor.organisationId },
+  })
+  if (!po) return res.status(404).json({ message: 'Purchase order not found.' })
+  if (po.status === 'CANCELLED') return res.status(409).json({ message: 'Cancelled purchase orders cannot receive delivery confirmations.' })
+  const delivery = await prisma.pODelivery.findFirst({
+    where: { id: String(req.params.deliveryId), purchaseOrderId: po.id },
+  })
+  if (!delivery) return res.status(404).json({ message: 'Delivery record not found.' })
+  if (delivery.status !== 'DISPATCHED') {
+    return res.status(409).json({ message: 'Only dispatched deliveries can be confirmed.' })
+  }
+  if (req.body?.status !== 'DELIVERED' && req.body?.status !== 'PARTIAL') {
+    return res.status(400).json({ message: 'Delivery confirmation status must be DELIVERED or PARTIAL.' })
+  }
+
+  const confirmation = await prisma.pODelivery.updateMany({
+    where: { id: delivery.id, status: 'DISPATCHED' },
+    data: {
+      status: req.body.status,
+      deliveredAt: new Date(),
+      confirmedBy: user.email,
+      confirmedAt: new Date(),
+    },
+  })
+  if (!confirmation.count) return res.status(409).json({ message: 'Only dispatched deliveries can be confirmed.' })
+  const purchaseOrder = await prisma.purchaseOrder.findUnique({
+    where: { id: po.id },
+    include: { deliveries: { orderBy: { createdAt: 'asc' } } },
   })
   if (!purchaseOrder) return res.status(404).json({ message: 'Purchase order not found.' })
   res.json({ purchaseOrder })
@@ -5744,6 +6376,519 @@ app.post('/api/superadmin/marketplace/profiles/:id/reject', requireSuperadmin, a
     return updated
   })
   res.json({ profile })
+})
+
+app.get('/api/superadmin/marketplace/supplier-subscriptions', requireSuperadmin, async (req, res) => {
+  const page = Math.max(1, Number(req.query.page ?? 1))
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 25)))
+  if (!Number.isInteger(page) || !Number.isInteger(limit)) return res.status(400).json({ message: 'Page and limit must be positive integers.' })
+  const [subscriptions, totalCount] = await prisma.$transaction([
+    prisma.supplierSubscription.findMany({
+      include: { organisation: { select: { id: true, name: true } } },
+      orderBy: { updatedAt: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+    prisma.supplierSubscription.count(),
+  ])
+  res.json({ subscriptions, totalCount, page, limit, hasMore: page * limit < totalCount })
+})
+
+app.put('/api/superadmin/marketplace/supplier-subscriptions/:id', requireSuperadmin, async (req, res) => {
+  const actor = getRequestUser(req)
+  if (!actor) return res.status(401).json({ message: 'Unauthorized' })
+  const id = String(req.params.id)
+  const plan = String(req.body?.plan ?? '').toUpperCase()
+  const status = String(req.body?.status ?? '').toUpperCase()
+  if (!(SUPPLIER_PLAN_NAMES as readonly string[]).includes(plan)) return res.status(400).json({ message: 'Choose FREE, PRO, or ENTERPRISE.' })
+  if (!['ACTIVE', 'SUSPENDED', 'CANCELLED', 'TRIALING'].includes(status)) return res.status(400).json({ message: 'Choose a valid supplier subscription status.' })
+  const existing = await prisma.supplierSubscription.findUnique({ where: { id } })
+  if (!existing) return res.status(404).json({ message: 'Supplier subscription not found.' })
+  const subscription = await prisma.$transaction(async (tx) => {
+    const updated = await tx.supplierSubscription.update({ where: { id }, data: { plan, status } })
+    await writeSuperadminAudit(req, actor, 'SUPPLIER_SUBSCRIPTION_UPDATED', 'SUPPLIER_SUBSCRIPTION', id, `Changed supplier plan to ${plan} (${status}).`, { plan, status }, tx)
+    return updated
+  })
+  res.json({ subscription })
+})
+
+app.post('/api/superadmin/marketplace/supplier-subscriptions/:orgId/create', requireSuperadmin, async (req, res) => {
+  const actor = getRequestUser(req)
+  if (!actor) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = String(req.params.orgId)
+  const plan = String(req.body?.plan ?? '').toUpperCase()
+  if (!(SUPPLIER_PLAN_NAMES as readonly string[]).includes(plan)) return res.status(400).json({ message: 'Choose FREE, PRO, or ENTERPRISE.' })
+  const organisation = await prisma.organisation.findUnique({ where: { id: organisationId }, select: { id: true, name: true } })
+  if (!organisation) return res.status(404).json({ message: 'Workspace not found.' })
+  const profile = await prisma.marketplaceProfile.findUnique({ where: { organisationId }, select: { role: true } })
+  if (!profile || !['SUPPLIER', 'BOTH'].includes(profile.role)) return res.status(409).json({ message: 'This workspace does not have a supplier marketplace profile.' })
+  const subscription = await prisma.$transaction(async (tx) => {
+    const saved = await tx.supplierSubscription.upsert({
+      where: { organisationId },
+      create: { organisationId, plan, status: 'ACTIVE', invitationsMonthStart: startOfMonthEAT() },
+      update: { plan, status: 'ACTIVE', currentPeriodStart: new Date(), currentPeriodEnd: plan === 'PRO' ? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) : null },
+    })
+    await writeSuperadminAudit(req, actor, 'SUPPLIER_SUBSCRIPTION_CREATED', 'SUPPLIER_SUBSCRIPTION', saved.id, `Set ${organisation.name ?? organisationId} to the ${plan} supplier plan.`, { plan, organisationId }, tx)
+    return saved
+  })
+  res.status(201).json({ subscription })
+})
+
+app.get('/api/superadmin/marketplace/credits', requireSuperadmin, async (req, res) => {
+  const page = Math.max(1, Number(req.query.page ?? 1))
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 25)))
+  if (!Number.isInteger(page) || !Number.isInteger(limit)) return res.status(400).json({ message: 'Page and limit must be positive integers.' })
+  const [balances, totalCount] = await prisma.$transaction([
+    prisma.leadCredit.findMany({
+      include: { organisation: { select: { id: true, name: true } } },
+      orderBy: { updatedAt: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+    prisma.leadCredit.count(),
+  ])
+  res.json({ balances, totalCount, page, limit, hasMore: page * limit < totalCount })
+})
+
+app.post('/api/superadmin/marketplace/credits/:orgId/adjust', requireSuperadmin, async (req, res) => {
+  const actor = getRequestUser(req)
+  if (!actor) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = String(req.params.orgId)
+  const amount = Number(req.body?.amount)
+  const reason = String(req.body?.reason ?? '').trim().slice(0, 500)
+  if (!Number.isInteger(amount) || amount === 0 || Math.abs(amount) > 100_000) return res.status(400).json({ message: 'Enter a non-zero whole-number credit adjustment.' })
+  if (reason.length < 5) return res.status(400).json({ message: 'Provide a reason of at least five characters.' })
+  const result = await prisma.$transaction(async (tx) => {
+    const organisation = await tx.organisation.findUnique({ where: { id: organisationId }, select: { id: true, name: true } })
+    if (!organisation) return { error: { status: 404, message: 'Workspace not found.' } as const }
+    await tx.$queryRaw`SELECT "id" FROM "Organisation" WHERE "id" = ${organisationId} FOR UPDATE`
+    const credit = await tx.leadCredit.findUnique({ where: { organisationId } })
+    const nextBalance = (credit?.balance ?? 0) + amount
+    if (nextBalance < 0) return { error: { status: 409, message: 'The adjustment cannot make the credit balance negative.' } as const }
+    const updated = await tx.leadCredit.upsert({
+      where: { organisationId },
+      create: { organisationId, balance: nextBalance },
+      update: { balance: nextBalance },
+    })
+    await tx.leadCreditTransaction.create({
+      data: { organisationId, leadCreditId: updated.id, type: 'ADJUSTMENT', amount, actorId: actor.id, description: reason },
+    })
+    await writeSuperadminAudit(req, actor, 'LEAD_CREDITS_ADJUSTED', 'LEAD_CREDIT', updated.id, `Adjusted lead credits for ${organisation.name ?? organisationId} by ${amount}.`, { amount, reason }, tx)
+    return { credit: updated }
+  })
+  if ('error' in result && result.error) {
+    const { status, ...body } = result.error
+    return res.status(status).json(body)
+  }
+  res.json({ credit: result.credit })
+})
+
+app.get('/api/superadmin/marketplace/credit-packs', requireSuperadmin, async (_req, res) => {
+  const packs = await prisma.leadCreditPack.findMany({ orderBy: [{ sortOrder: 'asc' }, { credits: 'asc' }] })
+  res.json({ packs: packs.map((pack) => ({ ...pack, priceKes: Number(pack.priceKes) })) })
+})
+
+app.post('/api/superadmin/marketplace/credit-packs', requireSuperadmin, async (req, res) => {
+  const actor = getRequestUser(req)
+  if (!actor) return res.status(401).json({ message: 'Unauthorized' })
+  const credits = Number(req.body?.credits)
+  const priceKes = Number(req.body?.priceKes)
+  if (!Number.isInteger(credits) || credits < 1 || credits > 10_000) return res.status(400).json({ message: 'Credits must be a whole number from 1 to 10,000.' })
+  if (!Number.isFinite(priceKes) || priceKes <= 0 || priceKes > 10_000_000 || Number(priceKes.toFixed(2)) !== priceKes) return res.status(400).json({ message: 'Enter a positive KES price with at most two decimal places.' })
+  const pack = await prisma.leadCreditPack.create({ data: { credits, priceKes, sortOrder: Number.isInteger(req.body?.sortOrder) ? Number(req.body.sortOrder) : 0 } })
+  await writeSuperadminAudit(req, actor, 'LEAD_CREDIT_PACK_CREATED', 'LEAD_CREDIT_PACK', pack.id, `Created a ${credits}-credit pack.`, { credits, priceKes })
+  res.status(201).json({ pack: { ...pack, priceKes: Number(pack.priceKes) } })
+})
+
+app.put('/api/superadmin/marketplace/credit-packs/:id', requireSuperadmin, async (req, res) => {
+  const actor = getRequestUser(req)
+  if (!actor) return res.status(401).json({ message: 'Unauthorized' })
+  const id = String(req.params.id)
+  const existing = await prisma.leadCreditPack.findUnique({ where: { id } })
+  if (!existing) return res.status(404).json({ message: 'Credit pack not found.' })
+  const data: { credits?: number; priceKes?: number; active?: boolean } = {}
+  if (req.body?.credits !== undefined) {
+    const credits = Number(req.body.credits)
+    if (!Number.isInteger(credits) || credits < 1 || credits > 10_000) return res.status(400).json({ message: 'Credits must be a whole number from 1 to 10,000.' })
+    data.credits = credits
+  }
+  if (req.body?.priceKes !== undefined) {
+    const priceKes = Number(req.body.priceKes)
+    if (!Number.isFinite(priceKes) || priceKes <= 0 || priceKes > 10_000_000 || Number(priceKes.toFixed(2)) !== priceKes) return res.status(400).json({ message: 'Enter a positive KES price with at most two decimal places.' })
+    data.priceKes = priceKes
+  }
+  if (req.body?.active !== undefined) {
+    if (typeof req.body.active !== 'boolean') return res.status(400).json({ message: 'active must be true or false.' })
+    data.active = req.body.active
+  }
+  if (!Object.keys(data).length) return res.status(400).json({ message: 'Provide at least one pack field to update.' })
+  const pack = await prisma.leadCreditPack.update({ where: { id }, data })
+  await writeSuperadminAudit(req, actor, 'LEAD_CREDIT_PACK_UPDATED', 'LEAD_CREDIT_PACK', id, `Updated a ${pack.credits}-credit pack.`, { changes: data })
+  res.json({ pack: { ...pack, priceKes: Number(pack.priceKes) } })
+})
+
+app.get('/api/superadmin/marketplace/featured-listings', requireSuperadmin, async (req, res) => {
+  const page = Math.max(1, Number(req.query.page ?? 1))
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 25)))
+  if (!Number.isInteger(page) || !Number.isInteger(limit)) return res.status(400).json({ message: 'Page and limit must be positive integers.' })
+  const [listings, totalCount] = await prisma.$transaction([
+    prisma.featuredListing.findMany({
+      include: { organisation: { select: { id: true, name: true } } },
+      orderBy: [{ active: 'desc' }, { endDate: 'desc' }, { priority: 'desc' }],
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+    prisma.featuredListing.count(),
+  ])
+  res.json({ listings, totalCount, page, limit, hasMore: page * limit < totalCount })
+})
+
+app.post('/api/superadmin/marketplace/featured-listings', requireSuperadmin, async (req, res) => {
+  const actor = getRequestUser(req)
+  if (!actor) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = String(req.body?.organisationId ?? '').trim()
+  const category = req.body?.category == null || String(req.body.category).trim() === '' ? null : String(req.body.category).trim().slice(0, 100)
+  const startDate = req.body?.startDate === undefined ? new Date() : new Date(String(req.body.startDate))
+  const endDate = new Date(String(req.body?.endDate ?? ''))
+  const priority = Number(req.body?.priority ?? 10)
+  const monthlyFeeKes = req.body?.monthlyFeeKes == null || String(req.body.monthlyFeeKes).trim() === '' ? null : Number(req.body.monthlyFeeKes)
+  if (!organisationId || Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime()) || endDate <= startDate) {
+    return res.status(400).json({ message: 'Provide a workspace and a valid listing date range.' })
+  }
+  if (!Number.isInteger(priority) || priority < 1 || priority > 100) return res.status(400).json({ message: 'Priority must be a whole number from 1 to 100.' })
+  if (monthlyFeeKes !== null && (!Number.isFinite(monthlyFeeKes) || monthlyFeeKes < 0 || monthlyFeeKes > 10_000_000 || Number(monthlyFeeKes.toFixed(2)) !== monthlyFeeKes)) {
+    return res.status(400).json({ message: 'Monthly fee must be a non-negative KES amount with at most two decimal places.' })
+  }
+  const profile = await prisma.marketplaceProfile.findUnique({
+    where: { organisationId },
+    select: { id: true, role: true, verificationStatus: true, displayName: true },
+  })
+  if (!profile || !['SUPPLIER', 'BOTH'].includes(profile.role) || profile.verificationStatus !== 'VERIFIED') {
+    return res.status(409).json({ message: 'Featured listings require a verified supplier profile.' })
+  }
+  const listing = await prisma.$transaction(async (tx) => {
+    const saved = await tx.featuredListing.create({
+      data: { organisationId, category, startDate, endDate, priority, monthlyFeeKes, grantedBy: actor.id },
+    })
+    await tx.marketplaceProfile.update({ where: { organisationId }, data: { premiumUntil: endDate } })
+    await writeSuperadminAudit(req, actor, 'FEATURED_LISTING_CREATED', 'FEATURED_LISTING', saved.id, `Featured supplier ${profile.displayName ?? organisationId}.`, { organisationId, category, endDate, priority, monthlyFeeKes }, tx)
+    return saved
+  })
+  res.status(201).json({ listing })
+})
+
+app.put('/api/superadmin/marketplace/featured-listings/:id', requireSuperadmin, async (req, res) => {
+  const actor = getRequestUser(req)
+  if (!actor) return res.status(401).json({ message: 'Unauthorized' })
+  const id = String(req.params.id)
+  const existing = await prisma.featuredListing.findUnique({ where: { id } })
+  if (!existing) return res.status(404).json({ message: 'Featured listing not found.' })
+  const data: { priority?: number; endDate?: Date; monthlyFeeKes?: number | null } = {}
+  if (req.body?.priority !== undefined) {
+    const priority = Number(req.body.priority)
+    if (!Number.isInteger(priority) || priority < 1 || priority > 100) return res.status(400).json({ message: 'Priority must be a whole number from 1 to 100.' })
+    data.priority = priority
+  }
+  if (req.body?.endDate !== undefined) {
+    const endDate = new Date(String(req.body.endDate))
+    if (Number.isNaN(endDate.getTime()) || endDate <= existing.startDate) return res.status(400).json({ message: 'End date must be later than the listing start date.' })
+    data.endDate = endDate
+  }
+  if (req.body?.monthlyFeeKes !== undefined) {
+    const fee = req.body.monthlyFeeKes == null || String(req.body.monthlyFeeKes).trim() === '' ? null : Number(req.body.monthlyFeeKes)
+    if (fee !== null && (!Number.isFinite(fee) || fee < 0 || fee > 10_000_000 || Number(fee.toFixed(2)) !== fee)) return res.status(400).json({ message: 'Monthly fee must be a non-negative KES amount with at most two decimal places.' })
+    data.monthlyFeeKes = fee
+  }
+  if (!Object.keys(data).length) return res.status(400).json({ message: 'Provide priority, endDate, or monthlyFeeKes to update.' })
+  const listing = await prisma.$transaction(async (tx) => {
+    const updated = await tx.featuredListing.update({ where: { id }, data })
+    const latest = await tx.featuredListing.findFirst({
+      where: { organisationId: updated.organisationId, active: true, revokedAt: null, endDate: { gt: new Date() } },
+      orderBy: { endDate: 'desc' },
+      select: { endDate: true },
+    })
+    await tx.marketplaceProfile.update({ where: { organisationId: updated.organisationId }, data: { premiumUntil: latest?.endDate ?? null } })
+    await writeSuperadminAudit(req, actor, 'FEATURED_LISTING_UPDATED', 'FEATURED_LISTING', id, 'Updated a featured supplier listing.', { changes: data }, tx)
+    return updated
+  })
+  res.json({ listing })
+})
+
+app.delete('/api/superadmin/marketplace/featured-listings/:id', requireSuperadmin, async (req, res) => {
+  const actor = getRequestUser(req)
+  if (!actor) return res.status(401).json({ message: 'Unauthorized' })
+  const id = String(req.params.id)
+  const reason = String(req.body?.revokeReason ?? '').trim().slice(0, 500)
+  if (reason.length < 5) return res.status(400).json({ message: 'Provide a revocation reason of at least five characters.' })
+  const existing = await prisma.featuredListing.findUnique({ where: { id } })
+  if (!existing) return res.status(404).json({ message: 'Featured listing not found.' })
+  if (!existing.active || existing.revokedAt) return res.status(409).json({ message: 'This featured listing has already been revoked.' })
+  const listing = await prisma.$transaction(async (tx) => {
+    const revoked = await tx.featuredListing.update({
+      where: { id },
+      data: { active: false, revokedAt: new Date(), revokedBy: actor.id, revokeReason: reason },
+    })
+    const latest = await tx.featuredListing.findFirst({
+      where: { organisationId: existing.organisationId, active: true, revokedAt: null, endDate: { gt: new Date() } },
+      orderBy: { endDate: 'desc' },
+      select: { endDate: true },
+    })
+    await tx.marketplaceProfile.update({ where: { organisationId: existing.organisationId }, data: { premiumUntil: latest?.endDate ?? null } })
+    await writeSuperadminAudit(req, actor, 'FEATURED_LISTING_REVOKED', 'FEATURED_LISTING', id, 'Revoked a featured supplier listing.', { reason }, tx)
+    return revoked
+  })
+  res.json({ listing })
+})
+
+app.get('/api/superadmin/platform-config', requireSuperadmin, async (_req, res) => {
+  const config = await prisma.platformConfig.findMany({ orderBy: { key: 'asc' } })
+  res.json({ config })
+})
+
+app.put('/api/superadmin/platform-config/:key', requireSuperadmin, async (req, res) => {
+  const actor = getRequestUser(req)
+  if (!actor) return res.status(401).json({ message: 'Unauthorized' })
+  const key = String(req.params.key)
+  if (key !== 'transaction_fee_percent') return res.status(404).json({ message: 'Platform setting not found.' })
+  const value = Number(req.body?.value)
+  if (!Number.isFinite(value) || value < 0 || value > 1 || Number(value.toFixed(4)) !== value) {
+    return res.status(400).json({ message: 'Fee percentage must be between 0 and 1, with at most four decimal places.' })
+  }
+  const config = await prisma.$transaction(async (tx) => {
+    const saved = await tx.platformConfig.upsert({
+      where: { key },
+      create: { key, value: value.toFixed(4), updatedBy: actor.email },
+      update: { value: value.toFixed(4), updatedBy: actor.email },
+    })
+    await writeSuperadminAudit(req, actor, 'PLATFORM_FEE_CONFIG_UPDATED', 'PLATFORM_CONFIG', key, `Set transaction fee rate to ${value.toFixed(4)}.`, { value: value.toFixed(4) }, tx)
+    return saved
+  })
+  res.json({ config })
+})
+
+app.get('/api/superadmin/marketplace/fees', requireSuperadmin, async (req, res) => {
+  const page = Math.max(1, Number(req.query.page ?? 1))
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 25)))
+  if (!Number.isInteger(page) || !Number.isInteger(limit)) return res.status(400).json({ message: 'Page and limit must be positive integers.' })
+  const [fees, totalCount] = await prisma.$transaction([
+    prisma.platformFee.findMany({
+      include: {
+        organisation: { select: { id: true, name: true } },
+        purchaseOrder: { select: { id: true, poNumber: true, total: true, currency: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+    prisma.platformFee.count(),
+  ])
+  res.json({
+    fees: fees.map((fee) => ({ ...fee, feePercent: Number(fee.feePercent), feeAmount: Number(fee.feeAmount), purchaseOrder: { ...fee.purchaseOrder, total: Number(fee.purchaseOrder.total) } })),
+    totalCount,
+    page,
+    limit,
+    hasMore: page * limit < totalCount,
+  })
+})
+
+app.post('/api/superadmin/marketplace/fees/:id/waive', requireSuperadmin, async (req, res) => {
+  const actor = getRequestUser(req)
+  if (!actor) return res.status(401).json({ message: 'Unauthorized' })
+  const id = String(req.params.id)
+  const reason = String(req.body?.reason ?? '').trim().slice(0, 500)
+  if (reason.length < 5) return res.status(400).json({ message: 'Provide a reason of at least five characters.' })
+  const existing = await prisma.platformFee.findUnique({ where: { id } })
+  if (!existing) return res.status(404).json({ message: 'Platform fee not found.' })
+  if (existing.status === 'PAID') return res.status(409).json({ message: 'A paid platform fee cannot be waived.' })
+  if (existing.status === 'WAIVED') return res.status(409).json({ message: 'This platform fee has already been waived.' })
+  const fee = await prisma.$transaction(async (tx) => {
+    const updated = await tx.platformFee.update({ where: { id }, data: { status: 'WAIVED', waivedAt: new Date(), waivedBy: actor.id, waivedReason: reason } })
+    await writeSuperadminAudit(req, actor, 'PLATFORM_FEE_WAIVED', 'PLATFORM_FEE', id, 'Waived a buyer platform fee.', { reason }, tx)
+    return updated
+  })
+  res.json({ fee: { ...fee, feePercent: Number(fee.feePercent), feeAmount: Number(fee.feeAmount) } })
+})
+
+app.get('/api/superadmin/marketplace/enterprise-accounts', requireSuperadmin, async (req, res) => {
+  const page = Math.max(1, Number(req.query.page ?? 1))
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 25)))
+  if (!Number.isInteger(page) || !Number.isInteger(limit)) return res.status(400).json({ message: 'Page and limit must be positive integers.' })
+  const [accounts, totalCount] = await prisma.$transaction([
+    prisma.enterpriseAccount.findMany({
+      include: { organisation: { select: { id: true, name: true } } },
+      orderBy: [{ status: 'asc' }, { contractEnd: 'desc' }],
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+    prisma.enterpriseAccount.count(),
+  ])
+  res.json({ accounts, totalCount, page, limit, hasMore: page * limit < totalCount })
+})
+
+app.post('/api/superadmin/marketplace/enterprise-accounts', requireSuperadmin, async (req, res) => {
+  const actor = getRequestUser(req)
+  if (!actor) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = String(req.body?.organisationId ?? '').trim()
+  const accountManager = String(req.body?.accountManager ?? '').trim().slice(0, 200)
+  const accountManagerEmail = String(req.body?.accountManagerEmail ?? '').trim().slice(0, 254)
+  const accountManagerPhone = req.body?.accountManagerPhone == null ? null : String(req.body.accountManagerPhone).trim().slice(0, 50)
+  const contractStart = new Date(String(req.body?.contractStart ?? ''))
+  const contractEnd = new Date(String(req.body?.contractEnd ?? ''))
+  const monthlyRFQLimit = Number(req.body?.monthlyRFQLimit ?? 0)
+  const dedicatedSupplierPool = req.body?.dedicatedSupplierPool === undefined ? [] : req.body.dedicatedSupplierPool
+  const priorityMatching = req.body?.priorityMatching === undefined ? true : req.body.priorityMatching
+  if (!organisationId || !accountManager || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(accountManagerEmail)) {
+    return res.status(400).json({ message: 'Provide a workspace, account manager name, and valid manager email.' })
+  }
+  if (Number.isNaN(contractStart.getTime()) || Number.isNaN(contractEnd.getTime()) || contractEnd < contractStart) {
+    return res.status(400).json({ message: 'Provide a valid contract date range.' })
+  }
+  if (!Number.isInteger(monthlyRFQLimit) || monthlyRFQLimit < 0 || monthlyRFQLimit > 100_000) {
+    return res.status(400).json({ message: 'Monthly RFQ limit must be 0 (unlimited) or a positive whole number.' })
+  }
+  if (!Array.isArray(dedicatedSupplierPool) || dedicatedSupplierPool.length > 1000 || dedicatedSupplierPool.some((id: unknown) => typeof id !== 'string' || !id.trim())) {
+    return res.status(400).json({ message: 'Dedicated supplier pool must be an array of organisation IDs.' })
+  }
+  if (typeof priorityMatching !== 'boolean') return res.status(400).json({ message: 'priorityMatching must be true or false.' })
+  const supplierOrgIds = [...new Set((dedicatedSupplierPool as string[]).map((id) => id.trim()))]
+  if (supplierOrgIds.length) {
+    const profiles = await prisma.marketplaceProfile.findMany({
+      where: { organisationId: { in: supplierOrgIds }, role: { in: ['SUPPLIER', 'BOTH'] }, verificationStatus: 'VERIFIED' },
+      select: { organisationId: true },
+    })
+    if (profiles.length !== supplierOrgIds.length) return res.status(400).json({ message: 'Every dedicated pool entry must be a verified supplier organisation.' })
+  }
+  const organisation = await prisma.organisation.findUnique({ where: { id: organisationId }, select: { id: true, name: true } })
+  if (!organisation) return res.status(404).json({ message: 'Workspace not found.' })
+  try {
+    const account = await prisma.$transaction(async (tx) => {
+      const created = await tx.enterpriseAccount.create({
+        data: {
+          organisationId,
+          accountManager,
+          accountManagerEmail,
+          accountManagerPhone: accountManagerPhone || null,
+          contractStart,
+          contractEnd,
+          monthlyRFQLimit,
+          dedicatedSupplierPool: supplierOrgIds,
+          priorityMatching,
+          status: 'ACTIVE',
+          createdBy: actor.id,
+        },
+      })
+      await writeSuperadminAudit(req, actor, 'ENTERPRISE_ACCOUNT_CREATED', 'ENTERPRISE_ACCOUNT', created.id, `Created enterprise procurement account for ${organisation.name ?? organisationId}.`, { organisationId, monthlyRFQLimit, dedicatedSupplierPool: supplierOrgIds }, tx)
+      return created
+    })
+    return res.status(201).json({ account })
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') return res.status(409).json({ message: 'This workspace already has an enterprise account.' })
+    throw error
+  }
+})
+
+app.put('/api/superadmin/marketplace/enterprise-accounts/:id', requireSuperadmin, async (req, res) => {
+  const actor = getRequestUser(req)
+  if (!actor) return res.status(401).json({ message: 'Unauthorized' })
+  const id = String(req.params.id)
+  const existing = await prisma.enterpriseAccount.findUnique({ where: { id } })
+  if (!existing) return res.status(404).json({ message: 'Enterprise account not found.' })
+  const data: {
+    accountManager?: string
+    accountManagerEmail?: string
+    accountManagerPhone?: string | null
+    contractEnd?: Date
+    monthlyRFQLimit?: number
+    dedicatedSupplierPool?: string[]
+    priorityMatching?: boolean
+    status?: string
+    suspendedAt?: Date | null
+    suspendedReason?: string | null
+  } = {}
+  if (req.body?.accountManager !== undefined) {
+    const name = String(req.body.accountManager).trim().slice(0, 200)
+    if (!name) return res.status(400).json({ message: 'Account manager name cannot be empty.' })
+    data.accountManager = name
+  }
+  if (req.body?.accountManagerEmail !== undefined) {
+    const email = String(req.body.accountManagerEmail).trim().slice(0, 254)
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ message: 'Enter a valid manager email.' })
+    data.accountManagerEmail = email
+  }
+  if (req.body?.accountManagerPhone !== undefined) data.accountManagerPhone = req.body.accountManagerPhone == null ? null : String(req.body.accountManagerPhone).trim().slice(0, 50)
+  if (req.body?.contractEnd !== undefined) {
+    const contractEnd = new Date(String(req.body.contractEnd))
+    if (Number.isNaN(contractEnd.getTime()) || contractEnd < existing.contractStart) return res.status(400).json({ message: 'Contract end must be on or after the contract start.' })
+    data.contractEnd = contractEnd
+  }
+  if (req.body?.monthlyRFQLimit !== undefined) {
+    const limit = Number(req.body.monthlyRFQLimit)
+    if (!Number.isInteger(limit) || limit < 0 || limit > 100_000) return res.status(400).json({ message: 'Monthly RFQ limit must be 0 (unlimited) or a positive whole number.' })
+    data.monthlyRFQLimit = limit
+  }
+  if (req.body?.dedicatedSupplierPool !== undefined) {
+    const raw = req.body.dedicatedSupplierPool
+    if (!Array.isArray(raw) || raw.length > 1000 || raw.some((item: unknown) => typeof item !== 'string' || !item.trim())) return res.status(400).json({ message: 'Dedicated supplier pool must be an array of organisation IDs.' })
+    const pool = [...new Set((raw as string[]).map((item) => item.trim()))]
+    if (pool.length) {
+      const profiles = await prisma.marketplaceProfile.findMany({ where: { organisationId: { in: pool }, role: { in: ['SUPPLIER', 'BOTH'] }, verificationStatus: 'VERIFIED' }, select: { organisationId: true } })
+      if (profiles.length !== pool.length) return res.status(400).json({ message: 'Every dedicated pool entry must be a verified supplier organisation.' })
+    }
+    data.dedicatedSupplierPool = pool
+  }
+  if (req.body?.priorityMatching !== undefined) {
+    if (typeof req.body.priorityMatching !== 'boolean') return res.status(400).json({ message: 'priorityMatching must be true or false.' })
+    data.priorityMatching = req.body.priorityMatching
+  }
+  if (req.body?.status !== undefined) {
+    const status = String(req.body.status).toUpperCase()
+    if (!['ACTIVE', 'SUSPENDED', 'EXPIRED'].includes(status)) return res.status(400).json({ message: 'Choose ACTIVE, SUSPENDED, or EXPIRED.' })
+    data.status = status
+    if (status === 'SUSPENDED') {
+      data.suspendedAt = new Date()
+      data.suspendedReason = String(req.body.suspendedReason ?? '').trim().slice(0, 500) || null
+    } else {
+      data.suspendedAt = null
+      data.suspendedReason = null
+    }
+  }
+  if (!Object.keys(data).length) return res.status(400).json({ message: 'Provide enterprise account fields to update.' })
+  const account = await prisma.$transaction(async (tx) => {
+    const updated = await tx.enterpriseAccount.update({ where: { id }, data })
+    await writeSuperadminAudit(req, actor, 'ENTERPRISE_ACCOUNT_UPDATED', 'ENTERPRISE_ACCOUNT', id, 'Updated an enterprise procurement account.', { changes: data }, tx)
+    return updated
+  })
+  res.json({ account })
+})
+
+app.post('/api/superadmin/marketplace/enterprise-accounts/:id/suspend', requireSuperadmin, async (req, res) => {
+  const actor = getRequestUser(req)
+  if (!actor) return res.status(401).json({ message: 'Unauthorized' })
+  const id = String(req.params.id)
+  const reason = String(req.body?.reason ?? '').trim().slice(0, 500)
+  if (reason.length < 5) return res.status(400).json({ message: 'Provide a suspension reason of at least five characters.' })
+  const existing = await prisma.enterpriseAccount.findUnique({ where: { id } })
+  if (!existing) return res.status(404).json({ message: 'Enterprise account not found.' })
+  const account = await prisma.$transaction(async (tx) => {
+    const updated = await tx.enterpriseAccount.update({ where: { id }, data: { status: 'SUSPENDED', suspendedAt: new Date(), suspendedReason: reason } })
+    await writeSuperadminAudit(req, actor, 'ENTERPRISE_ACCOUNT_SUSPENDED', 'ENTERPRISE_ACCOUNT', id, 'Suspended an enterprise procurement account.', { reason }, tx)
+    return updated
+  })
+  res.json({ account })
+})
+
+app.post('/api/superadmin/marketplace/enterprise-accounts/:id/restore', requireSuperadmin, async (req, res) => {
+  const actor = getRequestUser(req)
+  if (!actor) return res.status(401).json({ message: 'Unauthorized' })
+  const id = String(req.params.id)
+  const existing = await prisma.enterpriseAccount.findUnique({ where: { id } })
+  if (!existing) return res.status(404).json({ message: 'Enterprise account not found.' })
+  const account = await prisma.$transaction(async (tx) => {
+    const updated = await tx.enterpriseAccount.update({ where: { id }, data: { status: 'ACTIVE', suspendedAt: null, suspendedReason: null } })
+    await writeSuperadminAudit(req, actor, 'ENTERPRISE_ACCOUNT_RESTORED', 'ENTERPRISE_ACCOUNT', id, 'Restored an enterprise procurement account.', undefined, tx)
+    return updated
+  })
+  res.json({ account })
 })
 
 app.get('/api/superadmin/billing/prices', requireSuperadmin, async (_req, res) => {
@@ -8855,6 +10000,343 @@ app.get('/api/reports', requireAuth, async (req, res) => {
     jobProfitability,
     rangeStart: rangeStart.toISOString(),
   })
+})
+
+// ---- Phase 3: Institutional Procurement ----
+
+app.get('/api/institution/profile', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const profile = await prisma.institutionProfile.findUnique({ where: { organisationId } })
+  if (!profile) return res.status(404).json({ message: 'No institution profile found.' })
+  res.json({ profile: { ...profile, annualBudget: profile.annualBudget ? Number(profile.annualBudget) : null } })
+})
+
+app.post('/api/institution/profile', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const existing = await prisma.institutionProfile.findUnique({ where: { organisationId } })
+  if (existing) return res.status(409).json({ message: 'Institution profile already exists. Use PUT to update it.' })
+  const body = req.body as Record<string, unknown>
+  const institutionType = String(body.institutionType ?? '').trim()
+  if (!institutionType) return res.status(400).json({ message: 'institutionType is required.' })
+  const profile = await prisma.institutionProfile.create({
+    data: {
+      organisationId,
+      institutionType,
+      registrationNo: body.registrationNo ? String(body.registrationNo) : null,
+      department: body.department ? String(body.department) : null,
+      budgetYear: body.budgetYear ? Number(body.budgetYear) : null,
+      annualBudget: body.annualBudget ? Number(body.annualBudget) : null,
+      currency: body.currency ? String(body.currency) : 'KES',
+      approvalLevels: body.approvalLevels ? Number(body.approvalLevels) : 2,
+    },
+  })
+  res.status(201).json({ profile: { ...profile, annualBudget: profile.annualBudget ? Number(profile.annualBudget) : null } })
+})
+
+app.put('/api/institution/profile', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const existing = await prisma.institutionProfile.findUnique({ where: { organisationId } })
+  if (!existing) return res.status(404).json({ message: 'No institution profile found. Use POST to create one.' })
+  const body = req.body as Record<string, unknown>
+  const data: Record<string, unknown> = {}
+  if (body.institutionType !== undefined) data.institutionType = String(body.institutionType).trim()
+  if (body.registrationNo !== undefined) data.registrationNo = body.registrationNo ? String(body.registrationNo) : null
+  if (body.department !== undefined) data.department = body.department ? String(body.department) : null
+  if (body.budgetYear !== undefined) data.budgetYear = body.budgetYear ? Number(body.budgetYear) : null
+  if (body.annualBudget !== undefined) data.annualBudget = body.annualBudget ? Number(body.annualBudget) : null
+  if (body.currency !== undefined) data.currency = String(body.currency)
+  if (body.approvalLevels !== undefined) data.approvalLevels = Number(body.approvalLevels)
+  const profile = await prisma.institutionProfile.update({ where: { organisationId }, data })
+  res.json({ profile: { ...profile, annualBudget: profile.annualBudget ? Number(profile.annualBudget) : null } })
+})
+
+app.get('/api/institution/budgets', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const institution = await prisma.institutionProfile.findUnique({ where: { organisationId } })
+  if (!institution) return res.status(404).json({ message: 'No institution profile found.' })
+  const budgets = await prisma.procurementBudget.findMany({
+    where: { institutionId: institution.id },
+    orderBy: { createdAt: 'desc' },
+  })
+  res.json({ budgets: budgets.map((b) => ({ ...b, totalAmount: Number(b.totalAmount), spentAmount: Number(b.spentAmount), remaining: roundMoney(Number(b.totalAmount) - Number(b.spentAmount)) })) })
+})
+
+app.post('/api/institution/budgets', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const institution = await prisma.institutionProfile.findUnique({ where: { organisationId } })
+  if (!institution) return res.status(404).json({ message: 'Create an institution profile first.' })
+  const body = req.body as Record<string, unknown>
+  const name = String(body.name ?? '').trim()
+  if (!name) return res.status(400).json({ message: 'name is required.' })
+  const totalAmount = Number(body.totalAmount ?? 0)
+  if (!Number.isFinite(totalAmount) || totalAmount <= 0) return res.status(400).json({ message: 'totalAmount must be a positive number.' })
+  const periodStart = body.periodStart ? new Date(String(body.periodStart)) : null
+  const periodEnd = body.periodEnd ? new Date(String(body.periodEnd)) : null
+  if (!periodStart || Number.isNaN(periodStart.getTime())) return res.status(400).json({ message: 'Valid periodStart is required.' })
+  if (!periodEnd || Number.isNaN(periodEnd.getTime())) return res.status(400).json({ message: 'Valid periodEnd is required.' })
+  const budget = await prisma.procurementBudget.create({
+    data: {
+      institutionId: institution.id,
+      name,
+      totalAmount,
+      currency: body.currency ? String(body.currency) : institution.currency,
+      periodStart,
+      periodEnd,
+    },
+  })
+  res.status(201).json({ budget: { ...budget, totalAmount: Number(budget.totalAmount), spentAmount: Number(budget.spentAmount), remaining: roundMoney(Number(budget.totalAmount) - Number(budget.spentAmount)) } })
+})
+
+app.get('/api/institution/budgets/:id', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const institution = await prisma.institutionProfile.findUnique({ where: { organisationId } })
+  if (!institution) return res.status(404).json({ message: 'No institution profile found.' })
+  const budget = await prisma.procurementBudget.findFirst({ where: { id: String(req.params.id), institutionId: institution.id } })
+  if (!budget) return res.status(404).json({ message: 'Budget not found.' })
+  res.json({ budget: { ...budget, totalAmount: Number(budget.totalAmount), spentAmount: Number(budget.spentAmount), remaining: roundMoney(Number(budget.totalAmount) - Number(budget.spentAmount)) } })
+})
+
+app.get('/api/institution/requisitions', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const institution = await prisma.institutionProfile.findUnique({ where: { organisationId } })
+  if (!institution) return res.status(404).json({ message: 'No institution profile found.' })
+  const where: Record<string, unknown> = { institutionId: institution.id }
+  if (req.query.status) where.status = String(req.query.status).toUpperCase()
+  if (req.query.priority) where.priority = String(req.query.priority).toUpperCase()
+  if (req.query.budgetId) where.budgetId = String(req.query.budgetId)
+  const requisitions = await prisma.procurementRequisition.findMany({
+    where,
+    orderBy: { createdAt: 'desc' },
+  })
+  res.json({ requisitions: requisitions.map((r) => ({ ...r, estimatedAmount: r.estimatedAmount ? Number(r.estimatedAmount) : null })) })
+})
+
+app.post('/api/institution/requisitions', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const institution = await prisma.institutionProfile.findUnique({ where: { organisationId } })
+  if (!institution) return res.status(404).json({ message: 'Create an institution profile first.' })
+  const body = req.body as Record<string, unknown>
+  const title = String(body.title ?? '').trim()
+  if (!title) return res.status(400).json({ message: 'title is required.' })
+  if (body.budgetId) {
+    const budget = await prisma.procurementBudget.findFirst({ where: { id: String(body.budgetId), institutionId: institution.id } })
+    if (!budget) return res.status(404).json({ message: 'Budget not found.' })
+  }
+  const fullUser = await loadUserWithTeamRole(user.id)
+  const requisition = await prisma.procurementRequisition.create({
+    data: {
+      institutionId: institution.id,
+      budgetId: body.budgetId ? String(body.budgetId) : null,
+      title,
+      description: body.description ? String(body.description) : null,
+      requestedBy: user.id,
+      requestedByName: user.name,
+      department: body.department ? String(body.department) : null,
+      estimatedAmount: body.estimatedAmount ? Number(body.estimatedAmount) : null,
+      currency: body.currency ? String(body.currency) : institution.currency,
+      priority: body.priority ? String(body.priority).toUpperCase() : 'NORMAL',
+      requiredBy: body.requiredBy ? new Date(String(body.requiredBy)) : null,
+      lineItems: Array.isArray(body.lineItems) ? body.lineItems : [],
+      approvals: {
+        create: {
+          level: 1,
+          approverId: user.id,
+          approverName: user.name,
+          approverRole: fullUser?.teamRole ?? 'OWNER',
+          status: 'PENDING',
+        },
+      },
+    },
+    include: { approvals: true },
+  })
+  res.status(201).json({ requisition: { ...requisition, estimatedAmount: requisition.estimatedAmount ? Number(requisition.estimatedAmount) : null } })
+})
+
+app.get('/api/institution/requisitions/:id', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const institution = await prisma.institutionProfile.findUnique({ where: { organisationId } })
+  if (!institution) return res.status(404).json({ message: 'No institution profile found.' })
+  const requisition = await prisma.procurementRequisition.findFirst({
+    where: { id: String(req.params.id), institutionId: institution.id },
+    include: { approvals: { orderBy: { level: 'asc' } }, budget: true },
+  })
+  if (!requisition) return res.status(404).json({ message: 'Requisition not found.' })
+  res.json({ requisition: { ...requisition, estimatedAmount: requisition.estimatedAmount ? Number(requisition.estimatedAmount) : null, budget: requisition.budget ? { ...requisition.budget, totalAmount: Number(requisition.budget.totalAmount), spentAmount: Number(requisition.budget.spentAmount) } : null } })
+})
+
+app.post('/api/institution/requisitions/:id/submit', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const institution = await prisma.institutionProfile.findUnique({ where: { organisationId } })
+  if (!institution) return res.status(404).json({ message: 'No institution profile found.' })
+  const requisition = await prisma.procurementRequisition.findFirst({
+    where: { id: String(req.params.id), institutionId: institution.id },
+  })
+  if (!requisition) return res.status(404).json({ message: 'Requisition not found.' })
+  if (requisition.status !== 'DRAFT') return res.status(409).json({ message: 'Only DRAFT requisitions can be submitted.' })
+  if (!requisition.title.trim()) return res.status(400).json({ message: 'Requisition must have a title.' })
+  const lineItems = Array.isArray(requisition.lineItems) ? requisition.lineItems : []
+  if (lineItems.length === 0) return res.status(400).json({ message: 'Requisition must have at least one line item.' })
+  const updated = await prisma.procurementRequisition.update({
+    where: { id: requisition.id },
+    data: { status: 'PENDING_APPROVAL' },
+  })
+  res.json({ requisition: { ...updated, estimatedAmount: updated.estimatedAmount ? Number(updated.estimatedAmount) : null } })
+})
+
+app.post('/api/institution/requisitions/:id/approve', requireTeamRole('ADMIN', 'OWNER'), async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const institution = await prisma.institutionProfile.findUnique({ where: { organisationId } })
+  if (!institution) return res.status(404).json({ message: 'No institution profile found.' })
+  const requisition = await prisma.procurementRequisition.findFirst({
+    where: { id: String(req.params.id), institutionId: institution.id },
+    include: { approvals: { orderBy: { level: 'asc' } } },
+  })
+  if (!requisition) return res.status(404).json({ message: 'Requisition not found.' })
+  if (requisition.status !== 'PENDING_APPROVAL') return res.status(409).json({ message: 'Only PENDING_APPROVAL requisitions can be approved.' })
+  const pendingApproval = requisition.approvals.find((a) => a.status === 'PENDING')
+  if (!pendingApproval) return res.status(409).json({ message: 'No pending approval level found.' })
+  const body = req.body as Record<string, unknown>
+  const comments = body.comments ? String(body.comments).trim() : null
+  await prisma.procurementApproval.update({
+    where: { id: pendingApproval.id },
+    data: { status: 'APPROVED', comments, decidedAt: new Date() },
+  })
+  const isFinalLevel = pendingApproval.level >= institution.approvalLevels
+  if (isFinalLevel) {
+    const updated = await prisma.procurementRequisition.update({ where: { id: requisition.id }, data: { status: 'APPROVED' } })
+    return res.json({ requisition: { ...updated, estimatedAmount: updated.estimatedAmount ? Number(updated.estimatedAmount) : null }, approved: true })
+  }
+  const nextLevel = pendingApproval.level + 1
+  const fullUser = await loadUserWithTeamRole(user.id)
+  await prisma.procurementApproval.create({
+    data: {
+      requisitionId: requisition.id,
+      level: nextLevel,
+      approverId: user.id,
+      approverName: user.name,
+      approverRole: fullUser?.teamRole ?? 'ADMIN',
+      status: 'PENDING',
+    },
+  })
+  const updated = await prisma.procurementRequisition.findFirst({ where: { id: requisition.id } })
+  res.json({ requisition: { ...updated, estimatedAmount: updated?.estimatedAmount ? Number(updated.estimatedAmount) : null }, approved: false, nextLevel })
+})
+
+app.post('/api/institution/requisitions/:id/reject', requireTeamRole('ADMIN', 'OWNER'), async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const institution = await prisma.institutionProfile.findUnique({ where: { organisationId } })
+  if (!institution) return res.status(404).json({ message: 'No institution profile found.' })
+  const requisition = await prisma.procurementRequisition.findFirst({
+    where: { id: String(req.params.id), institutionId: institution.id },
+    include: { approvals: { orderBy: { level: 'asc' } } },
+  })
+  if (!requisition) return res.status(404).json({ message: 'Requisition not found.' })
+  if (requisition.status !== 'PENDING_APPROVAL') return res.status(409).json({ message: 'Only PENDING_APPROVAL requisitions can be rejected.' })
+  const pendingApproval = requisition.approvals.find((a) => a.status === 'PENDING')
+  if (!pendingApproval) return res.status(409).json({ message: 'No pending approval level found.' })
+  const body = req.body as Record<string, unknown>
+  const comments = body.comments ? String(body.comments).trim() : null
+  if (!comments) return res.status(400).json({ message: 'comments are required when rejecting.' })
+  await prisma.procurementApproval.update({
+    where: { id: pendingApproval.id },
+    data: { status: 'REJECTED', comments, decidedAt: new Date() },
+  })
+  const updated = await prisma.procurementRequisition.update({ where: { id: requisition.id }, data: { status: 'REJECTED' } })
+  res.json({ requisition: { ...updated, estimatedAmount: updated.estimatedAmount ? Number(updated.estimatedAmount) : null } })
+})
+
+app.post('/api/institution/requisitions/:id/convert-to-rfq', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const institution = await prisma.institutionProfile.findUnique({ where: { organisationId } })
+  if (!institution) return res.status(404).json({ message: 'No institution profile found.' })
+  const requisition = await prisma.procurementRequisition.findFirst({
+    where: { id: String(req.params.id), institutionId: institution.id },
+    include: { budget: true },
+  })
+  if (!requisition) return res.status(404).json({ message: 'Requisition not found.' })
+  if (requisition.status !== 'APPROVED') return res.status(409).json({ message: 'Only APPROVED requisitions can be converted to RFQ.' })
+  const lineItems = Array.isArray(requisition.lineItems) ? requisition.lineItems as Array<Record<string, unknown>> : []
+  const rfqLineItems = lineItems.map((item, index) => ({
+    description: String(item.description ?? 'Item'),
+    quantity: Number(item.quantity ?? 1),
+    unit: String(item.unit ?? 'unit'),
+    specification: item.specification ? String(item.specification) : undefined,
+    sortPosition: index,
+  }))
+  const result = await prisma.$transaction(async (tx) => {
+    const rfq = await tx.rFQ.create({
+      data: {
+        organisationId,
+        title: requisition.title,
+        description: requisition.description ?? null,
+        category: 'procurement',
+        currency: requisition.currency,
+        budgetAmount: requisition.estimatedAmount ?? null,
+        status: 'DRAFT',
+        lineItems: {
+          create: rfqLineItems.map((item) => ({
+            description: item.description,
+            quantity: item.quantity,
+            unit: item.unit,
+            specification: item.specification ?? null,
+            sortPosition: item.sortPosition,
+          })),
+        },
+      },
+    })
+    await tx.procurementRequisition.update({
+      where: { id: requisition.id },
+      data: { rfqId: rfq.id, status: 'ORDERED' },
+    })
+    if (requisition.budget && requisition.estimatedAmount) {
+      const newSpent = roundMoney(Number(requisition.budget.spentAmount) + Number(requisition.estimatedAmount))
+      await tx.procurementBudget.update({
+        where: { id: requisition.budget.id },
+        data: { spentAmount: newSpent },
+      })
+    }
+    return rfq
+  })
+  res.json({ rfqId: result.id, message: 'Requisition converted to RFQ successfully.' })
 })
 
 // ---- 404 handler (catches all unmatched routes) ----

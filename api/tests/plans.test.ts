@@ -8,6 +8,8 @@ import {
   lowestPlanWith,
   quotaState,
   startOfMonthEAT,
+  supplierEntitlementsFor,
+  SUPPLIER_PLAN_PRICES_KES,
   templateAllowed,
 } from '../src/plans'
 
@@ -142,5 +144,19 @@ describe('plan enforcement gates', () => {
     expect(featureUnavailableMessage('jobs', 'Jobs')).toContain('Growth')
     expect(featureUnavailableMessage('reports', 'Reports')).toContain('Growth')
     expect(featureUnavailableMessage('customerMpesa', 'M-Pesa customer collection')).toContain('Growth')
+  })
+})
+
+describe('supplier marketplace plans', () => {
+  it('grants the configured monthly invitation allowances', () => {
+    expect(supplierEntitlementsFor('FREE').freeInvitationsPerMonth).toBe(5)
+    expect(supplierEntitlementsFor('PRO').freeInvitationsPerMonth).toBe(50)
+    expect(supplierEntitlementsFor('ENTERPRISE').freeInvitationsPerMonth).toBeGreaterThan(50)
+    expect(supplierEntitlementsFor('unknown').freeInvitationsPerMonth).toBe(5)
+  })
+
+  it('exposes monthly supplier plan prices in KES', () => {
+    expect(SUPPLIER_PLAN_PRICES_KES.PRO).toBeGreaterThan(0)
+    expect(SUPPLIER_PLAN_PRICES_KES.ENTERPRISE).toBeNull()
   })
 })

@@ -8,6 +8,35 @@
 export const PLAN_NAMES = ['STARTER', 'GROWTH', 'TEAM'] as const
 export type PlanName = (typeof PLAN_NAMES)[number]
 
+export const SUPPLIER_PLAN_NAMES = ['FREE', 'PRO', 'ENTERPRISE'] as const
+export type SupplierPlanName = (typeof SUPPLIER_PLAN_NAMES)[number]
+
+export type SupplierEntitlements = {
+  freeInvitationsPerMonth: number
+  proposalSubmissions: boolean
+  analyticsAccess: boolean
+  featuredListingEligible: boolean
+}
+
+export const SUPPLIER_PLAN_ENTITLEMENTS: Record<SupplierPlanName, SupplierEntitlements> = {
+  FREE: { freeInvitationsPerMonth: 5, proposalSubmissions: true, analyticsAccess: false, featuredListingEligible: false },
+  PRO: { freeInvitationsPerMonth: 50, proposalSubmissions: true, analyticsAccess: true, featuredListingEligible: true },
+  ENTERPRISE: { freeInvitationsPerMonth: 999_999, proposalSubmissions: true, analyticsAccess: true, featuredListingEligible: true },
+}
+
+export const SUPPLIER_PLAN_PRICES_KES: Record<SupplierPlanName, number | null> = {
+  FREE: 0,
+  PRO: 2500,
+  ENTERPRISE: null,
+}
+
+export function supplierEntitlementsFor(plan: string | null | undefined): SupplierEntitlements {
+  const name = typeof plan === 'string' ? plan.toUpperCase() : ''
+  return (SUPPLIER_PLAN_NAMES as readonly string[]).includes(name)
+    ? SUPPLIER_PLAN_ENTITLEMENTS[name as SupplierPlanName]
+    : SUPPLIER_PLAN_ENTITLEMENTS.FREE
+}
+
 export type DocumentTemplateKey = 'classic' | 'modern' | 'minimal' | 'bold' | 'compact'
 const ALL_TEMPLATES: readonly DocumentTemplateKey[] = ['classic', 'modern', 'minimal', 'bold', 'compact']
 // Template tiers (owner decision, 27 Nov 2026): Starter gets the default plus Classic, Growth adds Minimal

@@ -36,6 +36,17 @@ type InvitationDetail = SupplierInvitation & {
     }>
   }
 }
+type SupplierPlanSummary = {
+  plan: string
+  status: string
+  invitationsUsedThisMonth: number
+  freeInvitationsPerMonth: number
+  currentPeriodEnd: string | null
+  prices: { FREE: number | null; PRO: number | null }
+}
+type CreditPack = { id: string; credits: number; priceKes: number }
+type CreditTransaction = { id: string; type: string; amount: number; description: string; createdAt: string }
+type SupplierPayment = { id: string; plan: string; status: string; statusDescription: string | null }
 
 function formatDeadline(deadline: string | null) {
   if (!deadline) return 'No deadline'
@@ -58,6 +69,16 @@ export default function SupplierInbox() {
   const [error, setError] = useState('')
   const [proposalsByInvitationId, setProposalsByInvitationId] = useState<Record<string, Proposal | null>>({})
   const [showProposalFormFor, setShowProposalFormFor] = useState<string | null>(null)
+  const [supplierPlan, setSupplierPlan] = useState<SupplierPlanSummary | null>(null)
+  const [creditBalance, setCreditBalance] = useState(0)
+  const [creditTransactions, setCreditTransactions] = useState<CreditTransaction[]>([])
+  const [creditPacks, setCreditPacks] = useState<CreditPack[]>([])
+  const [selectedPackId, setSelectedPackId] = useState('')
+  const [paymentPhone, setPaymentPhone] = useState('')
+  const [supplierPayment, setSupplierPayment] = useState<SupplierPayment | null>(null)
+  const [paymentBusy, setPaymentBusy] = useState(false)
+  const [commercialError, setCommercialError] = useState('')
+  const [upgradePrompt, setUpgradePrompt] = useState(false)
 
   const loadInvitations = useCallback(async () => {
     setLoading(true)
@@ -72,9 +93,53 @@ export default function SupplierInbox() {
     }
   }, [])
 
+  const loadCommercial = useCallback(async () => {
+    try {
+      const [plan, credits, packs] = await Promise.all([
+        apiRequest<SupplierPlanSummary>('/api/marketplace/supplier/subscription'),
+        apiRequest<{ balance: number; transactions: CreditTransaction[] }>('/api/marketplace/supplier/credits'),
+        apiRequest<{ packs: CreditPack[] }>('/api/marketplace/supplier/credits/packs'),
+      ])
+      setSupplierPlan(plan)
+      setCreditBalance(credits.balance)
+      setCreditTransactions(credits.transactions)
+      setCreditPacks(packs.packs)
+      setSelectedPackId((current) => current && packs.packs.some((pack) => pack.id === current) ? current : packs.packs[0]?.id ?? '')
+    } catch (requestError) {
+      setCommercialError(requestError instanceof Error ? requestError.message : 'Could not load supplier plan and credits.')
+    }
+  }, [])
+
   useEffect(() => {
     void loadInvitations()
   }, [loadInvitations])
+
+  useEffect(() => {
+    void loadCommercial()
+  }, [loadCommercial])
+
+  useEffect(() => {
+    if (!supplierPayment || supplierPayment.status !== 'PENDING') return
+    let active = true
+    let timer = 0
+    const poll = async () => {
+      try {
+        const path = supplierPayment.plan === 'CREDIT_PACK'
+          ? `/api/marketplace/supplier/credits/payments/${encodeURIComponent(supplierPayment.id)}`
+          : `/api/marketplace/supplier/subscription/payments/${encodeURIComponent(supplierPayment.id)}`
+        const result = await apiRequest<{ payment: SupplierPayment }>(path)
+        if (!active) return
+        setSupplierPayment(result.payment)
+        if (result.payment.status === 'COMPLETED') await loadCommercial()
+        else if (result.payment.status === 'PENDING') timer = window.setTimeout(() => void poll(), 5000)
+        else setCommercialError(result.payment.statusDescription || 'The payment was not completed.')
+      } catch {
+        if (active) timer = window.setTimeout(() => void poll(), 5000)
+      }
+    }
+    timer = window.setTimeout(() => void poll(), 5000)
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [supplierPayment?.id, supplierPayment?.status, loadCommercial])
 
   const toggleDetails = async (id: string) => {
     if (expandedId === id) {
@@ -120,7 +185,9 @@ export default function SupplierInbox() {
       setDecliningId(null)
       setDeclineReason('')
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : `Could not ${action} this invitation.`)
+      const message = requestError instanceof Error ? requestError.message : `Could not ${action} this invitation.`
+      if (message.toLowerCase().includes('monthly invitation allowance')) setUpgradePrompt(true)
+      setError(message)
     } finally {
       setBusyId(null)
     }
@@ -129,6 +196,29 @@ export default function SupplierInbox() {
   const submitDecline = (event: FormEvent<HTMLFormElement>, invitation: SupplierInvitation) => {
     event.preventDefault()
     void respond(invitation, 'decline', declineReason.trim())
+  }
+
+  const startSupplierPayment = async (kind: 'PRO' | 'CREDIT_PACK') => {
+    setPaymentBusy(true)
+    setCommercialError('')
+    setSupplierPayment(null)
+    try {
+      const endpoint = kind === 'PRO'
+        ? '/api/marketplace/supplier/subscription/pay'
+        : '/api/marketplace/supplier/credits/pay'
+      const body = kind === 'PRO'
+        ? { plan: 'PRO', phone: paymentPhone }
+        : { packId: selectedPackId, phone: paymentPhone }
+      const response = await apiRequest<{ paymentId: string; status: string; statusDescription: string | null }>(endpoint, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      })
+      setSupplierPayment({ id: response.paymentId, plan: kind === 'PRO' ? 'PRO' : 'CREDIT_PACK', status: response.status, statusDescription: response.statusDescription })
+    } catch (requestError) {
+      setCommercialError(requestError instanceof Error ? requestError.message : 'Could not start the M-Pesa payment.')
+    } finally {
+      setPaymentBusy(false)
+    }
   }
 
   return (
@@ -143,6 +233,54 @@ export default function SupplierInbox() {
         </button>
       </div>
       {error && <p className="form-error" role="alert">{error}</p>}
+      <section className="workspace-panel supplier-commercial-panel" aria-label="Supplier plan and lead credits">
+        <div className="supplier-commercial-heading">
+          <div>
+            <h3>Supplier plan &amp; credits</h3>
+            <p>Use your monthly allowance first; lead credits cover accepted invitations beyond it.</p>
+          </div>
+          <span className="status-badge">{supplierPlan?.plan ?? 'Loading…'}</span>
+        </div>
+        <div className="supplier-commercial-stats">
+          <div><span>Invitations this month</span><strong>{supplierPlan ? `${supplierPlan.invitationsUsedThisMonth} / ${supplierPlan.freeInvitationsPerMonth.toLocaleString()}` : '—'}</strong></div>
+          <div><span>Lead credits</span><strong>{creditBalance}</strong></div>
+          {supplierPlan?.currentPeriodEnd && <div><span>Plan renews</span><strong>{new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium' }).format(new Date(supplierPlan.currentPeriodEnd))}</strong></div>}
+        </div>
+        {upgradePrompt && <div className="supplier-upgrade-prompt" role="alert">
+          <strong>Monthly allowance reached</strong>
+          <span>Use a lead credit or upgrade to PRO for 50 free accepted invitations each month.</span>
+          <button type="button" className="button button-secondary" disabled={paymentBusy || supplierPayment?.status === 'PENDING'} onClick={() => void startSupplierPayment('PRO')}>
+            Upgrade to PRO · KES {supplierPlan?.prices.PRO?.toLocaleString('en-KE') ?? '2,500'} / month
+          </button>
+        </div>}
+        <div className="supplier-credit-purchase">
+          <label className="field-label">M-Pesa number
+            <input className="input-control" type="tel" inputMode="tel" autoComplete="tel" placeholder="0712 345 678" value={paymentPhone} onChange={(event) => setPaymentPhone(event.target.value)} />
+          </label>
+          <label className="field-label">Credit pack
+            <select className="input-control" value={selectedPackId} onChange={(event) => setSelectedPackId(event.target.value)} disabled={!creditPacks.length}>
+              {creditPacks.map((pack) => <option key={pack.id} value={pack.id}>{pack.credits} credits · {formatMoney(pack.priceKes, 'KES')}</option>)}
+            </select>
+          </label>
+          <button type="button" className="button button-primary" disabled={paymentBusy || !selectedPackId || supplierPayment?.status === 'PENDING'} onClick={() => void startSupplierPayment('CREDIT_PACK')}>
+            {paymentBusy ? 'Starting…' : 'Buy credits'}
+          </button>
+        </div>
+        {supplierPayment && <p className={`supplier-payment-status ${supplierPayment.status.toLowerCase()}`} role="status">
+          {supplierPayment.status === 'COMPLETED' ? 'Payment confirmed.' : supplierPayment.status === 'FAILED' ? 'Payment not completed.' : 'Approve the M-Pesa request on your phone.'}
+          {supplierPayment.statusDescription ? ` ${supplierPayment.statusDescription}` : ''}
+        </p>}
+        {commercialError && <p className="form-error" role="alert">{commercialError}</p>}
+        {creditTransactions.length > 0 && <details className="supplier-credit-history">
+          <summary>Recent credit activity</summary>
+          <ul>{creditTransactions.slice(0, 6).map((transaction) => (
+            <li key={transaction.id}>
+              <span>{transaction.description}<small>{new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium' }).format(new Date(transaction.createdAt))}</small></span>
+              <strong className={transaction.amount < 0 ? 'credit-negative' : 'credit-positive'}>{transaction.amount > 0 ? '+' : ''}{transaction.amount}</strong>
+            </li>
+          ))}</ul>
+        </details>}
+      </section>
       <section className="workspace-panel supplier-inbox-list">
         {loading ? (
           <div className="rfq-match-skeleton" aria-label="Loading invitations"><span /><span /><span /></div>

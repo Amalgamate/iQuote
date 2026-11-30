@@ -22,6 +22,19 @@ import './Workspace.css'
 import googlePlayBadge from './assets/google-play-badge.svg'
 
 type User = { id: string; name: string; email: string; teamRole?: string }
+type EnterpriseSummary = {
+  account: {
+    accountManager: string
+    accountManagerEmail: string
+    accountManagerPhone: string | null
+    contractEnd: string
+    monthlyRFQLimit: number
+    status: string
+  } | null
+  active?: boolean
+  rfqsUsedThisMonth: number
+  rfqsRemaining: number | null
+}
 type IndustryTypeOption = { slug: string; name: string }
 const fallbackIndustryTypes: IndustryTypeOption[] = [
   { slug: 'handyman', name: 'Handyman / home repair' }, { slug: 'plumbing', name: 'Plumbing' }, { slug: 'electrical', name: 'Electrical' },
@@ -86,7 +99,7 @@ type AiDraftResponse = {
   questions: string[]
   warnings: string[]
 }
-type Page = 'dashboard' | 'quotes' | 'customers' | 'services' | 'jobs' | 'invoices' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation' | 'suppliers' | 'marketplace'
+type Page = 'dashboard' | 'quotes' | 'customers' | 'services' | 'jobs' | 'invoices' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation' | 'suppliers' | 'marketplace' | 'procurement'
 type ChartRange = '7D' | '30D' | '90D' | '1Y'
 type CustomerForm = { id: string; name: string; phone: string; email: string }
 type EmailSettings = { provider: 'PLATFORM' | 'CUSTOM'; senderName: string; senderEmail: string; customDomain: string; domainStatus: string; domainRecords: unknown[] | null; apiKeySet: boolean; encryptionReady: boolean; platformSenderAvailable: boolean }
@@ -435,6 +448,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const [business, setBusiness] = useState<Business | null>(null)
   const [marketplaceProfile, setMarketplaceProfile] = useState<MarketplaceProfile | null>(null)
   const [marketplaceLoading, setMarketplaceLoading] = useState(false)
+  const [enterpriseSummary, setEnterpriseSummary] = useState<EnterpriseSummary | null>(null)
   const [marketplaceSetupOpen, setMarketplaceSetupOpen] = useState(false)
   const [marketplaceTab, setMarketplaceTab] = useState<'rfqs' | 'inbox' | 'purchase-orders'>('rfqs')
   const [trialUsage, setTrialUsage] = useState<TrialUsage | null>(null)
@@ -605,7 +619,12 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     setMarketplaceLoading(true)
     apiRequest<{ profile: MarketplaceProfile | null }>('/api/marketplace/profile')
       .then((response) => {
-        if (!cancelled) setMarketplaceProfile(response.profile)
+        if (!cancelled) {
+          setMarketplaceProfile(response.profile)
+          if (response.profile?.role === 'SUPPLIER') {
+            setMarketplaceTab((current) => current === 'rfqs' ? 'inbox' : current)
+          }
+        }
       })
       .catch((requestError) => {
         if (!cancelled) setError(requestError instanceof Error ? requestError.message : 'Unable to load your marketplace profile.')
@@ -613,6 +632,9 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       .finally(() => {
         if (!cancelled) setMarketplaceLoading(false)
       })
+    apiRequest<EnterpriseSummary>('/api/marketplace/enterprise')
+      .then((response) => { if (!cancelled) setEnterpriseSummary(response) })
+      .catch(() => { if (!cancelled) setEnterpriseSummary(null) })
     return () => { cancelled = true }
   }, [page])
 
@@ -1261,7 +1283,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     changePage('quotes')
     setQuoteStatusFilter('APPROVED')
   }
-  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'customers' ? 'Customers' : page === 'services' ? 'Services & products' : page === 'jobs' ? 'Jobs' : page === 'invoices' ? 'Finance' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'marketplace' ? 'Marketplace' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
+  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'customers' ? 'Customers' : page === 'services' ? 'Services & products' : page === 'jobs' ? 'Jobs' : page === 'invoices' ? 'Finance' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'marketplace' ? 'Marketplace' : page === 'procurement' ? 'Procurement' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
 
   if (loading) return <main className="workspace-loading">Loading your workspace…</main>
 
@@ -1279,6 +1301,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
             <button type="button" className={'app-nav-item ' + (page === 'customers' ? 'active' : '')} onClick={() => changePage('customers')}><span className="nav-icon nav-glyph" aria-hidden="true">♙</span><span>Customers</span></button>
             <button type="button" className={'app-nav-item ' + (page === 'services' ? 'active' : '')} onClick={() => changePage('services')}><span className="nav-icon nav-glyph" aria-hidden="true">◇</span><span>Catalogue</span></button>
             <button type="button" className={'app-nav-item ' + (page === 'suppliers' ? 'active' : '')} onClick={() => changePage('suppliers')}><span className="nav-icon nav-glyph" aria-hidden="true">⊞</span><span>Suppliers</span></button>
+            <button type="button" className={'app-nav-item ' + (page === 'procurement' ? 'active' : '')} onClick={() => changePage('procurement')}><span className="nav-icon nav-glyph" aria-hidden="true">▧</span><span>Procurement</span></button>
           </div>
           <div className="sidebar-nav-group">
             <span className="sidebar-section-label">Find work</span>
@@ -1385,6 +1408,22 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                   {marketplaceProfile.coverageAreas.length > 0 && <div><h3>Coverage areas</h3><div className="marketplace-chip-list">{marketplaceProfile.coverageAreas.map((area) => <span className="marketplace-chip" key={area}>{area}</span>)}</div></div>}
                   {marketplaceProfile.role === 'BUYER' && <p className="marketplace-buyer-ready">Your buyer profile is active. You can now post RFQs.</p>}
                 </section>
+                {enterpriseSummary?.account && (
+                  <section className={`workspace-panel enterprise-account-banner ${enterpriseSummary.active ? 'active' : 'inactive'}`} aria-label="Enterprise account">
+                    <div className="enterprise-account-heading">
+                      <div><h3>Enterprise procurement</h3><p>{enterpriseSummary.active ? 'Your organisation has priority marketplace support.' : 'This account is currently outside its active contract period.'}</p></div>
+                      <span className={`status-badge ${enterpriseSummary.active ? 'status-verified' : 'status-suspended'}`}>{enterpriseSummary.active ? 'Active' : enterpriseSummary.account.status}</span>
+                    </div>
+                    <div className="enterprise-account-details">
+                      <span>Account manager <strong>{enterpriseSummary.account.accountManager}</strong></span>
+                      <a href={`mailto:${enterpriseSummary.account.accountManagerEmail}`}>{enterpriseSummary.account.accountManagerEmail}</a>
+                      {enterpriseSummary.account.accountManagerPhone && <a href={`tel:${enterpriseSummary.account.accountManagerPhone}`}>{enterpriseSummary.account.accountManagerPhone}</a>}
+                      <span>{enterpriseSummary.account.monthlyRFQLimit === 0
+                        ? 'Unlimited RFQs'
+                        : `${enterpriseSummary.rfqsRemaining ?? 0} of ${enterpriseSummary.account.monthlyRFQLimit} RFQs remaining this month`}</span>
+                    </div>
+                  </section>
+                )}
                 <div className="filter-row rfq-filter-row">
                   {(marketplaceProfile.role === 'BUYER' || marketplaceProfile.role === 'BOTH') && (
                     <button type="button" className={`quiet-button${marketplaceTab === 'rfqs' ? ' active' : ''}`} onClick={() => setMarketplaceTab('rfqs')}>RFQs</button>
@@ -1392,7 +1431,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                   {(marketplaceProfile.role === 'SUPPLIER' || marketplaceProfile.role === 'BOTH') && (
                     <button type="button" className={`quiet-button${marketplaceTab === 'inbox' ? ' active' : ''}`} onClick={() => setMarketplaceTab('inbox')}>Supplier inbox</button>
                   )}
-                  {(marketplaceProfile.role === 'BUYER' || marketplaceProfile.role === 'BOTH') && (
+                  {(marketplaceProfile.role === 'BUYER' || marketplaceProfile.role === 'SUPPLIER' || marketplaceProfile.role === 'BOTH') && (
                     <button type="button" className={`quiet-button${marketplaceTab === 'purchase-orders' ? ' active' : ''}`} onClick={() => setMarketplaceTab('purchase-orders')}>Purchase Orders</button>
                   )}
                 </div>
@@ -1400,7 +1439,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                   <RFQPanel canCreate defaultCurrency={business?.currency ?? 'KES'} />
                 )}
                 {marketplaceTab === 'inbox' && (marketplaceProfile.role === 'SUPPLIER' || marketplaceProfile.role === 'BOTH') && <SupplierInbox />}
-                {marketplaceTab === 'purchase-orders' && (marketplaceProfile.role === 'BUYER' || marketplaceProfile.role === 'BOTH') && <PurchaseOrdersPanel role="buyer" />}
+                {marketplaceTab === 'purchase-orders' && <PurchaseOrdersPanel role={marketplaceProfile.role} />}
               </>
             ) : (
               <section className="workspace-panel marketplace-join-panel">
@@ -1527,6 +1566,8 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
         {page === 'team' && business && <TeamPanel business={business} />}
 
         {page === 'suppliers' && business && <SuppliersPanel business={business} />}
+
+        {page === 'procurement' && <ProcurementPanel user={user} />}
 
         {page === 'editor' && editor && business && (
           <section className="editor-content">

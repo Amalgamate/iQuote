@@ -37,6 +37,7 @@ type SupplierMatch = {
   serviceCategories: string[]
   coverageAreas: string[]
   verifiedAt: string | null
+  featured?: boolean
 }
 type RFQForm = {
   title: string
@@ -508,7 +509,7 @@ export default function RFQPanel({ canCreate, defaultCurrency }: Props) {
                             : current.filter((id) => id !== match.supplierOrgId))}
                         />
                         <span className="rfq-match-copy">
-                          <strong>{match.displayName || 'Supplier profile'}</strong>
+                          <strong>{match.displayName || 'Supplier profile'}{match.featured && <span className="featured-supplier-badge">Featured</span>}</strong>
                           <small>{match.serviceCategories.join(', ')} · {match.coverageAreas.join(', ') || 'Coverage not listed'}</small>
                           {match.description && <span>{match.description}</span>}
                         </span>
