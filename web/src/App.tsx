@@ -7,6 +7,11 @@ import SuperadminDashboard from './SuperadminDashboard'
 import PublicQuote from './PublicQuote'
 import PublicJobProgress from './PublicJobProgress'
 import BillingGate from './BillingGate'
+import MarketplaceHome from './MarketplaceHome'
+import MarketplaceCategoryPage from './MarketplaceCategoryPage'
+import BookshopLanding from './BookshopLanding'
+import BooklistEnquiryForm from './BooklistEnquiryForm'
+import SupplierPublicProfile from './SupplierPublicProfile'
 
 type User = {
   id: string
@@ -19,6 +24,13 @@ type User = {
 function App() {
   const publicMatch = window.location.pathname.match(/^\/quote\/([^/]+)\/?$/)
   const publicJobMatch = window.location.pathname.match(/^\/job-progress\/([^/]+)\/?$/)
+  const supplierProfileMatch = window.location.pathname.match(/^\/suppliers\/([^/]+)/)
+  const isMarketplaceBookshopsRequest = window.location.pathname === '/marketplace/bookshops/request'
+  const isMarketplaceBookshops = window.location.pathname === '/marketplace/bookshops'
+  const isMarketplaceCategory = /^\/marketplace\/[^/]+/.test(window.location.pathname) &&
+    window.location.pathname !== '/marketplace/bookshops' &&
+    window.location.pathname !== '/marketplace/bookshops/request'
+  const isMarketplace = window.location.pathname === '/marketplace'
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
   const [adminMfaLogin, setAdminMfaLogin] = useState(false)
@@ -89,6 +101,13 @@ function App() {
   if (publicJobMatch) {
     return <PublicJobProgress token={decodeURIComponent(publicJobMatch[1])} />
   }
+
+  // Public marketplace routes — no auth required
+  if (supplierProfileMatch) return <SupplierPublicProfile />
+  if (isMarketplaceBookshopsRequest) return <BooklistEnquiryForm />
+  if (isMarketplaceBookshops) return <BookshopLanding />
+  if (isMarketplaceCategory) return <MarketplaceCategoryPage />
+  if (isMarketplace) return <MarketplaceHome />
 
   if (loading) {
     return (
