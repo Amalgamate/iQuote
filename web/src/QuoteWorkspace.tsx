@@ -17,6 +17,7 @@ import SuppliersPanel from './SuppliersPanel'
 import MarketplaceSetup, { type MarketplaceProfile } from './MarketplaceSetup'
 import RFQPanel from './RFQPanel'
 import SupplierInbox from './SupplierInbox'
+import PurchaseOrdersPanel from './PurchaseOrdersPanel'
 import './Workspace.css'
 import googlePlayBadge from './assets/google-play-badge.svg'
 
@@ -435,6 +436,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const [marketplaceProfile, setMarketplaceProfile] = useState<MarketplaceProfile | null>(null)
   const [marketplaceLoading, setMarketplaceLoading] = useState(false)
   const [marketplaceSetupOpen, setMarketplaceSetupOpen] = useState(false)
+  const [marketplaceTab, setMarketplaceTab] = useState<'rfqs' | 'inbox' | 'purchase-orders'>('rfqs')
   const [trialUsage, setTrialUsage] = useState<TrialUsage | null>(null)
   const [businessForm, setBusinessForm] = useState(emptyBusiness)
   const [industryTypes, setIndustryTypes] = useState(fallbackIndustryTypes)
@@ -1383,10 +1385,22 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                   {marketplaceProfile.coverageAreas.length > 0 && <div><h3>Coverage areas</h3><div className="marketplace-chip-list">{marketplaceProfile.coverageAreas.map((area) => <span className="marketplace-chip" key={area}>{area}</span>)}</div></div>}
                   {marketplaceProfile.role === 'BUYER' && <p className="marketplace-buyer-ready">Your buyer profile is active. You can now post RFQs.</p>}
                 </section>
-                {(marketplaceProfile.role === 'BUYER' || marketplaceProfile.role === 'BOTH') && (
+                <div className="filter-row rfq-filter-row">
+                  {(marketplaceProfile.role === 'BUYER' || marketplaceProfile.role === 'BOTH') && (
+                    <button type="button" className={`quiet-button${marketplaceTab === 'rfqs' ? ' active' : ''}`} onClick={() => setMarketplaceTab('rfqs')}>RFQs</button>
+                  )}
+                  {(marketplaceProfile.role === 'SUPPLIER' || marketplaceProfile.role === 'BOTH') && (
+                    <button type="button" className={`quiet-button${marketplaceTab === 'inbox' ? ' active' : ''}`} onClick={() => setMarketplaceTab('inbox')}>Supplier inbox</button>
+                  )}
+                  {(marketplaceProfile.role === 'BUYER' || marketplaceProfile.role === 'BOTH') && (
+                    <button type="button" className={`quiet-button${marketplaceTab === 'purchase-orders' ? ' active' : ''}`} onClick={() => setMarketplaceTab('purchase-orders')}>Purchase Orders</button>
+                  )}
+                </div>
+                {marketplaceTab === 'rfqs' && (marketplaceProfile.role === 'BUYER' || marketplaceProfile.role === 'BOTH') && (
                   <RFQPanel canCreate defaultCurrency={business?.currency ?? 'KES'} />
                 )}
-                {(marketplaceProfile.role === 'SUPPLIER' || marketplaceProfile.role === 'BOTH') && <SupplierInbox />}
+                {marketplaceTab === 'inbox' && (marketplaceProfile.role === 'SUPPLIER' || marketplaceProfile.role === 'BOTH') && <SupplierInbox />}
+                {marketplaceTab === 'purchase-orders' && (marketplaceProfile.role === 'BUYER' || marketplaceProfile.role === 'BOTH') && <PurchaseOrdersPanel role="buyer" />}
               </>
             ) : (
               <section className="workspace-panel marketplace-join-panel">

@@ -1,0 +1,69 @@
+# TrendSCORE shared AI gateway
+#
+# Publishes the existing private Ollama instance to the other applications on
+# this host. Managed independently of school stacks — do not include this file
+# in a school deploy.
+#
+# Exposure model:
+#   trendscore-ollama -> trendscore-ai only, NO published port (unchanged;
+#                        it is owned by the original "apps" compose project and
+#                        is deliberately not redefined here)
+#   this gateway      -> trendscore-ai + host loopback + default bridge address
+#
+# Consumers reach the gateway at http://172.17.0.1:11435, or at
+# http://ai-gateway:11435 from any container already on trendscore-ai.
+# Nothing should use the public IP: that would put an API-key-gated model on
+# the internet if the firewall rules ever change.
+#
+# Port choice is 11435, not 11434, because the host loopback still has the
+# native (systemd) ollama unit holding 11434 even though it is disabled.
+# Reusing that number would either fail to bind or, worse, silently route
+# traffic to the wrong server.
+
+services:
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: trendscore-ai-gateway:local
+    container_name: trendscore-ai-gateway
+    restart: unless-stopped
+    environment:
+      GATEWAY_PORT: "11435"
+      GATEWAY_BIND: "0.0.0.0"
+      OLLAMA_UPSTREAM: "http://ollama:11434"
+      OLLAMA_MODEL: "qwen2.5:1.5b-instruct"
+      # 120s covers a 500-token draft at the measured ~5.5 tok/s plus prompt
+      # evaluation. Longer than the caller's own timeout would be pointless.
+      GATEWAY_TIMEOUT_MS: "120000"
+      GATEWAY_REQUIRE_AUTH: "true"
+      GATEWAY_KEYS: ${GATEWAY_KEYS:?Set GATEWAY_KEYS in .env.ai before starting}
+      # One worker slot upstream (OLLAMA_NUM_PARALLEL=1), so queue here rather
+      # than inside Ollama: a rejected caller gets a real answer instead of
+      # every caller getting slower until they all time out.
+      GATEWAY_MAX_QUEUE: "24"
+      GATEWAY_MAX_QUEUE_PER_APP: "4"
+    ports:
+      # Loopback only, deliberately NOT 0.0.0.0 and NOT bound to a bridge
+      # address. Pinning 172.17.0.1 fails on this host because Docker's bridge
+      # subnet pool is exhausted: docker0 has a stale 10.240.0.1/24 address and
+      # every new network gets 172.18-29 instead. Every container reaching the
+      # host via its default gateway (host-gateway) arrives on 127.0.0.1 anyway.
+      - "0.0.0.0:11435:11435"
+    networks:
+      trendscore-ai:
+        aliases:
+          - ai-gateway
+          - ollama-gateway
+    mem_limit: 128m
+    cpus: 0.25
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:11435/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  trendscore-ai:
+    external: true

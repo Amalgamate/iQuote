@@ -420,3 +420,318 @@ describe('Marketplace RFQ creation and management', { skip: !TEST_DB && 'No DATA
     expect(eleventh.body.message).toMatch(/no more than 10 invitations/i)
   })
 })
+
+describe('Marketplace proposals, awards, and purchase orders', { skip: !TEST_DB && 'No DATABASE_URL — skipping tests that need PostgreSQL' }, () => {
+  const testId2 = randomUUID()
+  const userIds2: string[] = []
+  const organisationIds2: string[] = []
+  let buyerP!: Tenant
+  let buyerQ!: Tenant
+  let supplierP!: Tenant
+  let supplierQ!: Tenant
+
+  const createTenant2 = async (
+    label: string,
+    role: 'BUYER' | 'SUPPLIER' | 'BOTH',
+    options: { contactEmail?: string } = {},
+  ): Promise<Tenant> => {
+    const user = await prisma.user.create({
+      data: {
+        name: `Test Proposal ${label}`,
+        email: `test-proposal-${label}-${testId2}@example.test`,
+        passwordHash: 'unused-proposal-test-hash',
+        emailVerifiedAt: new Date(),
+        role: 'USER',
+      },
+    })
+    userIds2.push(user.id)
+    const organisation = await prisma.organisation.create({
+      data: {
+        name: `TEST-PROPOSAL-${label}-${testId2}`,
+        ownerId: user.id,
+        currency: 'KES',
+        subscription: {
+          create: {
+            plan: 'STARTER',
+            status: 'TRIALING',
+            trialEndsAt: new Date(Date.now() + 14 * 86400000),
+            simulated: true,
+          },
+        },
+      },
+    })
+    organisationIds2.push(organisation.id)
+    await prisma.user.update({ where: { id: user.id }, data: { activeOrganisationId: organisation.id } })
+    await prisma.marketplaceProfile.create({
+      data: {
+        organisationId: organisation.id,
+        role,
+        verificationStatus: role === 'BUYER' ? 'VERIFIED' : 'VERIFIED',
+        pilotCohort: role !== 'BUYER',
+        serviceCategories: role !== 'BUYER' ? ['printing'] : [],
+        coverageAreas: role !== 'BUYER' ? ['Nairobi'] : [],
+        contactEmail: options.contactEmail,
+        contactPhone: options.contactEmail ? '+254700000001' : undefined,
+      },
+    })
+    return { organisationId: organisation.id, cookie: await createSessionCookie(user.id) }
+  }
+
+  const rfqBody2 = () => ({
+    title: 'Proposal test print job',
+    description: 'Test print request for proposal tests.',
+    category: 'printing',
+    location: 'Nairobi',
+    currency: 'KES',
+    budgetAmount: '10000.00',
+    budgetVisible: true,
+    deadline: new Date(Date.now() + 7 * 86400000).toISOString(),
+    lineItems: [
+      { description: 'A4 flyers', quantity: '50', unit: 'copies', specification: null },
+    ],
+  })
+
+  const proposalBody = () => ({
+    currency: 'KES',
+    lineItems: [{ description: 'A4 flyers', quantity: 50, unit: 'copies', unitPrice: 20, taxRate: 16 }],
+    notes: 'Ready to deliver within 3 days.',
+    timeline: '3 business days',
+  })
+
+  const setupOpenRfqWithInvitations = async (buyer: Tenant, suppliers: Tenant[]) => {
+    const draft = await request(app)
+      .post('/api/marketplace/rfqs')
+      .set('Cookie', buyer.cookie)
+      .send(rfqBody2())
+    expect(draft.status).toBe(201)
+    const rfqId = draft.body.rfq.id as string
+
+    const published = await request(app)
+      .post(`/api/marketplace/rfqs/${rfqId}/publish`)
+      .set('Cookie', buyer.cookie)
+    expect(published.status).toBe(200)
+
+    const invited = await request(app)
+      .post(`/api/marketplace/rfqs/${rfqId}/invite`)
+      .set('Cookie', buyer.cookie)
+      .send({ supplierOrgIds: suppliers.map((s) => s.organisationId) })
+    expect(invited.status).toBe(201)
+
+    const invitationIds: Record<string, string> = {}
+    for (const invitation of invited.body.invitations as Array<{ id: string; supplierOrgId: string }>) {
+      const supplier = suppliers.find((s) => s.organisationId === invitation.supplierOrgId)
+      if (supplier) invitationIds[supplier.organisationId] = invitation.id
+    }
+
+    for (const supplier of suppliers) {
+      const accepted = await request(app)
+        .post(`/api/marketplace/invitations/${invitationIds[supplier.organisationId]}/accept`)
+        .set('Cookie', supplier.cookie)
+      expect(accepted.status).toBe(200)
+    }
+
+    return { rfqId, invitationIds }
+  }
+
+  beforeAll(async () => {
+    buyerP = await createTenant2('BuyerP', 'BUYER')
+    buyerQ = await createTenant2('BuyerQ', 'BUYER')
+    supplierP = await createTenant2('SupplierP', 'SUPPLIER', {
+      contactEmail: `supplier-p-${testId2}@example.test`,
+    })
+    supplierQ = await createTenant2('SupplierQ', 'SUPPLIER', {
+      contactEmail: `supplier-q-${testId2}@example.test`,
+    })
+  })
+
+  afterAll(async () => {
+    if (organisationIds2.length) {
+      await prisma.organisation.deleteMany({ where: { id: { in: organisationIds2 } } })
+    }
+    if (userIds2.length) {
+      await prisma.session.deleteMany({ where: { userId: { in: userIds2 } } })
+      await prisma.user.deleteMany({ where: { id: { in: userIds2 } } })
+    }
+  })
+
+  it("Test 1 - supplier B cannot see supplier A's proposal", async () => {
+    const { rfqId, invitationIds } = await setupOpenRfqWithInvitations(buyerP, [supplierP, supplierQ])
+
+    // supplierP submits a proposal
+    const submitResponse = await request(app)
+      .post(`/api/marketplace/invitations/${invitationIds[supplierP.organisationId]}/proposal`)
+      .set('Cookie', supplierP.cookie)
+      .send(proposalBody())
+    expect(submitResponse.status).toBe(201)
+
+    // supplierQ tries to access supplierP's invitation proposal — 404
+    const crossAccess = await request(app)
+      .get(`/api/marketplace/invitations/${invitationIds[supplierP.organisationId]}/proposal`)
+      .set('Cookie', supplierQ.cookie)
+    expect(crossAccess.status).toBe(404)
+
+    // supplierQ checks their own invitation — no proposal yet, also 404
+    const ownNoProposal = await request(app)
+      .get(`/api/marketplace/invitations/${invitationIds[supplierQ.organisationId]}/proposal`)
+      .set('Cookie', supplierQ.cookie)
+    expect(ownNoProposal.status).toBe(404)
+
+    // cleanup: delete test RFQ cascade by deleting org data is handled in afterAll
+    await prisma.rFQ.delete({ where: { id: rfqId } })
+  })
+
+  it('Test 2 - award flow: proposal statuses update and audit entry is created', async () => {
+    const { rfqId, invitationIds } = await setupOpenRfqWithInvitations(buyerP, [supplierP, supplierQ])
+
+    const submitP = await request(app)
+      .post(`/api/marketplace/invitations/${invitationIds[supplierP.organisationId]}/proposal`)
+      .set('Cookie', supplierP.cookie)
+      .send(proposalBody())
+    expect(submitP.status).toBe(201)
+    const proposalPId = submitP.body.proposal.id as string
+
+    const submitQ = await request(app)
+      .post(`/api/marketplace/invitations/${invitationIds[supplierQ.organisationId]}/proposal`)
+      .set('Cookie', supplierQ.cookie)
+      .send(proposalBody())
+    expect(submitQ.status).toBe(201)
+
+    // Buyer awards supplierP's proposal only
+    const awardResponse = await request(app)
+      .post(`/api/marketplace/rfqs/${rfqId}/award`)
+      .set('Cookie', buyerP.cookie)
+      .send({ awards: [{ proposalId: proposalPId }] })
+    expect(awardResponse.status).toBe(200)
+    expect(awardResponse.body.awarded[0].contactEmail).toEqual(expect.any(String))
+    expect(awardResponse.body.awarded[0].contactEmail).not.toBeNull()
+
+    // supplierP's proposal is AWARDED
+    const proposalPStatus = await request(app)
+      .get(`/api/marketplace/invitations/${invitationIds[supplierP.organisationId]}/proposal`)
+      .set('Cookie', supplierP.cookie)
+    expect(proposalPStatus.status).toBe(200)
+    expect(proposalPStatus.body.proposal.status).toBe('AWARDED')
+
+    // supplierQ's proposal is REJECTED
+    const proposalQStatus = await request(app)
+      .get(`/api/marketplace/invitations/${invitationIds[supplierQ.organisationId]}/proposal`)
+      .set('Cookie', supplierQ.cookie)
+    expect(proposalQStatus.status).toBe(200)
+    expect(proposalQStatus.body.proposal.status).toBe('REJECTED')
+
+    // RFQ is AWARDED
+    const rfqStatus = await request(app)
+      .get(`/api/marketplace/rfqs/${rfqId}`)
+      .set('Cookie', buyerP.cookie)
+    expect(rfqStatus.status).toBe(200)
+    expect(rfqStatus.body.rfq.status).toBe('AWARDED')
+
+    // Audit entry exists
+    const audit = await prisma.marketplaceAudit.findFirst({ where: { rfqId, event: 'RFQ_AWARDED' } })
+    expect(audit).not.toBeNull()
+
+    // keep rfqId for Test 3
+    return rfqId
+  })
+
+  it('Test 3 - PO number format and sequence', async () => {
+    // First RFQ: award → generate PO
+    const { rfqId: rfqId1, invitationIds: invIds1 } = await setupOpenRfqWithInvitations(buyerP, [supplierP])
+
+    await request(app)
+      .post(`/api/marketplace/invitations/${invIds1[supplierP.organisationId]}/proposal`)
+      .set('Cookie', supplierP.cookie)
+      .send(proposalBody())
+
+    const proposals1 = await request(app)
+      .get(`/api/marketplace/rfqs/${rfqId1}/proposals`)
+      .set('Cookie', buyerP.cookie)
+    const proposalId1 = (proposals1.body.proposals as Array<{ id: string }>)[0].id
+
+    await request(app)
+      .post(`/api/marketplace/rfqs/${rfqId1}/award`)
+      .set('Cookie', buyerP.cookie)
+      .send({ awards: [{ proposalId: proposalId1 }] })
+
+    const po1Response = await request(app)
+      .post(`/api/marketplace/rfqs/${rfqId1}/purchase-orders`)
+      .set('Cookie', buyerP.cookie)
+    expect(po1Response.status).toBe(201)
+    const po1Number = (po1Response.body.purchaseOrders as Array<{ poNumber: string }>)[0].poNumber
+    expect(po1Number).toMatch(/^PO-\d{4}-\d{4}$/)
+
+    // Second RFQ: separate cycle, then generate PO, number must be incremented
+    const { rfqId: rfqId2, invitationIds: invIds2 } = await setupOpenRfqWithInvitations(buyerP, [supplierP])
+
+    await request(app)
+      .post(`/api/marketplace/invitations/${invIds2[supplierP.organisationId]}/proposal`)
+      .set('Cookie', supplierP.cookie)
+      .send(proposalBody())
+
+    const proposals2 = await request(app)
+      .get(`/api/marketplace/rfqs/${rfqId2}/proposals`)
+      .set('Cookie', buyerP.cookie)
+    const proposalId2 = (proposals2.body.proposals as Array<{ id: string }>)[0].id
+
+    await request(app)
+      .post(`/api/marketplace/rfqs/${rfqId2}/award`)
+      .set('Cookie', buyerP.cookie)
+      .send({ awards: [{ proposalId: proposalId2 }] })
+
+    const po2Response = await request(app)
+      .post(`/api/marketplace/rfqs/${rfqId2}/purchase-orders`)
+      .set('Cookie', buyerP.cookie)
+    expect(po2Response.status).toBe(201)
+    const po2Number = (po2Response.body.purchaseOrders as Array<{ poNumber: string }>)[0].poNumber
+    expect(po2Number).toMatch(/^PO-\d{4}-\d{4}$/)
+
+    // The sequence part of po2 must be greater than po1
+    const seq1 = parseInt(po1Number.split('-')[2], 10)
+    const seq2 = parseInt(po2Number.split('-')[2], 10)
+    expect(seq2).toBeGreaterThan(seq1)
+
+    await prisma.rFQ.deleteMany({ where: { id: { in: [rfqId1, rfqId2] } } })
+  })
+
+  it("Test 4 - buyer cannot see another buyer's POs", async () => {
+    // Set up an RFQ awarded by buyerP to generate a PO
+    const { rfqId, invitationIds } = await setupOpenRfqWithInvitations(buyerP, [supplierP])
+
+    await request(app)
+      .post(`/api/marketplace/invitations/${invitationIds[supplierP.organisationId]}/proposal`)
+      .set('Cookie', supplierP.cookie)
+      .send(proposalBody())
+
+    const proposals = await request(app)
+      .get(`/api/marketplace/rfqs/${rfqId}/proposals`)
+      .set('Cookie', buyerP.cookie)
+    const proposalId = (proposals.body.proposals as Array<{ id: string }>)[0].id
+
+    await request(app)
+      .post(`/api/marketplace/rfqs/${rfqId}/award`)
+      .set('Cookie', buyerP.cookie)
+      .send({ awards: [{ proposalId }] })
+
+    const poResponse = await request(app)
+      .post(`/api/marketplace/rfqs/${rfqId}/purchase-orders`)
+      .set('Cookie', buyerP.cookie)
+    expect(poResponse.status).toBe(201)
+    const buyerAPoId = (poResponse.body.purchaseOrders as Array<{ id: string }>)[0].id
+
+    // buyerQ lists their own POs — must not contain buyerP's PO
+    const buyerQList = await request(app)
+      .get('/api/purchase-orders')
+      .set('Cookie', buyerQ.cookie)
+    expect(buyerQList.status).toBe(200)
+    const listedIds = (buyerQList.body.purchaseOrders as Array<{ id: string }>).map((po) => po.id)
+    expect(listedIds).not.toContain(buyerAPoId)
+
+    // buyerQ directly accesses buyerP's PO — 404
+    const crossAccess = await request(app)
+      .get(`/api/purchase-orders/${buyerAPoId}`)
+      .set('Cookie', buyerQ.cookie)
+    expect(crossAccess.status).toBe(404)
+
+    await prisma.rFQ.delete({ where: { id: rfqId } })
+  })
+})

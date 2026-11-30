@@ -1,0 +1,7 @@
+{
+  "task_id": "task-phases-2.3-2.6",
+  "task_description": "Complete iQuote marketplace phases 2.3–2.6: supplier proposals, award decisions, and purchase orders. Phase 2.3 (invitations) is fully implemented in both API and frontend. The remaining work adds MarketplaceProposal/ProposalRevision/MarketplaceAudit/PurchaseOrder/POSequence schema models, all proposal/award/PO API endpoints, three new frontend components (ProposalForm, ProposalComparison, PurchaseOrdersPanel), extensions to SupplierInbox.tsx and RFQPanel.tsx, new test cases, and a final commit.",
+  "status": "pending",
+  "feature_order": ["FEAT-001", "FEAT-002", "FEAT-003", "FEAT-004", "FEAT-005"],
+  "blocked_reason": null
+}

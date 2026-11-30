@@ -1,0 +1,35 @@
+{
+  "id": "FEAT-004",
+  "type": "feat",
+  "description": "Add all phase 2.6 purchase order API endpoints to api/src/index.ts. Depends on FEAT-001 (PurchaseOrder and POSequence models) and FEAT-003 (award sets rfq.status='AWARDED' and proposals to status='AWARDED'). The generatePoNumber helper mirrors the QuoteSequence pattern exactly.",
+  "status": "completed",
+  "steps": [
+    "Read api/src/index.ts lines 3078–3090 to review the QuoteSequence upsert+increment pattern used in the existing quote creation code. The POSequence must use the identical pattern.",
+
+    "Add generatePoNumber helper function (place it near the other marketplace helpers, before the first marketplace endpoint):\nasync function generatePoNumber(tx: PrismaTypes.TransactionClient, organisationId: string): Promise<string> {\n  const year = new Date().getFullYear()\n  const seq = await tx.pOSequence.upsert({\n    where: { organisationId_year: { organisationId, year } },\n    update: { nextNumber: { increment: 1 } },\n    create: { organisationId, year, nextNumber: 1 },\n  })\n  return `PO-${year}-${String(seq.nextNumber).padStart(4, '0')}`\n}",
+
+    "Add POST /api/marketplace/rfqs/:id/purchase-orders (generate POs after award, one per awarded supplier):\n  - Auth: getMarketplaceOrganisationForRoles(user.id, ['BUYER', 'BOTH']).\n  - Load RFQ scoped to organisationId. Return 404 if not found. Return 409 if rfq.status !== 'AWARDED'.\n  - Load all AWARDED proposals: prisma.marketplaceProposal.findMany({ where: { rfqId: params.id, status: 'AWARDED' } }). Return 400 if none.\n  - In prisma.$transaction: for each AWARDED proposal, call generatePoNumber(tx, organisationId) then tx.purchaseOrder.create with poNumber, rfqId, supplierOrgId=proposal.supplierOrgId, proposalId=proposal.id, lineItems=proposal.lineItems, currency=proposal.currency, subtotal=proposal.subtotal, taxTotal=proposal.taxTotal, total=proposal.total, organisationId, status='ISSUED'. DO NOT re-run roundMoney here — totals were already computed with roundMoney at proposal submission time.\n  - Return 201 { purchaseOrders: [...] }.",
+
+    "Add GET /api/purchase-orders (buyer lists own POs):\n  - Auth: requireAuth. Load organisationId via getOrganisationId(user.id).\n  - Paginate: page (default 1), limit (default 25, max 100).\n  - prisma.purchaseOrder.findMany({ where: { organisationId }, orderBy: { createdAt: 'desc' }, skip, take }).\n  - Return { purchaseOrders, hasMore }.",
+
+    "Add GET /api/purchase-orders/:id (buyer or supplier views):\n  - Auth: requireAuth. Load organisationId.\n  - prisma.purchaseOrder.findFirst({ where: { id: params.id, OR: [{ organisationId }, { supplierOrgId: organisationId }] } }).\n  - Return 404 if not found. Return 200 { purchaseOrder }.",
+
+    "Add POST /api/purchase-orders/:id/acknowledge (supplier):\n  - Auth: getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH']).\n  - Load PO: prisma.purchaseOrder.findFirst({ where: { id: params.id, supplierOrgId: actor.organisationId } }). Return 404 if not found.\n  - Return 409 if status !== 'ISSUED'.\n  - Update: status='ACKNOWLEDGED', acknowledgedAt=now. Return 200 { purchaseOrder }.",
+
+    "Add POST /api/purchase-orders/:id/fulfil (supplier):\n  - Same auth as acknowledge. Load PO scoped to supplierOrgId.\n  - Return 409 if status !== 'ACKNOWLEDGED'.\n  - Update: status='FULFILLED', fulfilledAt=now. Return 200 { purchaseOrder }.",
+
+    "Add POST /api/purchase-orders/:id/cancel (buyer):\n  - Auth: getMarketplaceOrganisationForRoles(user.id, ['BUYER', 'BOTH']).\n  - Load PO: prisma.purchaseOrder.findFirst({ where: { id: params.id, organisationId: actor.organisationId } }). Return 404 if not found.\n  - Return 409 if status is not 'ISSUED' or 'ACKNOWLEDGED' (message: 'Only issued or acknowledged purchase orders can be cancelled.').\n  - Update: status='CANCELLED', cancelledAt=now. Return 200 { purchaseOrder }."
+  ],
+  "acceptance_criteria": [
+    "cd api && npx tsc --noEmit exits 0",
+    "POST /api/marketplace/rfqs/:id/purchase-orders on an awarded RFQ returns 201 with poNumber matching /^PO-\\d{4}-\\d{4}$/",
+    "POST /api/marketplace/rfqs/:id/purchase-orders on a non-awarded RFQ returns 409",
+    "GET /api/purchase-orders returns only the caller's own POs (organisationId scoped)",
+    "GET /api/purchase-orders/:id returns 404 for a PO belonging to a different buyer when called by another buyer"
+  ],
+  "verification": [
+    "cd api && npx tsc --noEmit"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}

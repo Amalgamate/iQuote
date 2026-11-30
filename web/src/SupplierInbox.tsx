@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { apiRequest, formatMoney } from './api'
+import ProposalForm, { type Proposal } from './ProposalForm'
 
 type InvitationStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'WITHDRAWN'
 type SupplierInvitation = {
@@ -55,6 +56,8 @@ export default function SupplierInbox() {
   const [detailLoadingId, setDetailLoadingId] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [error, setError] = useState('')
+  const [proposalsByInvitationId, setProposalsByInvitationId] = useState<Record<string, Proposal | null>>({})
+  const [showProposalFormFor, setShowProposalFormFor] = useState<string | null>(null)
 
   const loadInvitations = useCallback(async () => {
     setLoading(true)
@@ -89,6 +92,14 @@ export default function SupplierInbox() {
       setError(requestError instanceof Error ? requestError.message : 'Could not load RFQ details.')
     } finally {
       setDetailLoadingId(null)
+    }
+    if (!(id in proposalsByInvitationId)) {
+      try {
+        const proposalResponse = await apiRequest<{ proposal: Proposal }>(`/api/marketplace/invitations/${encodeURIComponent(id)}/proposal`)
+        setProposalsByInvitationId((current) => ({ ...current, [id]: proposalResponse.proposal }))
+      } catch {
+        setProposalsByInvitationId((current) => ({ ...current, [id]: null }))
+      }
     }
   }
 
@@ -202,6 +213,51 @@ export default function SupplierInbox() {
                               <tbody>{detail.rfq.lineItems.map((item) => <tr key={item.id}><td>{item.description}</td><td>{item.quantity}</td><td>{item.unit}</td><td>{item.specification || '—'}</td></tr>)}</tbody>
                             </table>
                           </div>
+                          {invitation.status === 'ACCEPTED' && (
+                            showProposalFormFor === invitation.id ? (
+                              <ProposalForm
+                                invitationId={invitation.id}
+                                rfq={detail.rfq}
+                                existing={proposalsByInvitationId[invitation.id] ?? null}
+                                onSaved={(proposal) => {
+                                  setProposalsByInvitationId((current) => ({ ...current, [invitation.id]: proposal }))
+                                  setShowProposalFormFor(null)
+                                }}
+                                onCancel={() => setShowProposalFormFor(null)}
+                              />
+                            ) : (
+                              <div className="supplier-invitation-actions">
+                                {proposalsByInvitationId[invitation.id] == null && (
+                                  <button
+                                    type="button"
+                                    className="button button-primary"
+                                    onClick={() => setShowProposalFormFor(invitation.id)}
+                                  >
+                                    Submit proposal
+                                  </button>
+                                )}
+                                {proposalsByInvitationId[invitation.id] != null &&
+                                  proposalsByInvitationId[invitation.id]?.status !== 'WITHDRAWN' && (
+                                    <button
+                                      type="button"
+                                      className="button button-secondary"
+                                      onClick={() => setShowProposalFormFor(invitation.id)}
+                                    >
+                                      Revise proposal
+                                    </button>
+                                  )}
+                                {proposalsByInvitationId[invitation.id] != null && (
+                                  <button
+                                    type="button"
+                                    className="button button-secondary"
+                                    onClick={() => setShowProposalFormFor(invitation.id)}
+                                  >
+                                    View proposal
+                                  </button>
+                                )}
+                              </div>
+                            )
+                          )}
                         </>
                       ) : (
                         <p className="rfq-info">Request details could not be loaded. Close and reopen this section to retry.</p>

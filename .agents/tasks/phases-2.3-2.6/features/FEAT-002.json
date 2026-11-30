@@ -1,0 +1,36 @@
+{
+  "id": "FEAT-002",
+  "type": "feat",
+  "description": "Add all phase 2.4 supplier proposal API endpoints and buyer proposal-view endpoint to api/src/index.ts. Depends on FEAT-001 (prisma generate must have run). This FEAT is independent of FEAT-003 (award) and FEAT-004 (POs) in that those depend on proposals existing, but proposals do not depend on awards or POs.",
+  "status": "completed",
+  "steps": [
+    "Read api/src/index.ts lines 4576–5130 to confirm the exact location where new endpoints should be inserted (after the existing POST /api/marketplace/invitations/:id/decline block, before the app.put /api/marketplace/rfqs/:id block at ~line 5030).",
+
+    "Add a TypeScript interface ProposalLineItem above the new endpoints:\ninterface ProposalLineItem {\n  description: string\n  quantity: number\n  unit: string\n  unitPrice: number\n  taxRate: number | null\n}",
+
+    "Add helper function parseProposalInput(body: unknown) following the same pattern as parseRfqInput (found at line 4494). Validate: lineItems array 1–50 items each with description (string ≤500), quantity (positive number), unit (string ≤40), unitPrice (non-negative number), taxRate (0–100 or null); notes (string ≤4000, optional); timeline (string ≤500, optional); currency (string, default 'KES'). Return { value: {...} } or { error: string }.",
+
+    "Add helper function computeProposalTotals(items: ProposalLineItem[]): { subtotal: number; taxTotal: number; total: number }. Use roundMoney() for every arithmetic step:\n  const subtotal = roundMoney(items.reduce((s, l) => s + l.quantity * l.unitPrice, 0))\n  const taxTotal = roundMoney(items.reduce((s, l) => s + l.quantity * l.unitPrice * (l.taxRate ?? 0) / 100, 0))\n  return { subtotal, taxTotal, total: roundMoney(subtotal + taxTotal) }",
+
+    "Add POST /api/marketplace/invitations/:id/proposal (submit first proposal):\n  - Auth: getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH']).\n  - Load invitation: prisma.rFQInvitation.findFirst({ where: { id: params.id, supplierOrgId: actor.organisationId }, select: { id, status, rfq: { select: { status } } } }). Return 404 if not found.\n  - Return 409 if invitation.status !== 'ACCEPTED'.\n  - Return 409 if invitation.rfq.status !== 'OPEN'.\n  - Check no existing proposal: prisma.marketplaceProposal.findUnique({ where: { invitationId: params.id } }). Return 409 'A proposal already exists. Use PUT to revise.' if found.\n  - Parse body: parseProposalInput(req.body). Return 400 on error.\n  - Compute totals with computeProposalTotals().\n  - In prisma.$transaction: create MarketplaceProposal with nested create for revisions (revisionNumber: 1, ...totals, submittedAt: now, submittedBy: user.id).\n  - Return 201 { proposal } including revisions.",
+
+    "Add PUT /api/marketplace/invitations/:id/proposal (revise existing proposal):\n  - Same auth and invitation check as POST.\n  - Load proposal: prisma.marketplaceProposal.findUnique({ where: { invitationId: params.id }, include: { revisions: { select: { id } } } }). Return 404 if not found. Return 409 if status === 'WITHDRAWN'.\n  - Return 409 if invitation.rfq.status !== 'OPEN'.\n  - Parse and compute totals.\n  - In prisma.$transaction: create new ProposalRevision (revisionNumber = revisions.length + 1), then update proposal (lineItems, notes, timeline, ...totals, updatedAt).\n  - Return 200 { proposal }.",
+
+    "Add DELETE /api/marketplace/invitations/:id/proposal (withdraw):\n  - Auth: getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH']).\n  - Load proposal: prisma.marketplaceProposal.findFirst({ where: { invitationId: params.id, supplierOrgId: actor.organisationId } }). Return 404 if not found.\n  - Return 409 if status === 'WITHDRAWN'.\n  - Load invitation's RFQ status; return 409 if not OPEN.\n  - Update: status='WITHDRAWN', withdrawnAt=now.\n  - Return 200 { proposal: { id, status, withdrawnAt } }.",
+
+    "Add GET /api/marketplace/invitations/:id/proposal (supplier views own):\n  - Auth: getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH']).\n  - Load proposal: prisma.marketplaceProposal.findFirst({ where: { invitationId: params.id, supplierOrgId: actor.organisationId }, include: { revisions: { orderBy: { revisionNumber: 'asc' } } } }). Return 404 if not found.\n  - Return 200 { proposal }.",
+
+    "Add GET /api/marketplace/rfqs/:id/proposals (buyer sees all non-withdrawn):\n  - Auth: getMarketplaceOrganisationForRoles(user.id, ['BUYER', 'BOTH']).\n  - Load RFQ: prisma.rFQ.findFirst({ where: { id: params.id, organisationId: actor.organisationId } }). Return 404 if not found.\n  - Load proposals: prisma.marketplaceProposal.findMany({ where: { rfqId: params.id, status: { not: 'WITHDRAWN' } }, include: { revisions: { orderBy: { revisionNumber: 'desc' }, take: 1 } }, orderBy: { submittedAt: 'asc' } }).\n  - Load supplier display names: prisma.marketplaceProfile.findMany({ where: { organisationId: { in: supplierOrgIds } }, select: { organisationId, displayName } }).\n  - Build response map, attach displayName to each proposal. NEVER include contactEmail or contactPhone.\n  - Return 200 { proposals }."
+  ],
+  "acceptance_criteria": [
+    "cd api && npx tsc --noEmit exits 0",
+    "POST /api/marketplace/invitations/:id/proposal returns 409 if invitation is not ACCEPTED",
+    "GET /api/marketplace/rfqs/:id/proposals returns no contactEmail or contactPhone fields",
+    "A supplier calling GET /api/marketplace/invitations/:invitationOtherSupplierId/proposal receives 404"
+  ],
+  "verification": [
+    "cd api && npx tsc --noEmit"
+  ],
+  "blocked_reason": null,
+  "findings": "All endpoints inserted after the decline handler (line 5027) and before app.put /api/marketplace/rfqs/:id (line 5030 prior to insertion). ProposalLineItem interface, parseProposalInput, and computeProposalTotals helpers added. Prisma.$transaction used for both POST (create with nested revision) and PUT (create revision + update proposal). import('@prisma/client').Prisma.InputJsonValue cast used for Json fields. npx tsc --noEmit exits 0. Committed as 973869f."
+}

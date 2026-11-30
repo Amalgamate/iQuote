@@ -1,0 +1,44 @@
+{
+  "id": "FEAT-001",
+  "type": "chore",
+  "description": "Add MarketplaceProposal, ProposalRevision, MarketplaceAudit, PurchaseOrder, and POSequence models to schema.prisma and run the migration. Also add back-relation fields to RFQ (proposals, purchaseOrders), RFQInvitation (proposal), and Organisation (purchaseOrders, poSequences). This is the blocker for all other FEATs — no TypeScript code can reference the new Prisma models until prisma generate has run on the updated schema.",
+  "status": "completed",
+  "steps": [
+    "Open api/prisma/schema.prisma. After the closing brace of the existing RFQInvitation model, add the five new models exactly as specified below. Do NOT alter any existing model except to append the listed back-relation fields.",
+
+    "Add to the RFQ model (after the existing 'invitations RFQInvitation[]' line):\n  proposals      MarketplaceProposal[]\n  purchaseOrders PurchaseOrder[]",
+
+    "Add to the RFQInvitation model (after the existing 'createdBy String' field):\n  proposal MarketplaceProposal?",
+
+    "Add to the Organisation model (after the existing 'rfqInvitations RFQInvitation[]' line):\n  purchaseOrders PurchaseOrder[]\n  poSequences    POSequence[]",
+
+    "Append the MarketplaceProposal model:\nmodel MarketplaceProposal {\n  id             String            @id @default(cuid())\n  rfqId          String\n  rfq            RFQ               @relation(fields: [rfqId], references: [id], onDelete: Cascade)\n  supplierOrgId  String\n  invitationId   String            @unique\n  invitation     RFQInvitation     @relation(fields: [invitationId], references: [id], onDelete: Cascade)\n  status         String            @default(\"SUBMITTED\")\n  lineItems      Json\n  notes          String?\n  timeline       String?\n  currency       String            @default(\"KES\")\n  subtotal       Decimal           @db.Decimal(14, 2)\n  taxTotal       Decimal           @default(0) @db.Decimal(14, 2)\n  total          Decimal           @db.Decimal(14, 2)\n  submittedAt    DateTime          @default(now())\n  withdrawnAt    DateTime?\n  createdAt      DateTime          @default(now())\n  updatedAt      DateTime          @updatedAt\n  revisions      ProposalRevision[]\n\n  @@unique([rfqId, supplierOrgId])\n  @@index([rfqId, status])\n  @@index([supplierOrgId, status])\n}",
+
+    "Append the ProposalRevision model:\nmodel ProposalRevision {\n  id             String              @id @default(cuid())\n  proposalId     String\n  proposal       MarketplaceProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)\n  revisionNumber Int\n  lineItems      Json\n  notes          String?\n  timeline       String?\n  subtotal       Decimal             @db.Decimal(14, 2)\n  taxTotal       Decimal             @default(0) @db.Decimal(14, 2)\n  total          Decimal             @db.Decimal(14, 2)\n  submittedAt    DateTime            @default(now())\n  submittedBy    String\n\n  @@unique([proposalId, revisionNumber])\n  @@index([proposalId, revisionNumber])\n}",
+
+    "Append the MarketplaceAudit model:\nmodel MarketplaceAudit {\n  id             String   @id @default(cuid())\n  rfqId          String?\n  organisationId String\n  actorId        String\n  actorName      String\n  event          String\n  details        Json?\n  createdAt      DateTime @default(now())\n\n  @@index([rfqId, createdAt])\n  @@index([organisationId, createdAt])\n}",
+
+    "Append the PurchaseOrder model:\nmodel PurchaseOrder {\n  id              String       @id @default(cuid())\n  organisationId  String\n  organisation    Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)\n  rfqId           String?\n  rfq             RFQ?         @relation(fields: [rfqId], references: [id], onDelete: SetNull)\n  supplierOrgId   String\n  proposalId      String?\n  poNumber        String\n  status          String       @default(\"ISSUED\")\n  lineItems       Json\n  currency        String       @default(\"KES\")\n  subtotal        Decimal      @db.Decimal(14, 2)\n  taxTotal        Decimal      @default(0) @db.Decimal(14, 2)\n  total           Decimal      @db.Decimal(14, 2)\n  notes           String?\n  deliveryAddress String?\n  requiredBy      DateTime?\n  issuedAt        DateTime     @default(now())\n  acknowledgedAt  DateTime?\n  fulfilledAt     DateTime?\n  cancelledAt     DateTime?\n  createdAt       DateTime     @default(now())\n  updatedAt       DateTime     @updatedAt\n\n  @@unique([organisationId, poNumber])\n  @@index([organisationId, status])\n  @@index([supplierOrgId, status])\n}",
+
+    "Append the POSequence model:\nmodel POSequence {\n  organisationId String\n  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)\n  year           Int\n  nextNumber     Int          @default(0)\n\n  @@id([organisationId, year])\n}",
+
+    "Run: cd api && npx prisma validate — confirm zero errors.",
+
+    "Run: cd api && npx prisma migrate dev --name marketplace_proposals_audit_po — review the generated SQL, confirm it creates 5 new tables with the right columns and indexes, and that no existing columns are altered.",
+
+    "Run: cd api && npx prisma generate — regenerates the Prisma client so TypeScript picks up the new models."
+  ],
+  "acceptance_criteria": [
+    "cd api && npx prisma validate exits 0 with no errors",
+    "cd api && npx prisma migrate status shows all migrations as Applied",
+    "cd api && npx tsc --noEmit exits 0 (no errors introduced by schema changes alone — the existing code does not reference the new models yet so there should be none)"
+  ],
+  "verification": [
+    "cd api && npx prisma validate",
+    "cd api && npx prisma migrate dev --name marketplace_proposals_audit_po",
+    "cd api && npx prisma generate",
+    "cd api && npx tsc --noEmit"
+  ],
+  "blocked_reason": null,
+  "findings": "Migration folder created: 20261202000000_marketplace_proposals_audit_po. Used prisma migrate deploy (instead of migrate dev) because the iquote DB user lacks CREATEDB privilege required for Prisma's shadow database. The migration SQL was authored manually from the schema diff and applied successfully."
+}

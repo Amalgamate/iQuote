@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { apiRequest, formatMoney } from './api'
+import ProposalComparison from './ProposalComparison'
 
 type IndustryTypeOption = { slug: string; name: string }
 type RFQStatus = 'DRAFT' | 'OPEN' | 'CLOSED' | 'AWARDED' | 'EXPIRED'
@@ -125,6 +126,7 @@ export default function RFQPanel({ canCreate, defaultCurrency }: Props) {
   const [inviting, setInviting] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [proposalsVisible, setProposalsVisible] = useState(false)
 
   const loadRFQs = useCallback(async (page: number, append = false) => {
     setError('')
@@ -472,6 +474,12 @@ export default function RFQPanel({ canCreate, defaultCurrency }: Props) {
             {selected.status === 'DRAFT' && canCreate && <button type="button" className="quiet-button danger-button" disabled={actionBusy} onClick={() => void deleteRFQ(selected)}>Delete draft</button>}
             {selected.status === 'OPEN' && canCreate && <button type="button" className="button button-primary" disabled={matchesLoading || inviting} onClick={() => void findSuppliers(selected)}>Find suppliers</button>}
             {selected.status === 'OPEN' && <button type="button" className="button button-secondary" disabled={actionBusy} onClick={() => void updateStatus(selected, 'close')}>{actionBusy ? 'Updating…' : 'Close RFQ'}</button>}
+            {(selected.status === 'OPEN' || selected.status === 'CLOSED') && !proposalsVisible && (
+              <button type="button" className="button button-secondary" onClick={() => setProposalsVisible(true)}>View proposals</button>
+            )}
+            {(selected.status === 'OPEN' || selected.status === 'CLOSED') && proposalsVisible && (
+              <button type="button" className="button button-secondary" onClick={() => setProposalsVisible(false)}>Hide proposals</button>
+            )}
           </div>
           {error && <p className="form-error" role="alert">{error}</p>}
           {notice && <p className="rfq-success" role="status">{notice}</p>}
@@ -525,6 +533,16 @@ export default function RFQPanel({ canCreate, defaultCurrency }: Props) {
                 </div>
               )}
             </section>
+          )}
+          {proposalsVisible && (
+            <ProposalComparison
+              rfqId={selected.id}
+              rfq={selected}
+              onAwarded={(updated) => {
+                setSelected((s) => s ? { ...s, status: updated.status as RFQStatus } : s)
+                void loadRFQs(1)
+              }}
+            />
           )}
           <dl className="rfq-detail-facts">
             <div><dt>Deadline</dt><dd>{displayDate(selected.deadline)} <span>{deadlineLabel(selected.deadline)}</span></dd></div>

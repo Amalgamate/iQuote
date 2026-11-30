@@ -1,0 +1,23 @@
+{
+  "id": "FEAT-003",
+  "type": "feat",
+  "description": "Add the phase 2.5 award endpoint (POST /api/marketplace/rfqs/:id/award) to api/src/index.ts. Depends on FEAT-001 (MarketplaceAudit model in Prisma) and FEAT-002 (proposals must be submittable). FEAT-004 (POs) depends on this FEAT because POs are generated after award.",
+  "status": "completed",
+  "steps": [
+    "Read api/src/index.ts at the end of the marketplace block (around line 5130, after the DELETE /api/marketplace/rfqs/:id handler) to confirm the insertion point for the award endpoint.",
+
+    "Add POST /api/marketplace/rfqs/:id/award:\n  - Auth: getMarketplaceOrganisationForRoles(user.id, ['BUYER', 'BOTH']).\n  - Validate body: { awards: Array<{ proposalId: string }> }. Array must have 1–10 items. Each item must have a non-empty string proposalId. No duplicates. Return 400 on validation failure.\n  - Load RFQ: prisma.rFQ.findFirst({ where: { id: params.id, organisationId: actor.organisationId } }). Return 404 if not found.\n  - Return 409 if rfq.status is not 'OPEN' and not 'CLOSED' (message: 'Only open or closed RFQs can be awarded.').\n  - In prisma.$transaction:\n    1. Lock the RFQ row: tx.$queryRaw`SELECT id FROM \"RFQ\" WHERE id = ${rfqId} FOR UPDATE`.\n    2. Load all non-withdrawn proposals: tx.marketplaceProposal.findMany({ where: { rfqId, status: { not: 'WITHDRAWN' } }, select: { id, supplierOrgId, lineItems, currency, subtotal, taxTotal, total } }).\n    3. Build a set of valid proposalIds. Validate every awards[].proposalId is in this set. Return 400 (outside transaction) if any is missing.\n    4. Set awarded proposals to status='AWARDED': tx.marketplaceProposal.updateMany({ where: { id: { in: awardedIds } }, data: { status: 'AWARDED' } }).\n    5. Set all other non-withdrawn proposals to status='REJECTED': tx.marketplaceProposal.updateMany({ where: { rfqId, status: { notIn: ['WITHDRAWN', 'AWARDED'] } }, data: { status: 'REJECTED' } }).\n    6. Set RFQ status to AWARDED: tx.rFQ.updateMany({ where: { id: rfqId, organisationId: actor.organisationId }, data: { status: 'AWARDED' } }).\n    7. Create MarketplaceAudit entry (append only — never update this record): tx.marketplaceAudit.create({ data: { rfqId, organisationId: actor.organisationId, actorId: user.id, actorName: user.name, event: 'RFQ_AWARDED', details: { awardedProposalIds: awardedIds, rfqId } } }).\n    8. Load awarded supplier profiles including contactEmail and contactPhone (ONLY revealed at award time): tx.marketplaceProfile.findMany({ where: { organisationId: { in: awardedSupplierOrgIds } }, select: { organisationId, displayName, contactEmail, contactPhone } }).\n  - Return 200 { rfq: { id, status: 'AWARDED' }, awarded: [ { proposalId, supplierOrgId, displayName, contactEmail, contactPhone } ] }.\n  - contactEmail and contactPhone appear ONLY in this response. They must NOT appear in GET /api/marketplace/rfqs/:id/proposals or any other endpoint."
+  ],
+  "acceptance_criteria": [
+    "cd api && npx tsc --noEmit exits 0",
+    "POST /api/marketplace/rfqs/:id/award with a valid proposalId returns 200 with contactEmail in the awarded array",
+    "POST /api/marketplace/rfqs/:id/award on a DRAFT RFQ returns 409",
+    "POST /api/marketplace/rfqs/:id/award with an invalid proposalId (from another RFQ) returns 400",
+    "A MarketplaceAudit row is created with event='RFQ_AWARDED' (verifiable via direct DB query in tests)"
+  ],
+  "verification": [
+    "cd api && npx tsc --noEmit"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}
