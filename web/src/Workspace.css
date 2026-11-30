@@ -458,7 +458,11 @@
 .metric-card span,.metric-card small { color: #78716c; font-size: 12px; }
 .metric-card strong { overflow: hidden; color: #1c1917; font-size: clamp(20px, 2vw, 25px); font-variant-numeric: tabular-nums; font-weight: 600; letter-spacing: -.03em; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-panel { overflow: hidden; border: 1px solid #e7e5e4; border-radius: 6px; background: #fff; }
-.panel-heading { display: flex; min-height: 66px; align-items: center; justify-content: space-between; gap: 14px; padding: 13px 17px; border-bottom: 1px solid #e7e5e4; }
+.panel-heading { display: flex; min-height: 66px; align-items: center; justify-content: space-between; gap: 14px; padding: 13px 20px; border-bottom: 1px solid #e7e5e4; }
+/* Delivery history sits between the heading and the info grid, so it uses the same 20px inset. */
+.invoice-delivery-history { padding: 12px 20px; gap: 4px; border-bottom: 1px solid #edf1ed; }
+.invoice-delivery-history > strong { color: #20362b; font-size: 12px; font-weight: 600; }
+.invoice-delivery-history > small { font-size: 12px; line-height: 1.5; }
 .panel-heading h2 { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
 .panel-heading p { margin: 0; color: #78716c; font-size: 12px; }
 .job-info-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 16px 22px; padding: 18px 20px; border-bottom: 1px solid #edf1ed; }

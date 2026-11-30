@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+﻿import { useEffect, useState, type FormEvent } from 'react'
 import { apiRequest } from './api'
 import './MarketingSite.css'
 import ChatbotWidget from './ChatbotWidget'
@@ -101,8 +101,8 @@ function planFeatures(id: Plan, quotes: number, users: number): string[] {
   const volume = `Up to ${quotes.toLocaleString('en-KE')} new quotes a month`
   const people = users === 1 ? '1 user' : `Up to ${users} users`
   if (id === 'STARTER') return [volume, 'Branded quotes shared by one link', 'Customer approval and tracking', 'Invoices and payment records', people]
-  if (id === 'GROWTH') return ['Everything in Starter', volume, 'Jobs and milestones', 'Collect customer payments by M-Pesa', 'Business reports', people]
-  return ['Everything in Growth', volume, 'Team roles: owner, admin, member', 'Send quotes from your own email domain', people]
+  if (id === 'GROWTH') return ['Everything in Starter', volume, 'Jobs and milestones', 'Collect customer payments by M-Pesa', 'iQuote Market (post RFQs, receive proposals)', 'Business reports', people]
+  return ['Everything in Growth', volume, 'Team roles: owner, admin, member', 'Send quotes from your own email domain', 'iQuote Market + Procurement panel', people]
 }
 
 export default function MarketingSite({ initialScreen }: { initialScreen?: 'login' } = {}) {
@@ -299,7 +299,7 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
     return <div className="site-page">
       <header className="site-header">
         <a href="#top" className="site-brand" aria-label="iQuote home"><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></a>
-        <nav className="site-nav"><a href="#how">How it works</a><a href="#features">Features</a><a href="/market">Market <span className="market-nav-badge">Preview</span></a><a href="#plans">Plans</a></nav>
+        <nav className="site-nav"><a href="#how">How it works</a><a href="#features">Features</a><a href="/market">Marketplace</a><a href="#plans">Plans</a></nav>
         <div className="site-header-actions"><button className="site-login" onClick={() => { setScreen('login'); setError('') }}>Sign in</button><button className="site-cta site-cta-small" onClick={startSignup}>Start your trial <span>↗</span></button></div>
       </header>
       <main id="top">
@@ -307,7 +307,7 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
           <div className="hero-copy">
             <p className="site-kicker"><span className="kicker-rule" /> QUOTING, WITH ROOM TO GROW</p>
             <h1>Good work deserves a <em>clear</em> quote.</h1>
-            <p className="hero-lede">Create thoughtful quotes, share them in one link, and know exactly when a customer is ready to move forward.</p>
+            <p className="hero-lede">Quote for any kind of work — from school booklists to building projects. Send a link, track approval, and collect payment by M-Pesa.</p>
             <div className="hero-actions"><button className="site-cta" onClick={startSignup}>Create your workspace <span>↗</span></button><a className="hero-secondary" href="#how">See how it works <span>↓</span></a></div>
             <div className="hero-reassurance"><span className="reassurance-icon">✓</span><span>14-day free trial · no card needed · pay monthly by M-Pesa after</span></div>
           </div>
@@ -398,7 +398,13 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
                 <span>Consultants</span>
               </div>
               <i />
-              <span>Growing businesses</span>
+              <div className="persona-chip" style={{ padding: '4px 10px' }}>
+                <span>Bookshops &amp; Schools</span>
+              </div>
+              <i />
+              <div className="persona-chip" style={{ padding: '4px 10px' }}>
+                <span>Retail &amp; Supply</span>
+              </div>
             </div>
           </div>
         </section>
@@ -483,9 +489,9 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
             <p>Local currency support across 26 African markets, with more being added. Here are a few of the countries we support.</p>
             <div className="africa-payments">
               <span className="africa-payments-icon" aria-hidden="true">↗</span>
-              <div><strong>Mobile money integrations in progress</strong><p>We’re working to connect MTN MoMo, Airtel Money, and more providers, market by market.</p><div className="africa-provider-list"><span>MTN MoMo</span><span>Airtel Money</span><span>More networks</span></div></div>
+              <div><strong>M-Pesa customer collection is live for Kenyan businesses on the Growth plan.</strong><p>Collect invoice payments via M-Pesa STK Push. Send customers a payment prompt directly from their invoice. More mobile money networks coming across Africa.</p><div className="africa-provider-list"><span>M-Pesa</span><span>MTN MoMo</span><span>More networks</span></div></div>
             </div>
-            <small className="africa-availability-note">Payment availability depends on local provider support. Currency support does not mean mobile payments are live in every market.</small>
+            <small className="africa-availability-note">M-Pesa collection available in Kenya. More networks coming.</small>
           </div>
           <div className="africa-market-panel">
             <div className="africa-market-panel-heading"><span>SUPPORTED MARKETS</span><strong>26+ <small>across Africa</small></strong></div>
@@ -499,21 +505,21 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
               <p className="site-kicker"><span className="kicker-rule" /> A NEW WAY TO FIND WORK</p>
               <h2>Good work should<br /><em>find its way to you.</em></h2>
             </div>
-            <p className="market-intro-copy">iQuote Market is our next product direction: customers post what they need, and relevant businesses can be invited to send a proposal. Explore the idea behind iQuote Market, see how customers and providers could work together, and learn how vendor participation is planned.</p>
+            <p className="market-intro-copy">iQuote Market is live. Buyers post structured requests with line items, budget and deadline. Verified suppliers receive private invitations and submit proposals. The winning bid moves straight into your workspace as a quote.</p>
           </div>
           <div className="market-demo-layout">
             <article className="market-request-window" aria-label="Illustrative marketplace request">
-              <div className="market-window-bar"><div className="market-window-dots"><i /><i /><i /></div><span>iQuote Market <b>CONCEPT PREVIEW</b></span><span className="market-window-lock">Private invitations</span></div>
+              <div className="market-window-bar"><div className="market-window-dots"><i /><i /><i /></div><span>iQuote Market <b>LIVE</b></span><span className="market-window-lock">Private invitations</span></div>
               <div className="market-request-body">
                 <div className="market-request-label"><span>NEW OPPORTUNITY</span><span className="market-sample-tag">SAMPLE REQUEST</span></div>
                 <div className="market-request-title-row"><div><span className="market-category-pill">Branding &amp; print</span><h3>Branded launch kit</h3><p>A Nairobi wellness brand is preparing for a new studio opening.</p></div><div className="market-request-amount"><small>ESTIMATED BUDGET</small><b>KSh 120k–180k</b></div></div>
                 <div className="market-request-details"><div><small>WHAT THEY NEED</small><b>1,000 branded T-shirts<br />3 roll-up banners</b></div><div><small>DELIVERY AREA</small><b>Westlands, Nairobi</b></div><div><small>RESPONSE BY</small><b>28 November</b></div></div>
                 <div className="market-matched-row"><div className="market-avatar-stack"><span>ST</span><span>MK</span><span>+6</span></div><div><b>Invited businesses</b><small>Matched by service and delivery area</small></div><span className="market-invite-count">8 invited</span></div>
-                <div className="market-request-footer"><span>Illustrative flow · not a live request</span><button type="button" disabled>Preview opportunity <span>↗</span></button></div>
+                <div className="market-request-footer"><span>Example request · sign up to post or respond</span><button type="button" onClick={() => startSignup()}>Join the marketplace <span>↗</span></button></div>
               </div>
             </article>
             <aside className="market-side-note">
-              <div className="market-direction-chip"><span>↗</span> PLANNED PRODUCT DIRECTION</div>
+              <div className="market-direction-chip"><span>↗</span> LIVE MARKETPLACE</div>
               <h3>New work can flow into the tools you already use.</h3>
               <p>A selected proposal could become a regular quote in your iQuote workspace, keeping the customer, pricing, and next steps connected.</p>
               <div className="market-flow-list">
@@ -521,7 +527,7 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
                 <div><span>02</span><div><b>Relevant businesses are invited</b><small>Private invitations keep each proposal confidential.</small></div></div>
                 <div><span>03</span><div><b>Chosen proposal moves forward</b><small>Continue the conversation in the provider workspace.</small></div></div>
               </div>
-              <p className="market-status-note"><span /> Market is a concept preview. It is not available for customer or provider sign-up yet.</p><a className="market-explore-link" href="/market">Explore Market and how to join <span>↗</span></a>
+              <p className="market-status-note"><span /> iQuote Market is live. Sign up to post a request as a buyer or list your services as a verified supplier.</p><a className="market-explore-link" href="/market">Open iQuote Market <span>↗</span></a>
             </aside>
           </div>
         </section>
@@ -541,7 +547,7 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
   const back = () => { setError(''); setNotice(''); setStep((current) => Math.max(1, current - 1) as Step) }
   return <div className="onboarding-page"><header className="onboarding-header"><button className="site-brand" onClick={() => setScreen('landing')}><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></button><span>Already have an account? <button className="inline-action" onClick={() => { setScreen('login'); setError('') }}>Sign in</button></span></header><div className="onboarding-layout"><section className="onboarding-form-side">
     {step < 4 ? <div className="onboarding-form-wrap"><div className="step-progress" aria-label={`Step ${step} of 4`}>{labels.map((label, index) => <div key={label} className={step === index + 1 ? 'progress-item current' : step > index + 1 ? 'progress-item complete' : 'progress-item'}><span>{step > index + 1 ? '✓' : `0${index + 1}`}</span><small>{label}</small></div>)}</div>
-      {step === 1 && <><p className="site-kicker">STEP 01 · YOUR ACCOUNT</p><h1>Let’s get your<br />workspace started.</h1><p className="onboarding-copy">Create your sign-in. We’ll verify your email before setting up your business.</p><form onSubmit={requestCode} className="onboarding-form"><label>Full name<input required autoComplete="name" value={name} onChange={event => setName(event.target.value)} placeholder="e.g. Asha Njeri" /></label><label>Work email<input required type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} placeholder="you@yourbusiness.com" /></label><label>Password<input required type="password" autoComplete="new-password" minLength={8} value={password} onChange={event => setPassword(event.target.value)} placeholder="At least 8 characters" /></label>{error && <p className="onboarding-error">{error}</p>}<button className="site-cta onboarding-submit" disabled={busy}>{busy ? 'Sending code…' : 'Continue with email'} <span>↗</span></button><small className="terms-note">By continuing, you agree to iQuote’s terms and privacy policy.</small></form></>}
+      {step === 1 && <><p className="site-kicker">STEP 01 · YOUR ACCOUNT</p><h1>Let’s get your<br />workspace started.</h1><p className="onboarding-copy">Create your sign-in. We’ll verify your email before setting up your business.</p><form onSubmit={requestCode} className="onboarding-form"><label>Full name<input required autoComplete="name" value={name} onChange={event => setName(event.target.value)} placeholder="e.g. Asha Njeri" /></label><label>Work email<input required type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} placeholder="you@yourbusiness.com" /></label><label>Password<input required type="password" autoComplete="new-password" minLength={8} value={password} onChange={event => setPassword(event.target.value)} placeholder="At least 8 characters" /></label>{error && <p className="onboarding-error">{error}</p>}<button className="site-cta onboarding-submit" disabled={busy}>{busy ? 'Sending code…' : 'Continue with email'} <span>↗</span></button><small className="terms-note">By continuing, you agree to iQuote’s <a href="/terms" target="_blank" rel="noopener noreferrer">terms of service</a> and <a href="/privacy" target="_blank" rel="noopener noreferrer">privacy policy</a>.</small></form></>}
       {step === 2 && <><p className="site-kicker">STEP 02 · EMAIL VERIFICATION</p><h1>Check your<br />inbox.</h1><p className="onboarding-copy">We sent a six-digit code to <b>{email}</b>. Enter it below to keep going.</p>{notice && <p className="onboarding-notice">{notice}</p>}{localCode && <div className="simulation-code"><span>LOCAL PREVIEW CODE</span><b>{localCode}</b></div>}<form onSubmit={verifyCode} className="onboarding-form"><label>Six-digit code<input className="code-input" required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" value={code} onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" /></label>{error && <p className="onboarding-error">{error}</p>}<button className="site-cta onboarding-submit" disabled={busy}>{busy ? 'Verifying…' : 'Verify and continue'} <span>↗</span></button><button type="button" className="resend-code" disabled={busy} onClick={() => { setError(''); void requestCode(new Event('submit') as unknown as FormEvent<HTMLFormElement>) }}>Resend code</button></form><button className="back-link" onClick={back}>← Change email address</button></>}
       {step === 3 && <><p className="site-kicker">STEP 03 · YOUR BUSINESS</p><h1>Tell us about<br />your business.</h1><p className="onboarding-copy">Choose what you do. We’ll start your workspace with relevant service categories and quote templates. You can change everything later.</p><form onSubmit={event => { event.preventDefault(); setStep(4); setError('') }} className="onboarding-form"><label>Business name<input required autoComplete="organization" value={businessName} onChange={event => setBusinessName(event.target.value)} placeholder="e.g. North Studio" /></label><label>Business type<select required value={businessType} onChange={event => setBusinessType(event.target.value)}><option value="" disabled>Choose a business type</option>{industryTypes.map((option) => <option key={option.slug} value={option.name}>{option.name}</option>)}</select></label><div className="onboarding-two"><label>Country<select value={country} onChange={event => setCountry(event.target.value)}>{africanMarkets.map((market) => <option key={market.country}>{market.country}</option>)}<option>United Kingdom</option><option>United States</option><option>Other</option></select></label><label>Phone number <span className="optional-label">optional</span><input type="tel" autoComplete="tel" value={phone} onChange={event => setPhone(event.target.value)} placeholder="+254 700 000 000" /></label></div>{notice && <p className="onboarding-notice">{notice}</p>}<button className="site-cta onboarding-submit">Continue to plans <span>↗</span></button></form><button className="back-link" onClick={back}>← Back</button></>}
     </div> : <div className="onboarding-form-wrap completion-wrap"><div className="completion-check">✓</div><p className="site-kicker">YOUR TRIAL WORKSPACE IS READY</p><h1>Welcome to<br />{businessName}.</h1><p className="onboarding-copy">Your 14-day free trial is active, with Growth features included. You chose <b>{planCards.find(item => item.id === plan)?.name}</b> for after the trial. No payment details were collected.</p>{notice && <p className="onboarding-notice">{notice}</p>}<div className="completion-summary"><span>Business</span><b>{businessName}</b><span>Plan</span><b>{planCards.find(item => item.id === plan)?.name} · 14-day trial</b><span>Account</span><b>{email}</b></div><button className="site-cta onboarding-submit" onClick={() => window.location.reload()}>Open your workspace <span>↗</span></button></div>}
@@ -562,16 +568,16 @@ function MarketLanding() {
     <header className="site-header">
       <a href="/" className="site-brand" aria-label="iQuote home"><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></a>
       <nav className="site-nav" aria-label="Market navigation"><a href="/">Home</a><a href="#how-market">How it works</a><a href="#vendor-steps">Become a vendor</a></nav>
-      <div className="site-header-actions"><span className="market-preview-label">Concept preview</span><a className="site-cta site-cta-small" href="#vendor-steps">Vendor guide <span>↓</span></a></div>
+      <div className="site-header-actions"><a className="site-cta site-cta-small" href="#vendor-steps">Vendor guide <span>↓</span></a></div>
     </header>
     <main id="market-top">
       <section className="market-page-hero">
         <div className="market-page-copy">
-          <p className="site-kicker"><span className="kicker-rule" /> IQUOTE MARKET · PRODUCT PREVIEW</p>
+          <p className="site-kicker"><span className="kicker-rule" /> IQUOTE MARKET · LIVE NOW</p>
           <h1>Find work that fits <em>what you do.</em></h1>
-          <p>Market is being designed to help customers describe a real need and connect with relevant businesses. Providers can learn about opportunities, send a proposal, and continue in their iQuote workspace.</p>
+          <p>iQuote Market connects buyers who need work done with verified suppliers who can deliver. Post a request with your requirements, receive private proposals, and award the best bid — all in one workspace.</p>
           <div className="market-page-actions"><a className="site-cta" href="#how-market">See how it works <span>↓</span></a><a className="market-text-link" href="#vendor-steps">How to become a vendor <span>↗</span></a></div>
-          <div className="market-page-note"><span /> Market is not open for customer requests or vendor applications yet.</div>
+          <div className="market-page-note"><span /> Create a free iQuote account to access Market as a buyer or supplier.</div>
         </div>
         <div className="market-page-card">
           <div className="market-window-bar"><div className="market-window-dots"><i /><i /><i /></div><span>Opportunity preview</span><span className="market-sample-tag">SAMPLE</span></div>
@@ -586,7 +592,7 @@ function MarketLanding() {
         </div>
       </section>
       <section className="market-opportunity-board" id="opportunities">
-        <div className="market-board-heading"><div><p className="site-kicker">A SAMPLE MARKET FEED</p><h2>Different requests.<br /><em>Real work to explore.</em></h2><p>Illustrative RFQs, service requests, and project briefs show how opportunities could appear in Market.</p></div><div className="market-feed-status"><span /> SAMPLE DATA ONLY<br /><small>No live buyer requests</small></div></div>
+        <div className="market-board-heading"><div><p className="site-kicker">SAMPLE OPPORTUNITIES</p><h2>Different requests.<br /><em>Real work to explore.</em></h2><p>Illustrative RFQs, service requests, and project briefs show how opportunities could appear in Market.</p></div><div className="market-feed-status"><span /> EXAMPLE REQUESTS<br /><small>Sign up to see live opportunities</small></div></div>
         <div className="market-type-filters" role="group" aria-label="Filter sample opportunities">{opportunityTypes.map(type => <button key={type} type="button" className={selectedOpportunityType === type ? 'active' : ''} onClick={() => setSelectedOpportunityType(type)}>{type === 'ALL' ? 'All requests' : type}</button>)}</div>
         <div className="market-opportunity-grid">{visibleOpportunities.map(item => <article className="market-opportunity-card" key={item.id}>
           <div className={`market-opportunity-art market-art-${item.art}`} aria-hidden="true">
@@ -619,11 +625,11 @@ function MarketLanding() {
           <article><span>03</span><h3>Review private invitations</h3><p>See the request scope and deadline before deciding whether to respond.</p></article>
           <article><span>04</span><h3>Send a clear proposal</h3><p>Share your price, timing, and approach. If selected, continue with the customer through iQuote.</p></article>
         </div>
-        <div className="market-vendor-callout"><div><span className="market-direction-chip"><span>iQ</span> PILOT ACCESS IS PLANNED</span><h3>Vendor applications are not open yet.</h3><p>We’re validating the first categories and invite model. No application is submitted from this preview; the steps above show the direction under consideration.</p></div><a className="market-back-link" href="/">Back to iQuote <span>↗</span></a></div>
+        <div className="market-vendor-callout"><div><span className="market-direction-chip"><span>iQ</span> JOIN AS A SUPPLIER</span><h3>Create your supplier profile today.</h3><p>Add your service categories and coverage area, and start receiving invitations to submit proposals. Sign up for a free iQuote account to get started.</p></div><a className="market-back-link" href="/">Create a supplier account <span>↗</span></a></div>
       </section>
       <section className="market-customer-steps" id="customer-steps"><div><p className="site-kicker">FOR CUSTOMERS</p><h2>From a request to a confident choice.</h2></div><div className="market-customer-flow"><div><span>01</span><b>Post the essentials</b><small>Scope, location, budget guide, and deadline.</small></div><div><span>02</span><b>Compare proposals</b><small>Invited businesses respond privately.</small></div><div><span>03</span><b>Choose who to work with</b><small>Continue into a quote and delivery workflow.</small></div></div></section>
     </main>
-    <footer className="site-footer"><a href="/" className="site-brand"><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></a><span>iQuote Market · Concept preview</span><a href="/">Return to iQuote</a></footer>
+    <footer className="site-footer"><a href="/" className="site-brand"><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></a><span>iQuote Market</span><a href="/">Return to iQuote</a></footer>
   </div>
 }
 

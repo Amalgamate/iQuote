@@ -2,7 +2,7 @@
   "id": "/",
   "name": "iQuote — Business workspace",
   "short_name": "iQuote",
-  "description": "Create, share, and track business quotations.",
+  "description": "Quote, invoice, collect M-Pesa payments and find work — Africa's business workspace.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
