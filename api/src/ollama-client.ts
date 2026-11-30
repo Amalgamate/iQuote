@@ -29,13 +29,19 @@ export async function callOllamaTool<T>(options: {
   toolName: string
 }): Promise<{ result: T; rawResponse: OllamaChatResponse; tokensUsed: number | null }> {
   const baseUrl = (process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434').replace(/\/$/, '')
+  // The shared trendscore AI gateway requires a per-app bearer key. A direct
+  // Ollama instance does not, so the header is only sent when a key is set.
+  const apiKey = process.env.OLLAMA_API_KEY?.trim()
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 90_000)
   let response: Response
   try {
     response = await fetch(`${baseUrl}/api/chat`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+      },
       signal: controller.signal,
       body: JSON.stringify({
         model: options.model,
@@ -60,6 +66,12 @@ export async function callOllamaTool<T>(options: {
 
   if (response.status === 404) {
     throw new OllamaClientError(`The Ollama model “${options.model}” is not installed. Pull the model and try again.`, 'MODEL_NOT_FOUND')
+  }
+  if (response.status === 401 || response.status === 403) {
+    throw new OllamaClientError(
+      'The AI service rejected this app’s access key. Check OLLAMA_API_KEY for this workspace.',
+      'REQUEST_FAILED',
+    )
   }
   if (!response.ok) {
     const detail = await response.text().catch(() => '')
