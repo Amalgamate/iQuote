@@ -1,0 +1,31 @@
+{
+  "id": "FEAT-001",
+  "type": "feat",
+  "description": "Backend: Add BookshopEnquiry Prisma model, write migration SQL, run migrate deploy + generate, then add three public Express endpoints (GET /api/public/marketplace/suppliers, GET /api/public/marketplace/suppliers/:orgId, POST /api/public/bookshop-enquiry) in api/src/index.ts, plus vitest tests for all three. Independent of FEAT-002 and FEAT-003.",
+  "status": "pending",
+  "steps": [
+    "Read api/prisma/schema.prisma and api/src/index.ts in full before writing anything.",
+    "Append the BookshopEnquiry model to api/prisma/schema.prisma exactly as specified: fields id (cuid), bookshopOrgId String, reference String @unique, parentName String, phone String, schoolName String, grade String, location String, instructions String?, attachmentUrl String?, status String @default('NEW'), createdAt DateTime @default(now()), updatedAt DateTime @updatedAt. Indexes: @@index([bookshopOrgId, createdAt]), @@index([status, createdAt]).",
+    "Create the directory api/prisma/migrations/20261205050000_bookshop_enquiry/ and write migration.sql with the matching CREATE TABLE SQL: CREATE TABLE IF NOT EXISTS 'BookshopEnquiry' with all columns, then CREATE UNIQUE INDEX on reference, CREATE INDEX on (bookshopOrgId, createdAt), CREATE INDEX on (status, createdAt). Use double-quoted identifiers matching Prisma's PostgreSQL output style.",
+    "From the api/ directory run: npx prisma migrate deploy && npx prisma generate. Confirm exit 0.",
+    "In api/src/index.ts, insert three route handlers immediately after the app.get('/api/public/plans', ...) block (after line ~2365):\n\n  GET /api/public/marketplace/suppliers: accept query params category?, location?, page=1, limit=20 (cap limit at 50). Query prisma.marketplaceProfile where verificationStatus='VERIFIED' AND role IN ['SUPPLIER','BOTH'], optionally filtering by serviceCategories JSON contains category or coverageAreas JSON contains location. Join with organisation (select name, logoUrl, businessType, country). Return { suppliers: [...], total, page, pages }. NEVER include contactEmail or contactPhone.\n\n  GET /api/public/marketplace/suppliers/:orgId: find MarketplaceProfile where organisationId=orgId AND verificationStatus='VERIFIED'. 404 if missing. Also fetch organisation's ServiceItems where active=true. Return profile fields (orgId, displayName, businessType, country, logoUrl, description, serviceCategories, coverageAreas, verifiedAt, website) plus items array (name, category, unit, defaultPrice, description, imageUrl, gradeLevel, publisher). NEVER include contactEmail, contactPhone, or costPrice.\n\n  POST /api/public/bookshop-enquiry: validate body fields parentName, phone, schoolName, grade, location, bookshopOrgId (all required strings, non-empty). Verify bookshopOrgId maps to a VERIFIED SUPPLIER/BOTH profile (404 otherwise). Rate-limit: count BookshopEnquiry records with same phone in last 24h; if >10 return 429. Generate reference BQ-YYYYMMDD-XXXX where YYYYMMDD is today and XXXX is 4 random uppercase alphanumeric chars. Create BookshopEnquiry record. Find org owner userId, create Notification with type='BOOKSHOP_ENQUIRY', title='New booklist request', body=`New booklist request from ${parentName} for ${schoolName}`, metadata={reference}. Return { reference, message: `Your request has been received. Reference: ${reference}. The bookshop will contact you within 24 hours.` }.\n\n  All three handlers use publicRateLimit middleware (already defined).",
+    "Create api/tests/marketplace-public-endpoints.test.ts following the pattern in api/tests/marketplace-profile.test.ts (import { app, prisma } from '../src/index.js', use supertest, vitest describe/it/expect, TEST_DB guard, seed helpers that create org+profile+user and clean up in afterAll). Tests to cover:\n  - GET suppliers: returns empty array when no verified profiles exist; returns profile when VERIFIED SUPPLIER exists; filters by category query param; does not include contactEmail/contactPhone in response.\n  - GET suppliers/:orgId: 404 for unknown orgId; 404 for unverified profile; returns profile + serviceItems for verified supplier; serviceItems do not include costPrice.\n  - POST bookshop-enquiry: 400 for missing required fields; 404 for non-existent bookshopOrgId; 201 with reference matching BQ-\\d{8}-[A-Z0-9]{4} on success; 429 when >10 enquiries from same phone in 24h (seed 10 existing records first)."
+  ],
+  "acceptance_criteria": [
+    "cd api && npx tsc --noEmit exits 0",
+    "cd api && npx vitest run --reporter=dot passes all tests",
+    "GET /api/public/marketplace/suppliers returns { suppliers, total, page, pages } with no contactEmail or contactPhone fields",
+    "GET /api/public/marketplace/suppliers/:orgId returns 404 for unverified profiles",
+    "POST /api/public/bookshop-enquiry creates a BookshopEnquiry record and returns a reference matching BQ-YYYYMMDD-XXXX",
+    "POST /api/public/bookshop-enquiry returns 429 when the same phone has >10 enquiries in 24h",
+    "api/prisma/schema.prisma contains the BookshopEnquiry model",
+    "api/node_modules/.prisma/client/index.d.ts contains BookshopEnquiry type (from prisma generate)"
+  ],
+  "verification": [
+    "cd api && npx prisma generate",
+    "cd api && npx tsc --noEmit",
+    "cd api && npx vitest run --reporter=dot"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}

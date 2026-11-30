@@ -1,0 +1,7 @@
+{
+  "task_id": "task-marketplace-website",
+  "task_description": "Build the marketplace-first public website for iQuote. Adds BookshopEnquiry DB model + 3 public API endpoints, 5 new frontend page components (MarketplaceHome, MarketplaceCategoryPage, BookshopLanding, BooklistEnquiryForm, SupplierPublicProfile), new Marketplace.css, and updates App.tsx routing — all without react-router and without touching any workspace panels or authenticated flows.",
+  "status": "pending",
+  "feature_order": ["FEAT-001", "FEAT-002", "FEAT-003"],
+  "blocked_reason": null
+}

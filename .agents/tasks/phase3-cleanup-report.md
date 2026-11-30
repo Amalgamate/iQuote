@@ -55,4 +55,4 @@ After changes: 265 tests, 0 failures.
 feat: phases 2.7, 2.8, 5 + fix phase 3 procurement bugs — delivery tracking, disputes, price lists, variants, API keys, PWA push, restocking
 ```
 
-(Hash to be updated after commit)
+Hash: `c51fa80`

@@ -1,0 +1,55 @@
+FEAT-002 completed.
+
+Files created:
+  web/src/Marketplace.css         — Full marketplace CSS using MarketingSite.css tokens.
+                                    Defines all required classes: .mp-nav, .mp-nav-brand,
+                                    .mp-nav-search, .mp-nav-links, .mp-nav-signin,
+                                    .mp-hero, .mp-search-box, .mp-search-tags, .mp-search-tag,
+                                    .mp-section, .mp-section-header, .mp-section-title, .mp-section-link,
+                                    .category-grid, .category-card, .category-icon, .category-name, .category-count,
+                                    .supplier-grid, .supplier-card, .supplier-card-logo, .supplier-card-name,
+                                    .supplier-card-type, .supplier-card-location, .supplier-card-actions,
+                                    .verified-badge, .demo-badge,
+                                    .mp-btn, .mp-btn-primary, .mp-btn-outline, .mp-btn-whatsapp, .mp-btn-sm,
+                                    .how-it-works, .how-steps, .how-step, .how-step-num,
+                                    .profile-page, .profile-layout, .profile-header, .profile-logo, .profile-actions,
+                                    .product-list, .product-category, .product-category-name,
+                                    .product-item, .product-item-name, .product-item-price,
+                                    .enquiry-page, .enquiry-form, .enquiry-confirmation, .enquiry-ref,
+                                    .mp-footer, .mp-footer-inner, .mp-footer-brand.
+                                    Mobile-first. Breakpoints at 640px and 1024px.
+
+  web/src/MarketplaceHome.tsx     — Marketplace home page. Fetches suppliers; shows [Example]
+                                    demo cards (clearly labelled, not presented as real) when
+                                    suppliers.length === 0. All navigation via window.location
+                                    or anchor href. No react-router.
+
+  web/src/MarketplaceCategoryPage.tsx — Category listing page. Reads slug from
+                                    window.location.pathname. Fetches suppliers by category.
+                                    Pagination. Empty state. No react-router.
+
+  web/src/BookshopLanding.tsx     — Bookshop directory page. Hero CTA → /marketplace/bookshops/request.
+                                    4-step explainer. Supplier cards with 'Request quote' buttons.
+                                    No react-router.
+
+  web/src/BooklistEnquiryForm.tsx — Booklist enquiry form. Pre-selects shop from ?shop= param.
+                                    Fetches bookshop list. Kenyan grade select. POST to
+                                    /api/public/bookshop-enquiry. Loading/success/error states.
+                                    Success shows reference number and WhatsApp share link.
+                                    No react-router.
+
+  web/src/SupplierPublicProfile.tsx — Public supplier profile. Reads orgId from pathname regex.
+                                    Fetches /api/public/marketplace/suppliers/:orgId.
+                                    404/error/loading/ready states. Products grouped by category.
+                                    'Submit your booklist' button for bookshop/stationery suppliers.
+                                    No WhatsApp button. No react-router.
+
+Files modified:
+  web/src/App.tsx                 — Added imports for all 5 new components. Added route guards
+                                    (regex/string pathname matching) that return the correct
+                                    component for /marketplace, /marketplace/bookshops,
+                                    /marketplace/bookshops/request, /marketplace/:category,
+                                    and /suppliers/:orgId. All routes are public (no auth check).
+
+Verification:
+  cd web && npx tsc --noEmit      → exit 0 (no errors)

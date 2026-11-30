@@ -1,0 +1,18 @@
+FEAT-001 completed.
+
+What was done:
+1. BookshopEnquiry Prisma model appended to api/prisma/schema.prisma with all required fields and indexes.
+2. Migration SQL created at api/prisma/migrations/20261205050000_bookshop_enquiry/migration.sql using double-quoted PostgreSQL identifiers, CREATE TABLE IF NOT EXISTS, unique index on reference, and two composite indexes.
+3. `npx prisma migrate deploy` — exit 0 (62 migrations, none pending).
+4. `npx prisma generate` — exit 0, Prisma Client v5.22.0 regenerated with BookshopEnquiry type.
+5. Three route handlers inserted into api/src/index.ts after the /api/public/plans block:
+   - GET /api/public/marketplace/suppliers (pagination, category/location filter, no contactEmail/Phone)
+   - GET /api/public/marketplace/suppliers/:orgId (404 for unverified, serviceItems without costPrice)
+   - POST /api/public/bookshop-enquiry (validation, 429 rate-limit, BQ-YYYYMMDD-XXXX reference, Notification creation)
+6. Test file api/tests/marketplace-public-endpoints.test.ts created covering all required scenarios.
+
+Verification results:
+- npx tsc --noEmit: exit 0
+- npx vitest run --reporter=dot: 280 tests passed across 27 test files, exit 0
+
+Committed as: feat: add BookshopEnquiry model and public marketplace endpoints (FEAT-001)

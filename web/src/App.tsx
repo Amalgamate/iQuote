@@ -22,15 +22,24 @@ type User = {
 }
 
 function App() {
-  const publicMatch = window.location.pathname.match(/^\/quote\/([^/]+)\/?$/)
-  const publicJobMatch = window.location.pathname.match(/^\/job-progress\/([^/]+)\/?$/)
-  const supplierProfileMatch = window.location.pathname.match(/^\/suppliers\/([^/]+)/)
-  const isMarketplaceBookshopsRequest = window.location.pathname === '/marketplace/bookshops/request'
-  const isMarketplaceBookshops = window.location.pathname === '/marketplace/bookshops'
-  const isMarketplaceCategory = /^\/marketplace\/[^/]+/.test(window.location.pathname) &&
-    window.location.pathname !== '/marketplace/bookshops' &&
-    window.location.pathname !== '/marketplace/bookshops/request'
-  const isMarketplace = window.location.pathname === '/marketplace'
+  const pathname = window.location.pathname
+
+  // Redirect /market to /marketplace (fires before any render)
+  if (pathname === '/market') { window.location.replace('/marketplace'); return null }
+
+  const publicMatch = pathname.match(/^\/quote\/([^/]+)\/?$/)
+  const publicJobMatch = pathname.match(/^\/job-progress\/([^/]+)\/?$/)
+
+  // Public routes that render regardless of auth state
+  const mpBooklistRequest = pathname === '/marketplace/bookshops/request'
+  const mpBookshops       = pathname === '/marketplace/bookshops'
+  const supplierProfile   = /^\/suppliers\/([^/]+)\/?$/.test(pathname)
+
+  // Routes that render only when user is NOT authenticated (checked after loading)
+  const mpMarketplace = pathname === '/marketplace'
+  const mpCategory    = /^\/marketplace\/([^/]+)\/?$/.test(pathname)
+  const isBusinessPage = pathname === '/business'
+
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
   const [adminMfaLogin, setAdminMfaLogin] = useState(false)
@@ -102,12 +111,10 @@ function App() {
     return <PublicJobProgress token={decodeURIComponent(publicJobMatch[1])} />
   }
 
-  // Public marketplace routes — no auth required
-  if (supplierProfileMatch) return <SupplierPublicProfile />
-  if (isMarketplaceBookshopsRequest) return <BooklistEnquiryForm />
-  if (isMarketplaceBookshops) return <BookshopLanding />
-  if (isMarketplaceCategory) return <MarketplaceCategoryPage />
-  if (isMarketplace) return <MarketplaceHome />
+  // Always-public routes — render before auth check
+  if (mpBooklistRequest) return <BooklistEnquiryForm />
+  if (mpBookshops) return <BookshopLanding />
+  if (supplierProfile) return <SupplierPublicProfile />
 
   if (loading) {
     return (
@@ -117,7 +124,11 @@ function App() {
     )
   }
 
-  if (!user) return <MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} />
+  if (!user) {
+    if (pathname === '/' || mpMarketplace || mpCategory) return <MarketplaceHome />
+    if (isBusinessPage) return <MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} />
+    return <MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} />
+  }
 
   if (user.role === 'SUPERADMIN') {
     return <SuperadminDashboard user={user} onLogout={handleLogout} />

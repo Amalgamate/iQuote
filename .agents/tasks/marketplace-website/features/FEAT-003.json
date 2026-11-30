@@ -1,0 +1,39 @@
+{
+  "id": "FEAT-003",
+  "type": "feat",
+  "description": "App.tsx routing update and Git commits. Adds the 5 new page components to App.tsx using existing pathname-matching pattern (no react-router). Changes unauthenticated / to render MarketplaceHome. Adds /business route for MarketingSite. Commits enrichment fixes then marketplace transformation. Depends on FEAT-001 and FEAT-002 being complete.",
+  "status": "pending",
+  "steps": [
+    "Read web/src/App.tsx in full before making any edits.",
+    "Add import statements at the top of web/src/App.tsx (after the existing imports):\n  import MarketplaceHome from './MarketplaceHome'\n  import MarketplaceCategoryPage from './MarketplaceCategoryPage'\n  import BookshopLanding from './BookshopLanding'\n  import BooklistEnquiryForm from './BooklistEnquiryForm'\n  import SupplierPublicProfile from './SupplierPublicProfile'",
+    "In the App() function body, add pathname variable and route flags immediately after the existing publicMatch and publicJobMatch lines:\n  const pathname = window.location.pathname\n\n  // Redirect /market to /marketplace (fires before any render)\n  if (pathname === '/market') { window.location.replace('/marketplace'); return null }\n\n  // Public routes that render regardless of auth state\n  const mpBooklistRequest = pathname === '/marketplace/bookshops/request'\n  const mpBookshops       = pathname === '/marketplace/bookshops'\n  const supplierProfile   = /^\\/suppliers\\/([^/]+)\\/?$/.test(pathname)\n\n  // Routes that render only when user is NOT authenticated (checked after loading)\n  const mpMarketplace = pathname === '/marketplace'\n  const mpCategory    = /^\\/marketplace\\/([^/]+)\\/?$/.test(pathname)\n  const isBusinessPage = pathname === '/business'",
+    "Add early-return renders for always-public routes (before the loading check and before the user check). Insert after the existing publicJobMatch early return:\n  if (mpBooklistRequest) return <BooklistEnquiryForm />\n  if (mpBookshops) return <BookshopLanding />\n  if (supplierProfile) return <SupplierPublicProfile />",
+    "In the existing `if (!user)` block that currently returns `<MarketingSite initialScreen={...} />`, expand it to:\n  if (!user) {\n    if (mpMarketplace || mpCategory || pathname === '/') return <MarketplaceHome />\n    if (isBusinessPage) return <MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} />\n    return <MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} />\n  }\n  This keeps MarketingSite as the fallback for /login, /signup, and anything else not matched, while routing / to MarketplaceHome for unauthenticated users.",
+    "Verify web/src/App.tsx compiles: cd web && npx tsc --noEmit. Fix any type errors before proceeding.",
+    "Run final full verification:\n  cd api && npx tsc --noEmit\n  cd api && npx vitest run --reporter=dot\n  cd web && npx tsc --noEmit",
+    "Stage and commit enrichment fixes already in working tree:\n  git -C \"c:\\Amalgamate\\Projects\\Trends CORE Apps\\iQuote\" add web/index.html web/public/manifest.webmanifest web/public/offline.html web/src/MarketingSite.tsx web/src/Workspace.css web/src/main.tsx\n  git -C \"c:\\Amalgamate\\Projects\\Trends CORE Apps\\iQuote\" add -A -- \"*.css\" \"*.md\" \"*.json\" 2>$null; $true\n  git -C \"c:\\Amalgamate\\Projects\\Trends CORE Apps\\iQuote\" commit -m \"feat: web content enrichment — marketplace live copy, M-Pesa, SEO, PWA, offline brand fixes\"\n  (If any of those files have no changes, the add will simply be a no-op; the commit will still succeed for files that do have changes.)",
+    "Stage and commit the full marketplace transformation:\n  git -C \"c:\\Amalgamate\\Projects\\Trends CORE Apps\\iQuote\" add -A\n  git -C \"c:\\Amalgamate\\Projects\\Trends CORE Apps\\iQuote\" commit -m \"feat: marketplace-first website — public marketplace, bookshop pilot, supplier profiles, booklist enquiry\"",
+    "Set FEAT-003 status to 'completed' in this file and record the two commit SHAs in findings."
+  ],
+  "acceptance_criteria": [
+    "cd web && npx tsc --noEmit exits 0",
+    "cd api && npx tsc --noEmit exits 0",
+    "cd api && npx vitest run --reporter=dot passes all tests",
+    "window.location.pathname === '/' with no auth renders MarketplaceHome (unauthenticated path)",
+    "window.location.pathname === '/' with auth still reaches QuoteWorkspace (authenticated path unchanged)",
+    "window.location.pathname === '/marketplace/bookshops/request' renders BooklistEnquiryForm regardless of auth",
+    "window.location.pathname === '/marketplace/bookshops' renders BookshopLanding regardless of auth",
+    "window.location.pathname matching /\\/suppliers\\/[^/]+/ renders SupplierPublicProfile regardless of auth",
+    "window.location.pathname === '/market' triggers window.location.replace('/marketplace') redirect",
+    "window.location.pathname === '/business' renders MarketingSite for unauthenticated users",
+    "git log shows two new commits with the specified messages"
+  ],
+  "verification": [
+    "cd api && npx tsc --noEmit",
+    "cd api && npx vitest run --reporter=dot",
+    "cd web && npx tsc --noEmit",
+    "git -C \"c:\\Amalgamate\\Projects\\Trends CORE Apps\\iQuote\" log --oneline -3"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}

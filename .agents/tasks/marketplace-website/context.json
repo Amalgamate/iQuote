@@ -1,0 +1,24 @@
+{
+  "project_type": "TypeScript monorepo: Express/Prisma API (api/) + Vite/React SPA (web/)",
+  "language": "TypeScript",
+  "build_system": "api: tsc (build), tsx (dev watch). web: Vite (vite build / vite dev). No workspace-level build script — run commands from api/ or web/ subdirectory.",
+  "test_framework": "api: vitest (run with `npx vitest run` from api/). web: no unit test suite — verification is `npx tsc --noEmit` from web/.",
+  "build_command": "api: cd api && npx tsc --noEmit. web: cd web && npx tsc --noEmit",
+  "test_command": "cd api && npx vitest run --reporter=dot",
+  "verification_instructions": "1. cd api && npx tsc --noEmit — must exit 0. 2. cd api && npx vitest run --reporter=dot — all tests pass. 3. cd web && npx tsc --noEmit — must exit 0.",
+  "snapshot_or_generated_files": "api/node_modules/.prisma/client/ — regenerate with `cd api && npx prisma generate` after any schema change.",
+  "environment_constraints": "DATABASE_URL env var required for tests that hit Postgres (they guard with `const TEST_DB = Boolean(process.env.DATABASE_URL)` and skip if absent). Do not restart any dev server. All paths in git commands must be quoted because the workspace root contains spaces.",
+  "contribution_requirements": "Do NOT modify QuoteWorkspace.tsx, SuperadminDashboard.tsx, or any workspace panels. Authenticated users hitting / must still reach their workspace. No react-router — all navigation via window.location. Never expose contactEmail or contactPhone in public endpoints. Empty states must be honest — no fake data presented as real.",
+  "key_patterns": "App.tsx routing: regex/string matching on window.location.pathname, conditional returns. No react-router. Public API endpoints use publicRateLimit middleware (defined ~line 103 of index.ts). New public endpoints inserted after /api/public/plans block (~line 2365 of index.ts). API tests use supertest + vitest + prisma seed helpers; guard with TEST_DB boolean. CSS: brand tokens defined in MarketingSite.css (:root/.site-page) — primary #176b4b, canvas #fbfcfa, ink #14241f, muted #64736e, line #e7ece8. DESIGN.md tokens (green theme): primary #176b4b, light #f0f9f4, text #0f172a. Import MarketingSite.css or reuse its tokens rather than duplicating.",
+  "relevant_files": [
+    "web/src/App.tsx",
+    "web/src/MarketingSite.tsx",
+    "web/src/MarketingSite.css",
+    "web/src/SuppliersPanel.tsx",
+    "api/src/index.ts",
+    "api/prisma/schema.prisma",
+    "api/tests/marketplace-profile.test.ts",
+    "DESIGN.md"
+  ],
+  "directory_structure": "api/src/index.ts — single-file Express server (~9000+ lines). api/prisma/schema.prisma — all DB models. api/prisma/migrations/ — timestamped SQL migration dirs. api/tests/ — vitest test files using supertest + real Prisma. web/src/ — React SPA components. web/src/App.tsx — root router (regex pathname matching). web/src/MarketingSite.tsx — existing public landing/login/signup. web/src/Marketplace.css (to be created) — marketplace page styles. .agents/tasks/ — plan + FEAT artifact files (never committed)."
+}
