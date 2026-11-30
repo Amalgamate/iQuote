@@ -2,7 +2,7 @@
   "id": "FEAT-005",
   "type": "feat",
   "description": "Create three new React components (ProposalForm.tsx, ProposalComparison.tsx, PurchaseOrdersPanel.tsx), extend SupplierInbox.tsx and RFQPanel.tsx, add new test cases to rfq.test.ts covering proposal privacy, award flow, PO sequence, and buyer isolation. Final commit follows. This FEAT depends on FEAT-002/003/004 (API endpoints must exist for the components and tests to call).",
-  "status": "pending",
+  "status": "completed",
   "steps": [
     "Read web/src/SupplierInbox.tsx and web/src/RFQPanel.tsx in full before writing any code. Read web/src/api.ts to confirm the apiRequest and formatMoney signatures.",
 
@@ -35,5 +35,5 @@
     "cd api && npm test"
   ],
   "blocked_reason": null,
-  "findings": ""
+  "findings": "All 4 new tests pass (13 total in rfq.test.ts: 9 existing + 4 new). Full suite: 23 test files, 226 tests, 0 failures. TypeScript: cd web && npx tsc -b exits 0 — no errors in ProposalForm.tsx, ProposalComparison.tsx, PurchaseOrdersPanel.tsx, SupplierInbox.tsx, RFQPanel.tsx, or QuoteWorkspace.tsx. Test 1 (proposal privacy): supplierB receives 404 accessing supplierA invitation proposal. Test 2 (award flow): awarded[0].contactEmail is a non-null string, proposal statuses update to AWARDED/REJECTED, audit entry RFQ_AWARDED created. Test 3 (PO sequence): poNumber matches /^PO-\\d{4}-\\d{4}$/, second PO has incremented sequence. Test 4 (buyer isolation): buyerQ list excludes buyerA POs, direct GET returns 404."
 }
