@@ -1,0 +1,33 @@
+{
+  "id": "FEAT-001",
+  "type": "feat",
+  "description": "Wholesale Price Lists and Tiered Pricing (item 5.1). Add PriceList model, Quote.priceListId FK, four CRUD endpoints, discount application in POST/PUT /api/quotes, PriceListsPanel React component, price-list dropdown in quote editor, and plan entitlement flag. Depends on nothing else in Phase 5.",
+  "status": "in_progress",
+  "steps": [
+    "1. In api/src/plans.ts: add `priceLists: boolean` to the Entitlements type. Set false on STARTER, true on GROWTH and TEAM.",
+    "2. In api/prisma/schema.prisma: append the PriceList model exactly as specified in the Phase 5 plan. Add `priceLists PriceList[]` to Organisation. Add `priceListId String?` and `priceList PriceList? @relation(fields: [priceListId], references: [id])` to Quote.",
+    "3. Create api/prisma/migrations/20261205000000_price_lists/migration.sql with the CREATE TABLE and ALTER TABLE statements needed. Apply with: cd api && npx prisma migrate deploy. Then run: cd api && npx prisma generate.",
+    "4. In api/src/index.ts, add GET /api/price-lists, POST /api/price-lists (GROWTH gate), PUT /api/price-lists/:id, DELETE /api/price-lists/:id (409 guard if any non-DRAFT quote references it). Follow the requireAuth + getRequestUser + getOrganisationId pattern.",
+    "5. In api/src/index.ts, modify POST /api/quotes and PUT /api/quotes/:id to accept optional priceListId. When provided, fetch PriceList, apply discount (PERCENT: multiply each line unitPrice by (1 - discountValue/100); FIXED: subtract discountValue from each unitPrice, floor at 0), store the discounted values in QuoteLine rows, and persist priceListId on the Quote.",
+    "6. Create web/src/PriceListsPanel.tsx: list table (name, currency, discountType, discountValue, active) + Create/Edit/Delete actions + modal form. If priceLists entitlement is false, render an upgrade prompt card instead. Use the same fetch-and-setState pattern as SuppliersPanel.tsx.",
+    "7. In web/src/QuoteWorkspace.tsx: add 'price-lists' to the Page type union. Import PriceListsPanel. Add a nav button in the Workspace sidebar group after Catalogue (glyph ⊟, label 'Price Lists'), rendered null when STARTER. Render <PriceListsPanel> when page === 'price-lists'. Add an 'Apply price list' select dropdown in the quote editor line-items area, populated via GET /api/price-lists; on change call PUT /api/quotes/:id with priceListId.",
+    "8. Create api/tests/phase-5-pricelists.test.ts following the rfq.test.ts pattern. Tests: (a) create PERCENT price list, create quote with it, verify line prices are discounted; (b) create FIXED price list, verify same; (c) attempt DELETE while list is on an APPROVED quote — expect 409."
+  ],
+  "acceptance_criteria": [
+    "GET /api/price-lists returns 200 with the org's price lists",
+    "POST /api/price-lists returns 403 for STARTER plan tenants and 201 for GROWTH+",
+    "POST /api/quotes with priceListId applies PERCENT discount: a line with unitPrice=100 and discountValue=10 saves as 90",
+    "POST /api/quotes with priceListId applies FIXED discount: unitPrice=100, discountValue=15 saves as 85",
+    "DELETE /api/price-lists/:id returns 409 when any active (non-DRAFT) quote references it",
+    "cd web && npm run build completes without TypeScript errors",
+    "cd api && npx vitest run tests/phase-5-pricelists.test.ts passes all tests"
+  ],
+  "verification": [
+    "cd api && npx prisma validate",
+    "cd api && npm run build",
+    "cd api && npx vitest run tests/phase-5-pricelists.test.ts",
+    "cd web && npm run build"
+  ],
+  "blocked_reason": null,
+  "findings": "Price-list workflows and pre-discount minimum-order validation are implemented. The focused integration coverage is present in api/tests/phase-5-features.test.ts but is skipped until the Phase 5 migrations are safely applied to a test database."
+}

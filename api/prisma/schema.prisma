@@ -2,6 +2,93 @@ generator client {
   provider = "prisma-client-js"
 }
 
+model PriceList {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  name           String
+  description    String?
+  currency       String       @default("KES")
+  discountType   String
+  discountValue  Decimal      @db.Decimal(14, 2)
+  minOrderValue  Decimal?     @db.Decimal(14, 2)
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  quotes         Quote[]
+
+  @@unique([organisationId, name])
+  @@index([organisationId, active])
+}
+
+model ProductVariant {
+  id            String      @id @default(cuid())
+  serviceItemId String
+  serviceItem   ServiceItem @relation(fields: [serviceItemId], references: [id], onDelete: Cascade)
+  name          String
+  sku           String?
+  defaultPrice  Decimal     @db.Decimal(14, 2)
+  attributes    Json        @default("{}")
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@unique([serviceItemId, name])
+  @@index([serviceItemId])
+}
+
+model ApiKey {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  name           String
+  keyHash        String       @unique
+  prefix         String
+  scopes         Json
+  lastUsedAt     DateTime?
+  expiresAt      DateTime?
+  revokedAt      DateTime?
+  createdAt      DateTime     @default(now())
+
+  @@index([organisationId, revokedAt])
+}
+
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint  String   @unique @db.Text
+  p256dh    String   @db.Text
+  auth      String   @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model RestockingSchedule {
+  id                 String        @id @default(cuid())
+  organisationId     String
+  organisation       Organisation  @relation("RestockingOwner", fields: [organisationId], references: [id], onDelete: Cascade)
+  name               String
+  supplierId         String?
+  supplier           Supplier?     @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  supplierOrgId      String?
+  supplierOrganisation Organisation? @relation("RestockingTarget", fields: [supplierOrgId], references: [id], onDelete: SetNull)
+  frequency          String
+  nextRunAt          DateTime
+  lastRunAt          DateTime?
+  lineItems          Json
+  currency           String        @default("KES")
+  deliveryAddress    String?
+  notes              String?
+  active             Boolean       @default(true)
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  @@index([active, nextRunAt])
+  @@index([organisationId, active])
+}
+
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
@@ -33,6 +120,7 @@ model User {
   notifications         Notification[]
   authoredQuoteMessages QuoteMessage[]
   aiDraftLogs           AiDraftLog[]
+  pushSubscriptions     PushSubscription[]
 }
 
 model SuperadminAuditEvent {
@@ -120,6 +208,10 @@ model Organisation {
   quoteMessages           QuoteMessage[]
   suppliers               Supplier[]
   aiDraftLogs             AiDraftLog[]
+  priceLists              PriceList[]
+  apiKeys                 ApiKey[]
+  restockingSchedules     RestockingSchedule[]     @relation("RestockingOwner")
+  restockingTargets       RestockingSchedule[]     @relation("RestockingTarget")
   marketplaceProfile      MarketplaceProfile?
   supplierSubscription    SupplierSubscription?
   supplierBillingPayments SupplierBillingPayment[]
@@ -132,6 +224,7 @@ model Organisation {
   rfqInvitations          RFQInvitation[]
   purchaseOrders          PurchaseOrder[]
   poSequences             POSequence[]
+  raisedDisputes          MarketplaceDispute[]     @relation("MarketplaceDisputeRaisedBy")
   institutionProfile      InstitutionProfile?
 
   @@index([status, archivedAt])
@@ -598,6 +691,7 @@ model ServiceItem {
   trackStock     Boolean      @default(false)
   stockQty       Int?
   reorderLevel   Int?
+  variants       ProductVariant[]
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
@@ -685,6 +779,8 @@ model Quote {
   validUntil         DateTime?
   notes              String?
   terms              String?
+  priceListId        String?
+  priceList          PriceList?      @relation(fields: [priceListId], references: [id], onDelete: SetNull)
   subtotal           Decimal         @default(0) @db.Decimal(14, 2)
   taxTotal           Decimal         @default(0) @db.Decimal(14, 2)
   total              Decimal         @default(0) @db.Decimal(14, 2)
@@ -713,6 +809,7 @@ model Quote {
   @@index([organisationId, status, updatedAt])
   @@index([organisationId, updatedAt])
   @@index([parentQuoteId])
+  @@index([priceListId])
 }
 
 model QuoteLine {
@@ -723,6 +820,7 @@ model QuoteLine {
   quantity    Decimal  @db.Decimal(12, 3)
   unit        String   @default("unit")
   unitPrice   Decimal  @db.Decimal(14, 2)
+  baseUnitPrice Decimal? @db.Decimal(14, 2)
   taxRate     Decimal? @db.Decimal(5, 2)
   position    Int      @default(0)
 
@@ -941,34 +1039,36 @@ enum InvoiceStatus {
 }
 
 model Invoice {
-  id              String        @id @default(cuid())
-  organisationId  String
-  organisation    Organisation  @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  jobId           String?
-  job             Job?          @relation(fields: [jobId], references: [id], onDelete: SetNull)
-  sourceQuoteId   String?       @unique
-  sourceQuote     Quote?        @relation(fields: [sourceQuoteId], references: [id], onDelete: SetNull)
-  lineItems       Json?
-  customerId      String
-  customer        Customer      @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  invoiceNumber   String
-  status          InvoiceStatus @default(DRAFT)
-  currency        String
-  subtotal        Decimal       @default(0) @db.Decimal(14, 2)
-  taxTotal        Decimal       @default(0) @db.Decimal(14, 2)
-  total           Decimal       @default(0) @db.Decimal(14, 2)
-  amountPaid      Decimal       @default(0) @db.Decimal(14, 2)
-  balanceDue      Decimal       @default(0) @db.Decimal(14, 2)
-  depositRequired Decimal?      @db.Decimal(14, 2)
-  depositPaid     Decimal       @default(0) @db.Decimal(14, 2)
-  issueDate       DateTime      @default(now())
-  dueDate         DateTime?
-  sentAt          DateTime?
-  notes           String?
+  id                    String         @id @default(cuid())
+  organisationId        String
+  organisation          Organisation   @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  jobId                 String?
+  job                   Job?           @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  sourceQuoteId         String?        @unique
+  sourceQuote           Quote?         @relation(fields: [sourceQuoteId], references: [id], onDelete: SetNull)
+  sourcePurchaseOrderId String?        @unique
+  sourcePurchaseOrder   PurchaseOrder? @relation(fields: [sourcePurchaseOrderId], references: [id], onDelete: SetNull)
+  lineItems             Json?
+  customerId            String
+  customer              Customer       @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  invoiceNumber         String
+  status                InvoiceStatus  @default(DRAFT)
+  currency              String
+  subtotal              Decimal        @default(0) @db.Decimal(14, 2)
+  taxTotal              Decimal        @default(0) @db.Decimal(14, 2)
+  total                 Decimal        @default(0) @db.Decimal(14, 2)
+  amountPaid            Decimal        @default(0) @db.Decimal(14, 2)
+  balanceDue            Decimal        @default(0) @db.Decimal(14, 2)
+  depositRequired       Decimal?       @db.Decimal(14, 2)
+  depositPaid           Decimal        @default(0) @db.Decimal(14, 2)
+  issueDate             DateTime       @default(now())
+  dueDate               DateTime?
+  sentAt                DateTime?
+  notes                 String?
   /// Design frozen when the invoice was sent. See Quote.designSnapshot.
-  designSnapshot  Json?
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
+  designSnapshot        Json?
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
 
   payments           Payment[]
   deliveries         InvoiceDelivery[]
@@ -1199,6 +1299,7 @@ model Supplier {
   archivedAt     DateTime?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
+  restockingSchedules RestockingSchedule[]
 
   @@unique([organisationId, name])
   @@index([organisationId, active])
@@ -1264,31 +1365,34 @@ model MarketplaceAudit {
 }
 
 model PurchaseOrder {
-  id              String       @id @default(cuid())
+  id              String               @id @default(cuid())
   organisationId  String
-  organisation    Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  organisation    Organisation         @relation(fields: [organisationId], references: [id], onDelete: Cascade)
   rfqId           String?
-  rfq             RFQ?         @relation(fields: [rfqId], references: [id], onDelete: SetNull)
+  rfq             RFQ?                 @relation(fields: [rfqId], references: [id], onDelete: SetNull)
   supplierOrgId   String
   proposalId      String?
   poNumber        String
-  status          String       @default("ISSUED")
+  status          String               @default("ISSUED")
   lineItems       Json
-  currency        String       @default("KES")
-  subtotal        Decimal      @db.Decimal(14, 2)
-  taxTotal        Decimal      @default(0) @db.Decimal(14, 2)
-  total           Decimal      @db.Decimal(14, 2)
+  currency        String               @default("KES")
+  subtotal        Decimal              @db.Decimal(14, 2)
+  taxTotal        Decimal              @default(0) @db.Decimal(14, 2)
+  total           Decimal              @db.Decimal(14, 2)
   notes           String?
   deliveryAddress String?
   requiredBy      DateTime?
-  issuedAt        DateTime     @default(now())
+  issuedAt        DateTime             @default(now())
   acknowledgedAt  DateTime?
+  receivedAt      DateTime?
   fulfilledAt     DateTime?
   cancelledAt     DateTime?
-  createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
   deliveries      PODelivery[]
   platformFee     PlatformFee?
+  invoice         Invoice?
+  disputes        MarketplaceDispute[]
 
   @@unique([organisationId, poNumber])
   @@index([organisationId, status])
@@ -1296,20 +1400,86 @@ model PurchaseOrder {
 }
 
 model PODelivery {
-  id              String        @id @default(cuid())
+  id              String                 @id @default(cuid())
   purchaseOrderId String
-  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
-  status          String        @default("PENDING")
+  purchaseOrder   PurchaseOrder          @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  status          String                 @default("PENDING")
   dispatchedAt    DateTime?
   deliveredAt     DateTime?
   deliveryNotes   String?
   trackingRef     String?
   confirmedBy     String?
   confirmedAt     DateTime?
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+  attachments     PODeliveryAttachment[]
 
   @@index([purchaseOrderId])
+}
+
+model PODeliveryAttachment {
+  id               String     @id @default(cuid())
+  deliveryId       String
+  delivery         PODelivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  storageKey       String     @unique
+  originalFilename String
+  mimeType         String
+  sizeBytes        Int
+  uploadedBy       String
+  uploaderName     String
+  createdAt        DateTime   @default(now())
+
+  @@index([deliveryId, createdAt])
+}
+
+model MarketplaceDispute {
+  id                     String                         @id @default(cuid())
+  purchaseOrderId        String
+  purchaseOrder          PurchaseOrder                  @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  raisedByOrganisationId String
+  raisedByOrganisation   Organisation                   @relation("MarketplaceDisputeRaisedBy", fields: [raisedByOrganisationId], references: [id], onDelete: Cascade)
+  raisedByUserId         String
+  type                   String
+  description            String
+  status                 String                         @default("OPEN")
+  resolvedAt             DateTime?
+  createdAt              DateTime                       @default(now())
+  updatedAt              DateTime                       @updatedAt
+  messages               MarketplaceDisputeMessage[]
+  attachments            MarketplaceDisputeAttachment[]
+
+  @@index([purchaseOrderId, status])
+  @@index([status, updatedAt])
+  @@index([raisedByOrganisationId, createdAt])
+}
+
+model MarketplaceDisputeMessage {
+  id                   String             @id @default(cuid())
+  disputeId            String
+  dispute              MarketplaceDispute @relation(fields: [disputeId], references: [id], onDelete: Cascade)
+  authorUserId         String
+  authorOrganisationId String?
+  authorName           String
+  authorRole           String
+  body                 String
+  createdAt            DateTime           @default(now())
+
+  @@index([disputeId, createdAt])
+}
+
+model MarketplaceDisputeAttachment {
+  id               String             @id @default(cuid())
+  disputeId        String
+  dispute          MarketplaceDispute @relation(fields: [disputeId], references: [id], onDelete: Cascade)
+  storageKey       String             @unique
+  originalFilename String
+  mimeType         String
+  sizeBytes        Int
+  uploadedBy       String
+  uploaderName     String
+  createdAt        DateTime           @default(now())
+
+  @@index([disputeId, createdAt])
 }
 
 model POSequence {

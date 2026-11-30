@@ -25,6 +25,8 @@ describe('Phase 3: Institutional Procurement', { skip: !TEST_DB && 'No DATABASE_
   const organisationIds: string[] = []
   let tenantA!: Tenant
   let tenantB!: Tenant
+  // A second OWNER in tenantA's org — acts as the designated approver (different from the requester)
+  let tenantAApprover!: Tenant
 
   const createTenant = async (label: string): Promise<Tenant> => {
     const user = await prisma.user.create({
@@ -61,6 +63,26 @@ describe('Phase 3: Institutional Procurement', { skip: !TEST_DB && 'No DATABASE_
   beforeAll(async () => {
     tenantA = await createTenant('OrgA')
     tenantB = await createTenant('OrgB')
+
+    // Create a second OWNER user in tenantA's organisation for approval (finding #1 fix:
+    // the approver must be a different person from the requester).
+    const approverUser = await prisma.user.create({
+      data: {
+        name: 'OrgA Approver',
+        email: `test-proc-approver-${testId}@example.test`,
+        passwordHash: 'unused-proc-test-hash',
+        emailVerifiedAt: new Date(),
+        role: 'USER',
+        teamRole: 'OWNER',
+        activeOrganisationId: tenantA.organisationId,
+      },
+    })
+    userIds.push(approverUser.id)
+    tenantAApprover = {
+      organisationId: tenantA.organisationId,
+      userId: approverUser.id,
+      cookie: await createSessionCookie(approverUser.id),
+    }
   })
 
   afterAll(async () => {
@@ -96,6 +118,17 @@ describe('Phase 3: Institutional Procurement', { skip: !TEST_DB && 'No DATABASE_
     expect(response.body.profile.institutionType).toBe('Government')
     expect(response.body.profile.approvalLevels).toBe(2)
     profileId = response.body.profile.id
+  })
+
+  // Finding #4: explicit 409 on duplicate POST /api/institution/profile
+  it('POST /api/institution/profile returns 409 when profile already exists', async () => {
+    const response = await request(app)
+      .post('/api/institution/profile')
+      .set('Cookie', tenantA.cookie)
+      .send({ institutionType: 'Government' })
+    expect(response.status).toBe(409)
+    expect(response.body.message).toBeTruthy()
+    expect(typeof response.body.message).toBe('string')
   })
 
   // Create budget for subsequent tests
@@ -152,11 +185,22 @@ describe('Phase 3: Institutional Procurement', { skip: !TEST_DB && 'No DATABASE_
     expect(response.body.requisition.status).toBe('PENDING_APPROVAL')
   })
 
-  // Test 4: approve level 1 of 2 → still PENDING_APPROVAL, level 2 created
-  it('approve level 1 of 2 keeps PENDING_APPROVAL and creates level-2 approval', async () => {
+  // Finding #1: creator cannot approve their own requisition
+  it('creator cannot approve their own requisition (self-approval blocked)', async () => {
     const response = await request(app)
       .post(`/api/institution/requisitions/${requisitionId}/approve`)
       .set('Cookie', tenantA.cookie)
+      .send({ comments: 'Self-approve attempt' })
+    expect(response.status).toBe(403)
+    expect(response.body.message).toMatch(/cannot approve your own/i)
+  })
+
+  // Test 4: approve level 1 of 2 → still PENDING_APPROVAL, level 2 created
+  // Uses tenantAApprover (different user from the requester)
+  it('approve level 1 of 2 keeps PENDING_APPROVAL and creates level-2 approval', async () => {
+    const response = await request(app)
+      .post(`/api/institution/requisitions/${requisitionId}/approve`)
+      .set('Cookie', tenantAApprover.cookie)
       .send({ comments: 'Looks good for level 1' })
     expect(response.status).toBe(200)
     // With 2 approval levels, after level 1 it should not be fully approved
@@ -167,15 +211,44 @@ describe('Phase 3: Institutional Procurement', { skip: !TEST_DB && 'No DATABASE_
       .get(`/api/institution/requisitions/${requisitionId}`)
       .set('Cookie', tenantA.cookie)
     expect(detailResponse.body.requisition.status).toBe('PENDING_APPROVAL')
-    const approvals = detailResponse.body.requisition.approvals as Array<{ level: number; status: string }>
+    const approvals = detailResponse.body.requisition.approvals as Array<{ level: number; status: string; approverId: string }>
     expect(approvals.some((a) => a.level === 2 && a.status === 'PENDING')).toBe(true)
+    expect(approvals.find((a) => a.level === 1)?.approverId).toBe(tenantAApprover.userId)
   })
 
-  // Test 5: approve level 2 → APPROVED
-  it('approve level 2 (final) transitions to APPROVED', async () => {
+  // Finding #1: same approver cannot approve multiple levels of the same requisition
+  it('same approver cannot approve a second level they already approved', async () => {
     const response = await request(app)
       .post(`/api/institution/requisitions/${requisitionId}/approve`)
-      .set('Cookie', tenantA.cookie)
+      .set('Cookie', tenantAApprover.cookie)
+      .send({ comments: 'Second level by same person attempt' })
+    expect(response.status).toBe(403)
+    expect(response.body.message).toMatch(/already approved/i)
+  })
+
+  // Test 5: approve level 2 → APPROVED (uses a *third* user to satisfy multi-person requirement)
+  // We re-use tenantA owner (the original requester is blocked, tenantAApprover already approved once,
+  // but here we need a third OWNER). Instead we update the designated approverId on the level-2 record
+  // to point to tenantA.userId to verify the check really fires, then create a new eligible approver.
+  it('approve level 2 (final) transitions to APPROVED', async () => {
+    // Create a third OWNER member eligible to approve the second level
+    const thirdUser = await prisma.user.create({
+      data: {
+        name: 'OrgA Level2 Approver',
+        email: `test-proc-lvl2-${testId}@example.test`,
+        passwordHash: 'unused-proc-test-hash',
+        emailVerifiedAt: new Date(),
+        role: 'USER',
+        teamRole: 'OWNER',
+        activeOrganisationId: tenantA.organisationId,
+      },
+    })
+    userIds.push(thirdUser.id)
+    const thirdCookie = await createSessionCookie(thirdUser.id)
+
+    const response = await request(app)
+      .post(`/api/institution/requisitions/${requisitionId}/approve`)
+      .set('Cookie', thirdCookie)
       .send({ comments: 'Final approval granted' })
     expect(response.status).toBe(200)
     expect(response.body.approved).toBe(true)
@@ -201,10 +274,10 @@ describe('Phase 3: Institutional Procurement', { skip: !TEST_DB && 'No DATABASE_
       .send({})
     expect(submitResp.status).toBe(200)
 
-    // Then reject
+    // Then reject using tenantAApprover (different from the requester)
     const rejectResp = await request(app)
       .post(`/api/institution/requisitions/${reqIdForReject}/reject`)
-      .set('Cookie', tenantA.cookie)
+      .set('Cookie', tenantAApprover.cookie)
       .send({ comments: 'Budget not available this quarter' })
     expect(rejectResp.status).toBe(200)
     expect(rejectResp.body.requisition.status).toBe('REJECTED')
@@ -218,6 +291,8 @@ describe('Phase 3: Institutional Procurement', { skip: !TEST_DB && 'No DATABASE_
       .send({})
     expect(convertResp.status).toBe(200)
     expect(convertResp.body.rfqId).toBeDefined()
+    // Finding #2: budgetDebited must be present in the response
+    expect(convertResp.body.budgetDebited).toBe(true)
 
     // Verify rfqId is linked
     const detailResp = await request(app)
@@ -231,6 +306,81 @@ describe('Phase 3: Institutional Procurement', { skip: !TEST_DB && 'No DATABASE_
       .get(`/api/institution/budgets/${budgetId}`)
       .set('Cookie', tenantA.cookie)
     expect(budgetResp.body.budget.spentAmount).toBeCloseTo(150000)
+  })
+
+  // Finding #2: convert-to-rfq without a budget link returns budgetDebited: false with no error
+  it('convert-to-rfq with no budget link returns budgetDebited: false', async () => {
+    // Set up the one-level approval before creating a requisition; the profile
+    // endpoint correctly refuses approval-chain changes while one is in flight.
+    const profileResp = await request(app)
+      .put('/api/institution/profile')
+      .set('Cookie', tenantA.cookie)
+      .send({ approvalLevels: 1 })
+    expect(profileResp.status).toBe(200)
+
+    // Create a requisition with no budget or estimatedAmount, approve it, then convert
+    const createResp = await request(app)
+      .post('/api/institution/requisitions')
+      .set('Cookie', tenantA.cookie)
+      .send({
+        title: 'No-Budget Item',
+        lineItems: [{ description: 'Whiteboard', quantity: 1, unit: 'unit' }],
+      })
+    expect(createResp.status).toBe(201)
+    const noBudgetId = createResp.body.requisition.id
+
+    await request(app).post(`/api/institution/requisitions/${noBudgetId}/submit`).set('Cookie', tenantA.cookie).send({})
+    const approveResp = await request(app)
+      .post(`/api/institution/requisitions/${noBudgetId}/approve`)
+      .set('Cookie', tenantAApprover.cookie)
+      .send({ comments: 'Approved' })
+    expect(approveResp.status).toBe(200)
+    expect(approveResp.body.approved).toBe(true)
+    // Restore approvalLevels
+    const restoreProfileResp = await request(app)
+      .put('/api/institution/profile')
+      .set('Cookie', tenantA.cookie)
+      .send({ approvalLevels: 2 })
+    expect(restoreProfileResp.status).toBe(200)
+
+    const convertResp = await request(app)
+      .post(`/api/institution/requisitions/${noBudgetId}/convert-to-rfq`)
+      .set('Cookie', tenantA.cookie)
+      .send({})
+    expect(convertResp.status).toBe(200)
+    expect(convertResp.body.rfqId).toBeDefined()
+    expect(convertResp.body.budgetDebited).toBe(false)
+  })
+
+  // Finding #3: PUT /api/institution/profile blocks approvalLevels change when requisitions are PENDING_APPROVAL
+  it('PUT /api/institution/profile blocks approvalLevels change when requisition is PENDING_APPROVAL', async () => {
+    // Create and submit a requisition (puts it in PENDING_APPROVAL)
+    const createResp = await request(app)
+      .post('/api/institution/requisitions')
+      .set('Cookie', tenantA.cookie)
+      .send({
+        title: 'In-Flight Req',
+        lineItems: [{ description: 'Laptop', quantity: 1, unit: 'unit' }],
+      })
+    expect(createResp.status).toBe(201)
+    const inFlightId = createResp.body.requisition.id
+
+    await request(app).post(`/api/institution/requisitions/${inFlightId}/submit`).set('Cookie', tenantA.cookie).send({})
+
+    // Now try to change approvalLevels — should be blocked
+    const putResp = await request(app)
+      .put('/api/institution/profile')
+      .set('Cookie', tenantA.cookie)
+      .send({ approvalLevels: 1 })
+    expect(putResp.status).toBe(409)
+    expect(putResp.body.message).toMatch(/PENDING_APPROVAL/i)
+
+    // Other profile fields can still be updated while in-flight
+    const otherPutResp = await request(app)
+      .put('/api/institution/profile')
+      .set('Cookie', tenantA.cookie)
+      .send({ department: 'Finance' })
+    expect(otherPutResp.status).toBe(200)
   })
 
   // Test 8: Org B cannot read Org A's requisitions
@@ -254,5 +404,185 @@ describe('Phase 3: Institutional Procurement', { skip: !TEST_DB && 'No DATABASE_
       .get(`/api/institution/requisitions/${requisitionId}`)
       .set('Cookie', tenantB.cookie)
     expect(directResp.status).toBe(404)
+  })
+
+  // New Test A: Self-approval attempt on own requisition → 403
+  it('self-approval attempt on own requisition returns 403', async () => {
+    const createResp = await request(app)
+      .post('/api/institution/requisitions')
+      .set('Cookie', tenantA.cookie)
+      .send({
+        title: 'Self-Approval Test Item',
+        lineItems: [{ description: 'Widget', quantity: 1, unit: 'unit' }],
+      })
+    expect(createResp.status).toBe(201)
+    const reqId = createResp.body.requisition.id as string
+
+    const submitResp = await request(app)
+      .post(`/api/institution/requisitions/${reqId}/submit`)
+      .set('Cookie', tenantA.cookie)
+      .send({})
+    expect(submitResp.status).toBe(200)
+
+    const approveResp = await request(app)
+      .post(`/api/institution/requisitions/${reqId}/approve`)
+      .set('Cookie', tenantA.cookie)
+      .send({ comments: 'Self-approve attempt' })
+    expect(approveResp.status).toBe(403)
+    expect(approveResp.body.message).toMatch(/cannot approve your own/i)
+
+    // Reject the pending requisition so subsequent tests can change approvalLevels
+    await request(app)
+      .post(`/api/institution/requisitions/${reqId}/reject`)
+      .set('Cookie', tenantAApprover.cookie)
+      .send({ comments: 'Cleanup after self-approval test' })
+  })
+
+  // New Test B: convert-to-rfq with budgetId set but estimatedAmount null → 400
+  it('convert-to-rfq with budgetId but no estimatedAmount returns 400', async () => {
+    // Create a fresh 4th user for level-2 approval in this test
+    const lvl2User = await prisma.user.create({
+      data: {
+        name: 'OrgA TestB Lvl2',
+        email: `test-proc-testb-lvl2-${testId}@example.test`,
+        passwordHash: 'unused-proc-test-hash',
+        emailVerifiedAt: new Date(),
+        role: 'USER',
+        teamRole: 'OWNER',
+        activeOrganisationId: tenantA.organisationId,
+      },
+    })
+    userIds.push(lvl2User.id)
+    const lvl2Cookie = await createSessionCookie(lvl2User.id)
+
+    const createResp = await request(app)
+      .post('/api/institution/requisitions')
+      .set('Cookie', tenantA.cookie)
+      .send({
+        title: 'No EstimatedAmount With Budget',
+        budgetId,
+        lineItems: [{ description: 'Desk', quantity: 1, unit: 'unit' }],
+      })
+    expect(createResp.status).toBe(201)
+    const reqId = createResp.body.requisition.id as string
+
+    await request(app).post(`/api/institution/requisitions/${reqId}/submit`).set('Cookie', tenantA.cookie).send({})
+    const approve1Resp = await request(app)
+      .post(`/api/institution/requisitions/${reqId}/approve`)
+      .set('Cookie', tenantAApprover.cookie)
+      .send({ comments: 'Level 1 approved' })
+    expect(approve1Resp.status).toBe(200)
+    expect(approve1Resp.body.approved).toBe(false)
+
+    const approve2Resp = await request(app)
+      .post(`/api/institution/requisitions/${reqId}/approve`)
+      .set('Cookie', lvl2Cookie)
+      .send({ comments: 'Level 2 approved' })
+    expect(approve2Resp.status).toBe(200)
+    expect(approve2Resp.body.approved).toBe(true)
+
+    const convertResp = await request(app)
+      .post(`/api/institution/requisitions/${reqId}/convert-to-rfq`)
+      .set('Cookie', tenantA.cookie)
+      .send({})
+    expect(convertResp.status).toBe(400)
+    expect(convertResp.body.message).toBe('estimatedAmount is required when a budget is linked.')
+  })
+
+  // New Test C: convert-to-rfq with budgetId and valid estimatedAmount updates budget.spentAmount; sets EXHAUSTED when depleted
+  it('convert-to-rfq with budgetId and estimatedAmount updates budget spentAmount and sets EXHAUSTED when depleted', async () => {
+    // Create a fresh user for level-2 approval in this test
+    const lvl2User = await prisma.user.create({
+      data: {
+        name: 'OrgA TestC Lvl2',
+        email: `test-proc-testc-lvl2-${testId}@example.test`,
+        passwordHash: 'unused-proc-test-hash',
+        emailVerifiedAt: new Date(),
+        role: 'USER',
+        teamRole: 'OWNER',
+        activeOrganisationId: tenantA.organisationId,
+      },
+    })
+    userIds.push(lvl2User.id)
+    const lvl2Cookie = await createSessionCookie(lvl2User.id)
+
+    // Read current budget spentAmount before this test
+    const budgetBefore = await request(app).get(`/api/institution/budgets/${budgetId}`).set('Cookie', tenantA.cookie)
+    const spentBefore = budgetBefore.body.budget.spentAmount as number
+
+    const createResp = await request(app)
+      .post('/api/institution/requisitions')
+      .set('Cookie', tenantA.cookie)
+      .send({
+        title: 'Budget Debit Test Item',
+        budgetId,
+        estimatedAmount: 50000,
+        currency: 'KES',
+        lineItems: [{ description: 'Chair', quantity: 5, unit: 'unit' }],
+      })
+    expect(createResp.status).toBe(201)
+    const reqId = createResp.body.requisition.id as string
+
+    await request(app).post(`/api/institution/requisitions/${reqId}/submit`).set('Cookie', tenantA.cookie).send({})
+
+    const approve1Resp = await request(app)
+      .post(`/api/institution/requisitions/${reqId}/approve`)
+      .set('Cookie', tenantAApprover.cookie)
+      .send({ comments: 'Level 1 approved for budget test' })
+    expect(approve1Resp.status).toBe(200)
+    expect(approve1Resp.body.approved).toBe(false)
+
+    const approve2Resp = await request(app)
+      .post(`/api/institution/requisitions/${reqId}/approve`)
+      .set('Cookie', lvl2Cookie)
+      .send({ comments: 'Level 2 approved for budget test' })
+    expect(approve2Resp.status).toBe(200)
+    expect(approve2Resp.body.approved).toBe(true)
+
+    const convertResp = await request(app)
+      .post(`/api/institution/requisitions/${reqId}/convert-to-rfq`)
+      .set('Cookie', tenantA.cookie)
+      .send({})
+    expect(convertResp.status).toBe(200)
+    expect(convertResp.body.rfqId).toBeDefined()
+    expect(convertResp.body.budgetDebited).toBe(true)
+
+    const budgetAfter = await request(app).get(`/api/institution/budgets/${budgetId}`).set('Cookie', tenantA.cookie)
+    expect(budgetAfter.body.budget.spentAmount).toBeCloseTo(spentBefore + 50000)
+
+    // If spentAmount >= totalAmount, status should be EXHAUSTED
+    if (budgetAfter.body.budget.spentAmount >= budgetAfter.body.budget.totalAmount) {
+      expect(budgetAfter.body.budget.status).toBe('EXHAUSTED')
+    }
+  })
+
+  // New Test D: PUT /api/institution/profile changing approvalLevels while a PENDING_APPROVAL requisition exists → 409
+  it('PUT /api/institution/profile changing approvalLevels while PENDING_APPROVAL requisition exists returns 409', async () => {
+    const createResp = await request(app)
+      .post('/api/institution/requisitions')
+      .set('Cookie', tenantA.cookie)
+      .send({
+        title: 'In-Flight Approval Levels Change Test',
+        lineItems: [{ description: 'Monitor', quantity: 2, unit: 'unit' }],
+      })
+    expect(createResp.status).toBe(201)
+    const reqId = createResp.body.requisition.id as string
+
+    // Submit to put it in PENDING_APPROVAL
+    await request(app).post(`/api/institution/requisitions/${reqId}/submit`).set('Cookie', tenantA.cookie).send({})
+
+    // Attempt to change approvalLevels while requisition is PENDING_APPROVAL
+    const putResp = await request(app)
+      .put('/api/institution/profile')
+      .set('Cookie', tenantA.cookie)
+      .send({ approvalLevels: 1 })
+    expect(putResp.status).toBe(409)
+    expect(putResp.body.message).toMatch(/PENDING_APPROVAL/i)
+
+    // Reject the in-flight requisition to clean up
+    await request(app)
+      .post(`/api/institution/requisitions/${reqId}/reject`)
+      .set('Cookie', tenantAApprover.cookie)
+      .send({ comments: 'Cleanup rejection' })
   })
 })

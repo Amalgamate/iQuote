@@ -59,7 +59,11 @@
 
 **Phase exit:** an approved quotation can be executed as a job, tracked through completion, and reconciled against job costs and recorded payments with an audit trail.
 
-## Phase 5 — Introduce SaaS subscriptions, integrations and advanced reporting
+## Historical audit: platform capabilities (not the current product Phase 5)
+
+This table preserves recommendations from the 18 November 2026 audit. Its phase label predates the
+current master plan, and its status has not been revalidated against the implementation. Do not use
+it as the current Phase 5 scope or schedule items without checking the code and current roadmap.
 
 | Recommendation | Why it matters | Existing files/modules | Dependencies | Complexity |
 |---|---|---|---|---|
@@ -70,7 +74,13 @@
 | Add advanced business and platform reports with currency-aware aggregation. | Current global admin sums quote values across different currencies; tenant reports are limited to three dashboard metrics. | Query/report modules; dashboard; exchange-rate policy if converting | Financial model and currency grouping/rates. | Medium to Large |
 | Add operational monitoring, alerting, retention and scale tests. | The repository has no explicit tracing/error monitoring, backup policy, or concurrency/load tests. | API, deploy files, Compose, CI, storage and DB runbooks | Production metrics access, recovery objectives, expected load profile. | Medium to Large |
 
-**Phase exit:** iQuote has real paid plan lifecycle, team access, supportable platform controls, WhatsApp integration under consent, and currency-correct reporting with operational safeguards.
+## Current Phase 5 — Industry Expansion and Vertical Specialisation
+
+The current scope is defined in `.agents/tasks/iquote-2.0-master-plan.md`. It absorbs the former
+Phase 1.6 pack list and adds professional services: agriculture/agrovets, office/institutional
+supplies, medical/laboratory equipment, industrial/manufacturing, education/TVET, and professional
+services. Add these as database-backed packs with starter items and templates; only add code or
+schema changes where validated workflows require them.
 
 ## Suggested order
 

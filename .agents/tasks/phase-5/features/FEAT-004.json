@@ -1,0 +1,31 @@
+{
+  "id": "FEAT-004",
+  "type": "feat",
+  "description": "PWA and Mobile Enhancements (item 5.4). Service worker for offline quote drafting (Cache-First for GET service-items and customers; Background Sync queue for POST/PUT quotes), PushSubscription model and two endpoints, and 'Enable push notifications' toggle in PwaControls. Independent of FEAT-001/002/003.",
+  "status": "in_progress",
+  "steps": [
+    "1. In api/prisma/schema.prisma: append the PushSubscription model as specified. Add `pushSubscriptions PushSubscription[]` to User.",
+    "2. Create api/prisma/migrations/20261205030000_push_subscriptions/migration.sql. Apply: cd api && npx prisma migrate deploy && npx prisma generate.",
+    "3. In api/src/index.ts add: POST /api/notifications/push/subscribe (upsert PushSubscription by endpoint for the authenticated user; body: { endpoint, p256dh, auth }); DELETE /api/notifications/push/unsubscribe (delete by endpoint for the authenticated user).",
+    "4. Create web/public/sw.js (or update if it exists). Implement: (a) Cache-First strategy for GET /api/service-items — cache name 'iq-service-items-v1', TTL 24 h enforced by storing {response, cachedAt} in the cache; (b) Cache-First for GET /api/customers — cache name 'iq-customers-v1', TTL 1 h; (c) For POST /api/quotes and PUT /api/quotes/:id, catch network failures and store { url, method, body, timestamp } to IndexedDB store 'iq-offline-queue'; (d) On 'sync' event (tag 'iq-quote-sync'), replay the queue in insertion order; (e) Install/activate lifecycle events to skip waiting and claim clients.",
+    "5. In web/src/main.tsx, add service worker registration if not already present: if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(err => console.error('SW registration failed:', err)).",
+    "6. In web/src/PwaControls.tsx, add an 'Enable push notifications' toggle: (a) on enable: call Notification.requestPermission(), then navigator.serviceWorker.ready.then(reg => reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: VAPID_KEY })), then POST /api/notifications/push/subscribe with the subscription JSON; (b) on disable: get current subscription and call DELETE /api/notifications/push/unsubscribe. Use a env-exposed VITE_VAPID_PUBLIC_KEY (gracefully skip if not set).",
+    "7. Create api/tests/phase-5-push.test.ts: (a) POST /api/notifications/push/subscribe returns 200 and row exists; (b) second POST with same endpoint returns 200 (upsert, no duplicate error); (c) DELETE /api/notifications/push/unsubscribe returns 200 and row is gone."
+  ],
+  "acceptance_criteria": [
+    "POST /api/notifications/push/subscribe returns 200",
+    "Duplicate subscribe (same endpoint) returns 200 without error",
+    "DELETE /api/notifications/push/unsubscribe returns 200 and removes the subscription",
+    "web/public/sw.js exists and handles Cache-First for /api/service-items and /api/customers",
+    "cd web && npm run build completes without TypeScript errors",
+    "cd api && npx vitest run tests/phase-5-push.test.ts passes all tests"
+  ],
+  "verification": [
+    "cd api && npx prisma validate",
+    "cd api && npm run build",
+    "cd api && npx vitest run tests/phase-5-push.test.ts",
+    "cd web && npm run build"
+  ],
+  "blocked_reason": null,
+  "findings": "Service-worker TTL caches, IndexedDB quote queue, replay notifications, and push subscription UI are implemented. Push endpoint integration coverage is present in api/tests/phase-5-features.test.ts but is skipped until the Phase 5 migrations are safely applied to a test database. Delivery of server-originated pushes still requires VAPID sender configuration."
+}

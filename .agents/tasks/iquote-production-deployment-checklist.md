@@ -2,6 +2,8 @@
 *Phase 1 + Phase 2.1 release*
 *Prepared: November 2026*
 
+> **Historical initial-release checklist.** Do not run these numbered steps as a current deployment procedure. Current releases use `deploy/deploy.sh`, which builds the new API image, applies migrations from that image, seeds missing legacy industry packs, then starts the new containers. The production migration baseline/backup-and-restore gate still needs independent verification; do not run `migrate resolve` or deploy production migrations until that gate is cleared.
+
 ---
 
 ## Pre-deployment: Do these ONCE on the production server
@@ -199,12 +201,12 @@ This will apply these 6 new migrations in order:
 
 Expected output: "7 migrations applied."
 
-### Step 8 — Seed industry packs into the new tables
+### Step 8 — Seed industry packs into the new tables (historical manual procedure)
 ```bash
-docker compose --env-file ../.env.prod exec api \
-  npx ts-node src/seed-industry-packs.ts
+docker compose -f docker-compose.prod.yml --env-file .env.prod \
+  run --rm --no-deps -T api node dist/seed-industry-packs.js
 ```
-Expected: 16+ industry packs inserted into IndustryPack table.
+Current deployments run this idempotent seed automatically from the newly built image after migrations. It fills missing legacy packs without overwriting existing pack data. Phase 5 vertical packs are inserted by their migration.
 
 ### Step 9 — Rebuild and deploy containers
 ```bash

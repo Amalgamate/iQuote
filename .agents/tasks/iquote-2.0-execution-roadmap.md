@@ -1,6 +1,6 @@
 # iQuote 2.0 — Execution Roadmap
 
-> **Status:** Planning document. No code has been changed.
+> **Status:** Execution roadmap. Phase 5 vertical-pack data is implemented and verified locally; production rollout remains gated on Phase 0.1.
 > **Source:** All audit reports, master plan, database design, API architecture, and independent architecture review (29 November 2026).
 > **Last revised:** December 2026 — reconciled against review findings C8, M4, M5, m1, m4, PO-10.
 
@@ -21,7 +21,7 @@ flowchart TD
     P13a --> P13b[Phase 1.3b\nSnap to Quote — Image OCR\nPO-6 required after spike]
     P02 --> P14[Phase 1.4\nSupplier Contacts]
     P14 --> P15[Phase 1.5\nAdmin-Config Industry Packs]
-    P15 --> P16[Phase 1.6\nMissing Industry Packs]
+    P15 --> P51[Phase 5\nIndustry Pack Data + Vertical Expansion]
 
     P04b --> GATE_PO4{PO-4 Gate\nDECISION_RECORD.md\nsigned GO or NARROW}
 
@@ -49,8 +49,6 @@ flowchart TD
     P41 --> P42[Phase 4.2\nRequisition + Approval]
     P42 --> P43[Phase 4.3\nBudget Management]
     P43 --> P44[Phase 4.4\nCompliance Reports]
-
-    P15 --> P51[Phase 5\nIndustry Expansion]
 
     STAGE12[Stage 12 Demand Validation\nParallel product activity\nNot engineering work] --> GATE_PO4
 ```
@@ -410,10 +408,10 @@ Schema: `RFQAward`, `MarketplaceAudit`, `AuditAction` enum. Contact reveal on aw
 Schema: `PurchaseOrder`, `PurchaseOrderItem`, `POSequence` (race-safe sequence, analogous to `QuoteSequence`). `MarketplaceProposal.convertedQuoteId String? @unique` enforces one quote per proposal.
 
 ### Phase 2.7 — Fulfilment
-PO lifecycle: ISSUED → ACKNOWLEDGED → FULFILLED. Supplier notification on PO issuance.
+PO lifecycle: ISSUED → ACCEPTED → FULFILLED → ACKNOWLEDGED on buyer receipt. Delivery records support dispatch, partial receipts, private PDF/image evidence, and a supplier-owned draft invoice on full receipt. `receivedAt` distinguishes buyer receipt from supplier acceptance.
 
 ### Phase 2.8 — Disputes
-Schema: `Dispute` model only. Dispute messaging deferred to Phase 5 (use `QuoteMessage` with `disputeId` parent reference when implemented).
+Buyers and suppliers can raise disputes on their purchase orders, exchange participant-only messages, and attach private PDF/image evidence. Superadmins can review, escalate, resolve, and message disputes; status changes and admin messages are audited. `RESOLVED` is terminal.
 
 ### Phase 2.9 — Superadmin Marketplace Moderation
 Superadmin views: all RFQs, proposals, audit trail. Supplier profile verification/rejection.
@@ -449,9 +447,16 @@ Institutional procurement (county governments, schools, parastatals) is a differ
 
 ## Phase 5 — Industry Expansion
 
-**Dependency:** Phase 1.5 (admin-configurable packs).
+**Scope:** Phase 5 absorbs the former Phase 1.6 missing-pack scope. Add database-backed packs for
+agriculture/agrovets, office/institutional supplies, medical/laboratory equipment,
+industrial/manufacturing, education/TVET, and professional services. Each pack needs 10–20 useful
+starter items, match keywords, and at least one quote template. Use an additive data migration so
+the packs exist after production migration; verify public type listing and workspace pack resolution.
 
-**Scope:** Add additional verticals via the Phase 1.5 admin UI. No code changes required. This is a data-only phase and can run in parallel with Phase 2 engineering.
+**Dependency:** Phase 1.5 database-backed industry packs. The data work can run in parallel with
+Phase 2 engineering. Phase 5 is the last numbered feature phase in the master plan; production
+readiness is a separate gate, and production migrations remain blocked on Phase 0.1 drift/backup/
+restore work.
 
 ---
 

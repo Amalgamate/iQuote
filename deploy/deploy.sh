@@ -191,6 +191,19 @@ if echo "$MIGRATE_OUTPUT" | grep -qiE "following migrations? (have|has) not yet 
 fi
 echo "  Database migrations applied."
 
+# Seed the original industry packs in the same new image. The Phase 5 vertical
+# packs are migration data; this idempotent seed fills any missing legacy packs
+# without overwriting existing admin-managed records.
+echo ""
+echo "[4b/7] Seeding legacy industry packs..."
+if ! docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" \
+    run --rm --no-deps -T api node dist/seed-industry-packs.js; then
+    echo "  FATAL: industry pack seed failed."
+    echo "  The new containers have NOT been started; the old release is still serving."
+    exit 1
+fi
+echo "  Legacy industry packs are present."
+
 # ---- 5. Start the new containers and wait for health ----
 echo ""
 echo "[5/7] Starting the new containers..."

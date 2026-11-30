@@ -18,6 +18,10 @@ import MarketplaceSetup, { type MarketplaceProfile } from './MarketplaceSetup'
 import RFQPanel from './RFQPanel'
 import SupplierInbox from './SupplierInbox'
 import PurchaseOrdersPanel from './PurchaseOrdersPanel'
+import ProcurementPanel from './ProcurementPanel'
+import PriceListsPanel from './PriceListsPanel'
+import DeveloperPanel from './DeveloperPanel'
+import RestockingPanel from './RestockingPanel'
 import './Workspace.css'
 import googlePlayBadge from './assets/google-play-badge.svg'
 
@@ -66,8 +70,10 @@ type Business = {
 }
 type Customer = { id: string; name: string; phone: string | null; email: string | null; archivedAt: string | null }
 type ServiceItem = { id: string; name: string; category: string; kind: 'SERVICE' | 'PRODUCT'; description: string | null; unit: string; defaultPrice: number; defaultTaxRate: number | null; isStarter: boolean; sku: string | null; isbn: string | null; publisher: string | null; subcategory: string | null; supplierName: string | null; supplierSku: string | null; costPrice: number | null; imageUrl: string | null; gradeLevel: string | null; variant: string | null; barcode: string | null; trackStock: boolean; stockQty: number | null; reorderLevel: number | null }
+type ProductVariant = { id: string; name: string; sku: string | null; defaultPrice: number; attributes: Record<string, unknown> }
 type QuoteTemplate = { id: string; name: string; description: string; workflow: string; lineItems: Array<{ description: string; unit: string }>; defaultNotes: string | null; defaultTerms: string | null; isStarter: boolean }
 type ServiceForm = { id: string; name: string; category: string; kind: 'SERVICE' | 'PRODUCT'; description: string; unit: string; defaultPrice: string; defaultTaxRate: string; sku: string; isbn: string; publisher: string; subcategory: string; supplierName: string; supplierSku: string; costPrice: string; imageUrl: string; gradeLevel: string; variant: string; barcode: string; trackStock: boolean; stockQty: string; reorderLevel: string }
+type ProductVariantForm = { id: string; name: string; sku: string; defaultPrice: string; attributes: string }
 type QuoteStatus = 'DRAFT' | 'SENT' | 'VIEWED' | 'APPROVED' | 'DECLINED' | 'EXPIRED'
 type Quote = QuoteDocumentData & {
   id: string
@@ -79,6 +85,7 @@ type Quote = QuoteDocumentData & {
   decidedAt: string | null
   decisionComment: string | null
   version?: number
+  priceListId?: string | null
   parentQuoteId?: string | null
   invoice?: { id: string; invoiceNumber: string; status: string } | null
 }
@@ -87,8 +94,10 @@ type QuoteDraft = {
   validUntil: string
   notes: string
   terms: string
+  priceListId: string | null
   lines: QuoteLine[]
 }
+type PriceList = { id: string; name: string; currency: string; discountType: 'PERCENT' | 'FIXED'; discountValue: number; active: boolean }
 type AiDraftResponse = {
   ok: true
   lines: Array<{ description: string; quantity: number; unit: string; unitPrice: number; taxRate: number | null; needsPrice: boolean }>
@@ -99,7 +108,7 @@ type AiDraftResponse = {
   questions: string[]
   warnings: string[]
 }
-type Page = 'dashboard' | 'quotes' | 'customers' | 'services' | 'jobs' | 'invoices' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation' | 'suppliers' | 'marketplace' | 'procurement'
+type Page = 'dashboard' | 'quotes' | 'customers' | 'services' | 'jobs' | 'invoices' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation' | 'suppliers' | 'marketplace' | 'procurement' | 'price-lists' | 'developer' | 'restocking'
 type ChartRange = '7D' | '30D' | '90D' | '1Y'
 type CustomerForm = { id: string; name: string; phone: string; email: string }
 type EmailSettings = { provider: 'PLATFORM' | 'CUSTOM'; senderName: string; senderEmail: string; customDomain: string; domainStatus: string; domainRecords: unknown[] | null; apiKeySet: boolean; encryptionReady: boolean; platformSenderAvailable: boolean }
@@ -123,6 +132,7 @@ type QuoteDelivery = {
 
 const blankCustomer: CustomerForm = { id: '', name: '', phone: '', email: '' }
 const blankService: ServiceForm = { id: '', name: '', category: '', kind: 'SERVICE', description: '', unit: 'job', defaultPrice: '0', defaultTaxRate: '', sku: '', isbn: '', publisher: '', subcategory: '', supplierName: '', supplierSku: '', costPrice: '', imageUrl: '', gradeLevel: '', variant: '', barcode: '', trackStock: false, stockQty: '', reorderLevel: '' }
+const blankProductVariant: ProductVariantForm = { id: '', name: '', sku: '', defaultPrice: '', attributes: '{}' }
 const emptyBusiness: Omit<Business, 'id'> = {
   name: '', email: '', phone: '', country: 'Kenya', businessType: '', currency: 'KES', defaultTaxRate: '16',
   quotePrefix: 'QT', logoUrl: '', website: '', paymentInstructions: '', terms: '', subdomain: null,
@@ -157,7 +167,8 @@ function quoteDraftFrom(quote: Quote): QuoteDraft {
     validUntil: quote.validUntil ? quote.validUntil.slice(0, 10) : '',
     notes: quote.notes ?? '',
     terms: quote.terms ?? '',
-    lines: quote.lines.map((line) => ({ description: line.description, quantity: line.quantity, unit: line.unit, unitPrice: line.unitPrice, taxRate: line.taxRate })),
+    priceListId: quote.priceListId ?? null,
+    lines: quote.lines.map((line) => ({ description: line.description, quantity: line.quantity, unit: line.unit, unitPrice: line.unitPrice, baseUnitPrice: line.baseUnitPrice ?? line.unitPrice, taxRate: line.taxRate })),
   }
 }
 
@@ -352,7 +363,13 @@ function LineItemDescriptionField({
   const [isOpen, setIsOpen] = useState(false)
   const [saved, setSaved] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
+  const [variants, setVariants] = useState<ProductVariant[]>([])
+  const [variantsError, setVariantsError] = useState('')
   const containerRef = useRef<HTMLDivElement>(null)
+
+  const selectedCatalogItem = serviceItems.find((item) =>
+    line.description === item.name || line.description.startsWith(`${item.name} — `),
+  )
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -364,10 +381,31 @@ function LineItemDescriptionField({
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [])
 
+  useEffect(() => {
+    let active = true
+    if (!selectedCatalogItem || selectedCatalogItem.kind !== 'PRODUCT') {
+      setVariants([])
+      setVariantsError('')
+      return () => { active = false }
+    }
+    setVariantsError('')
+    void apiRequest<{ variants: ProductVariant[] }>(`/api/service-items/${encodeURIComponent(selectedCatalogItem.id)}/variants`)
+      .then((response) => { if (active) setVariants(response.variants) })
+      .catch((requestError) => {
+        if (!active) return
+        setVariants([])
+        setVariantsError(requestError instanceof Error ? requestError.message : 'Unable to load product variants.')
+      })
+    return () => { active = false }
+  }, [selectedCatalogItem?.id, selectedCatalogItem?.kind])
+
   const query = line.description.toLowerCase().trim()
   const matching = serviceItems.filter((item) =>
     query ? item.name.toLowerCase().includes(query) || item.category.toLowerCase().includes(query) : true
   )
+  const selectedVariantName = selectedCatalogItem && line.description.startsWith(`${selectedCatalogItem.name} — `)
+    ? line.description.slice(selectedCatalogItem.name.length + 3)
+    : ''
 
   const isExactInCatalog = serviceItems.some(
     (item) => item.name.toLowerCase().trim() === line.description.toLowerCase().trim()
@@ -377,6 +415,7 @@ function LineItemDescriptionField({
     onUpdateFullLine(index, {
       description: item.name,
       unitPrice: item.defaultPrice,
+      baseUnitPrice: item.defaultPrice,
       unit: item.unit,
       taxRate: item.defaultTaxRate !== null && item.defaultTaxRate !== undefined ? item.defaultTaxRate : businessTaxRate,
     })
@@ -407,6 +446,31 @@ function LineItemDescriptionField({
           setIsOpen(true)
         }}
       />
+
+      {selectedCatalogItem?.kind === 'PRODUCT' && variants.length > 0 && (
+        <select
+          className="input-control quote-variant-select"
+          aria-label={`Variant for ${selectedCatalogItem.name}`}
+          value={selectedVariantName}
+          onChange={(event) => {
+            const variant = variants.find((candidate) => candidate.name === event.target.value)
+            if (!variant) {
+              onUpdateFullLine(index, { description: selectedCatalogItem.name, unitPrice: selectedCatalogItem.defaultPrice, baseUnitPrice: selectedCatalogItem.defaultPrice })
+              return
+            }
+            onUpdateFullLine(index, {
+              description: `${selectedCatalogItem.name} — ${variant.name}`,
+              unitPrice: variant.defaultPrice,
+              baseUnitPrice: variant.defaultPrice,
+              unit: selectedCatalogItem.unit,
+            })
+          }}
+        >
+          <option value="">Default product price</option>
+          {variants.map((variant) => <option key={variant.id} value={variant.name}>{variant.name} · {formatMoney(variant.defaultPrice, currency)}</option>)}
+        </select>
+      )}
+      {variantsError && <p className="field-hint" role="status">{variantsError}</p>}
 
       {isOpen && matching.length > 0 && query.length > 0 && (
         <div className="catalog-dropdown">
@@ -446,6 +510,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const [page, setPage] = useState<Page>('dashboard')
   const [documentDesignDirty, setDocumentDesignDirty] = useState(false)
   const [business, setBusiness] = useState<Business | null>(null)
+  const growthFeaturesEnabled = business?.subscription?.plan === 'GROWTH' || business?.subscription?.plan === 'TEAM' || business?.subscription?.status === 'TRIALING'
   const [marketplaceProfile, setMarketplaceProfile] = useState<MarketplaceProfile | null>(null)
   const [marketplaceLoading, setMarketplaceLoading] = useState(false)
   const [enterpriseSummary, setEnterpriseSummary] = useState<EnterpriseSummary | null>(null)
@@ -456,6 +521,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const [industryTypes, setIndustryTypes] = useState(fallbackIndustryTypes)
   const [customers, setCustomers] = useState<Customer[]>([])
   const [serviceItems, setServiceItems] = useState<ServiceItem[]>([])
+  const [priceLists, setPriceLists] = useState<PriceList[]>([])
   const [quoteTemplates, setQuoteTemplates] = useState<QuoteTemplate[]>([])
   const [quotes, setQuotes] = useState<Quote[]>([])
   const [loading, setLoading] = useState(true)
@@ -475,6 +541,11 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const [serviceModal, setServiceModal] = useState(false)
   const [serviceForm, setServiceForm] = useState<ServiceForm>(blankService)
   const [serviceError, setServiceError] = useState('')
+  const [productVariants, setProductVariants] = useState<ProductVariant[]>([])
+  const [variantForm, setVariantForm] = useState<ProductVariantForm>(blankProductVariant)
+  const [variantError, setVariantError] = useState('')
+  const [variantsLoading, setVariantsLoading] = useState(false)
+  const offlineDraftKeyRef = useRef<string | null>(null)
   const [templateModal, setTemplateModal] = useState(false)
   const [templateName, setTemplateName] = useState('')
   const [templateDescription, setTemplateDescription] = useState('')
@@ -538,6 +609,39 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
   useEffect(() => { editorRef.current = editor }, [editor])
 
+  useEffect(() => {
+    const handleOfflineQueueMessage = (event: MessageEvent<{
+      type?: string
+      draftKey?: string | null
+      payload?: { quote?: Quote }
+      message?: string
+    }>) => {
+      const { type, draftKey, payload } = event.data
+      if (type === 'OFFLINE_QUEUE_SYNCED' && payload?.quote) {
+        const quote = payload.quote
+        setQuotes((current) => [quote, ...current.filter((item) => item.id !== quote.id)])
+        if (draftKey && offlineDraftKeyRef.current === draftKey) {
+          offlineDraftKeyRef.current = null
+          setEditorQuoteId(quote.id)
+          setEditorNumber(quote.documentNumber)
+          setEditorDirty(false)
+          setSaveState(`Saved ${new Intl.DateTimeFormat('en-KE', { hour: 'numeric', minute: '2-digit' }).format(new Date(quote.updatedAt))}`)
+          setTrialUsage((current) => current?.trialUsage && current.trialLimits
+            ? { ...current, trialUsage: { ...current.trialUsage, quotes: Math.min(current.trialLimits.quotes, current.trialUsage.quotes + 1) } }
+            : current)
+        } else if (quote.id === editorQuoteId) {
+          setSaveState('Offline changes synced')
+        }
+      }
+      if (type === 'OFFLINE_QUEUE_FAILED' && draftKey && offlineDraftKeyRef.current === draftKey) {
+        setEditorDirty(true)
+        setSaveState(event.data.message ?? 'A queued draft could not be saved.')
+      }
+    }
+    navigator.serviceWorker?.addEventListener('message', handleOfflineQueueMessage)
+    return () => navigator.serviceWorker?.removeEventListener('message', handleOfflineQueueMessage)
+  }, [editorQuoteId])
+
   const loadWorkspace = async () => {
     const [businessResponse, serviceResponse, templateResponse] = await Promise.all([
       apiRequest<{ organisation: Business | null; documentDesign?: { design?: { email?: { attachPdf?: boolean } } } | null }>('/api/business/me'),
@@ -549,6 +653,12 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     setBusiness(loadedBusiness)
     setBusinessForm({ ...emptyBusiness, ...loadedBusiness })
     setServiceItems(serviceResponse.items)
+    try {
+      const priceListResponse = await apiRequest<{ priceLists: PriceList[] }>('/api/price-lists')
+      setPriceLists(priceListResponse.priceLists.filter((item) => item.active && item.currency === loadedBusiness.currency))
+    } catch {
+      setPriceLists([])
+    }
     setQuoteTemplates(templateResponse.templates)
     await Promise.all([loadCustomers(1, '', false), loadQuotes(1, 'ALL', '')])
     try { setTrialUsage(await apiRequest<TrialUsage>('/api/billing/status')) } catch { /* billing usage is supplemental */ }
@@ -770,17 +880,27 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       validUntil: draft.validUntil || null,
       notes: draft.notes,
       terms: draft.terms,
+      priceListId: draft.priceListId,
       lines: draft.lines.map((line) => ({ ...line, quantity: Number(line.quantity), unitPrice: Number(line.unitPrice), taxRate: line.taxRate === null ? null : Number(line.taxRate) })),
     }
-    const response = await apiRequest<{ quote: Quote }>(id ? `/api/quotes/${id}` : '/api/quotes', {
+    const offlineDraftKey = id ? null : offlineDraftKeyRef.current ?? crypto.randomUUID()
+    if (!id && offlineDraftKey) offlineDraftKeyRef.current = offlineDraftKey
+    const response = await apiRequest<{ quote?: Quote; offlineQueued?: boolean; message?: string }>(id ? `/api/quotes/${id}` : '/api/quotes', {
       method: id ? 'PUT' : 'POST',
       body: JSON.stringify(payload),
+      ...(offlineDraftKey ? { headers: { 'X-IQuote-Offline-Draft': offlineDraftKey } } : {}),
     })
-    setEditorQuoteId(response.quote.id)
-    setEditorNumber(response.quote.documentNumber)
-    setQuotes((current) => [response.quote, ...current.filter((quote) => quote.id !== response.quote.id)])
-    if (!id) setTrialUsage((current) => current?.trialUsage && current.trialLimits ? { ...current, trialUsage: { ...current.trialUsage, quotes: Math.min(current.trialLimits.quotes, current.trialUsage.quotes + 1) } } : current)
-    return response.quote
+    if (response.offlineQueued) return null
+    if (!response.quote) throw new Error('The server did not return the saved quote.')
+    const savedQuote = response.quote
+    offlineDraftKeyRef.current = null
+    setEditorQuoteId(savedQuote.id)
+    setEditorNumber(savedQuote.documentNumber)
+    setQuotes((current) => [savedQuote, ...current.filter((quote) => quote.id !== savedQuote.id)])
+    if (!id) setTrialUsage((current) => current?.trialUsage && current.trialLimits
+      ? { ...current, trialUsage: { ...current.trialUsage, quotes: Math.min(current.trialLimits.quotes, current.trialUsage.quotes + 1) } }
+      : current)
+    return savedQuote
   }
 
   useEffect(() => {
@@ -790,7 +910,10 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       setSaveState('Saving…')
       try {
         const saved = await saveDraft(snapshot, editorQuoteId)
-        if (JSON.stringify(editorRef.current) === JSON.stringify(snapshot)) {
+        if (!saved && JSON.stringify(editorRef.current) === JSON.stringify(snapshot)) {
+          setEditorDirty(false)
+          setSaveState('Draft queued offline · will sync when reconnected')
+        } else if (saved && JSON.stringify(editorRef.current) === JSON.stringify(snapshot)) {
           setEditorDirty(false)
           setSaveState(`Saved ${new Intl.DateTimeFormat('en-KE', { hour: 'numeric', minute: '2-digit' }).format(new Date(saved.updatedAt))}`)
         }
@@ -812,7 +935,8 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       setError('Add a customer first, then create a quote.')
       return
     }
-    setEditor({ customerId: customers[0].id, validUntil: '', notes: '', terms: business?.terms ?? '', lines: [{ description: '', quantity: 1, unit: 'unit', unitPrice: 0, taxRate: Number(business?.defaultTaxRate ?? 0) }] })
+    setEditor({ customerId: customers[0].id, validUntil: '', notes: '', terms: business?.terms ?? '', priceListId: null, lines: [{ description: '', quantity: 1, unit: 'unit', unitPrice: 0, taxRate: Number(business?.defaultTaxRate ?? 0) }] })
+    offlineDraftKeyRef.current = crypto.randomUUID()
     setEditorQuoteId(null)
     setEditorRevisionSource(null)
     setEditorNumber(`${business?.quotePrefix || 'QT'}-${new Date().getFullYear()}-Draft`)
@@ -834,6 +958,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
         ? await apiRequest<{ quote: Quote }>(`/api/quotes/${encodeURIComponent(quote.id)}`)
         : await apiRequest<{ quote: Quote; revisedFrom: Quote }>(`/api/quotes/${encodeURIComponent(quote.id)}/revisions`, { method: 'POST', body: JSON.stringify({}) })
       setEditor(quoteDraftFrom(response.quote))
+      offlineDraftKeyRef.current = null
       setEditorQuoteId(response.quote.id)
       setEditorNumber(response.quote.documentNumber)
       const revisionBase = response.revisedFrom ?? quote
@@ -886,7 +1011,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const addServiceItemToQuote = (itemId: string) => {
     const item = serviceItems.find((candidate) => candidate.id === itemId)
     if (!editor || !item) return
-    updateEditor({ lines: [...editor.lines, { description: item.name, quantity: 1, unit: item.unit, unitPrice: item.defaultPrice, taxRate: item.defaultTaxRate ?? Number(business?.defaultTaxRate ?? 0) }] })
+    updateEditor({ lines: [...editor.lines, { description: item.name, quantity: 1, unit: item.unit, unitPrice: item.defaultPrice, baseUnitPrice: item.defaultPrice, taxRate: item.defaultTaxRate ?? Number(business?.defaultTaxRate ?? 0) }] })
   }
 
   const applyQuoteTemplate = (templateId: string) => {
@@ -901,8 +1026,20 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
   const openServiceForm = (item?: ServiceItem) => {
     setServiceError('')
+    setVariantError('')
+    setProductVariants([])
+    setVariantForm(blankProductVariant)
     setServiceForm(item ? { id: item.id, name: item.name, category: item.category, kind: item.kind, description: item.description ?? '', unit: item.unit, defaultPrice: String(item.defaultPrice), defaultTaxRate: item.defaultTaxRate === null ? '' : String(item.defaultTaxRate), sku: item.sku ?? '', isbn: item.isbn ?? '', publisher: item.publisher ?? '', subcategory: item.subcategory ?? '', supplierName: item.supplierName ?? '', supplierSku: item.supplierSku ?? '', costPrice: item.costPrice === null ? '' : String(item.costPrice), imageUrl: item.imageUrl ?? '', gradeLevel: item.gradeLevel ?? '', variant: item.variant ?? '', barcode: item.barcode ?? '', trackStock: item.trackStock, stockQty: item.stockQty === null ? '' : String(item.stockQty), reorderLevel: item.reorderLevel === null ? '' : String(item.reorderLevel) } : blankService)
     setServiceModal(true)
+    if (item?.kind === 'PRODUCT') {
+      setVariantsLoading(true)
+      void apiRequest<{ variants: ProductVariant[] }>(`/api/service-items/${encodeURIComponent(item.id)}/variants`)
+        .then((response) => setProductVariants(response.variants))
+        .catch((requestError) => setVariantError(requestError instanceof Error ? requestError.message : 'Unable to load product variants.'))
+        .finally(() => setVariantsLoading(false))
+    } else {
+      setVariantsLoading(false)
+    }
   }
 
   const saveServiceItem = async (event: FormEvent<HTMLFormElement>) => {
@@ -913,10 +1050,78 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     try {
       const response = await apiRequest<{ item: ServiceItem }>(isUpdate ? `/api/service-items/${serviceForm.id}` : '/api/service-items', { method: isUpdate ? 'PUT' : 'POST', body: JSON.stringify(payload) })
       setServiceItems((current) => isUpdate ? current.map((item) => item.id === response.item.id ? response.item : item) : [...current, response.item].sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name)))
+      if (!isUpdate && serviceForm.kind === 'PRODUCT') {
+        setServiceForm((current) => ({ ...current, id: response.item.id }))
+        setServiceError('')
+        return
+      }
       setServiceModal(false)
       setServiceForm(blankService)
     } catch (requestError) {
       setServiceError(requestError instanceof Error ? requestError.message : 'Unable to save this service or product.')
+    }
+  }
+
+  const saveProductVariant = async () => {
+    if (!serviceForm.id) {
+      setVariantError('Save the product first, then add its variants.')
+      return
+    }
+    if (!variantForm.name.trim() || !Number.isFinite(Number(variantForm.defaultPrice)) || Number(variantForm.defaultPrice) < 0) {
+      setVariantError('Enter a variant name and a valid non-negative price.')
+      return
+    }
+    let attributes: Record<string, unknown>
+    try {
+      const parsed: unknown = JSON.parse(variantForm.attributes || '{}')
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Attributes must be a JSON object.')
+      attributes = Object.fromEntries(Object.entries(parsed))
+    } catch (requestError) {
+      setVariantError(requestError instanceof Error ? requestError.message : 'Enter valid JSON object attributes.')
+      return
+    }
+    setVariantError('')
+    const isUpdate = Boolean(variantForm.id)
+    try {
+      const response = await apiRequest<{ variant: ProductVariant }>(
+        isUpdate
+          ? `/api/service-items/${encodeURIComponent(serviceForm.id)}/variants/${encodeURIComponent(variantForm.id)}`
+          : `/api/service-items/${encodeURIComponent(serviceForm.id)}/variants`,
+        {
+          method: isUpdate ? 'PUT' : 'POST',
+          body: JSON.stringify({ name: variantForm.name, sku: variantForm.sku, defaultPrice: Number(variantForm.defaultPrice), attributes }),
+        },
+      )
+      setProductVariants((current) => [
+        ...current.filter((variant) => variant.id !== response.variant.id),
+        response.variant,
+      ].sort((left, right) => left.name.localeCompare(right.name)))
+      setVariantForm(blankProductVariant)
+    } catch (requestError) {
+      setVariantError(requestError instanceof Error ? requestError.message : 'Unable to save this variant.')
+    }
+  }
+
+  const editProductVariant = (variant: ProductVariant) => {
+    setVariantForm({
+      id: variant.id,
+      name: variant.name,
+      sku: variant.sku ?? '',
+      defaultPrice: String(variant.defaultPrice),
+      attributes: JSON.stringify(variant.attributes, null, 2),
+    })
+    setVariantError('')
+  }
+
+  const deleteProductVariant = async (variant: ProductVariant) => {
+    if (!serviceForm.id) return
+    setVariantError('')
+    try {
+      await apiRequest(`/api/service-items/${encodeURIComponent(serviceForm.id)}/variants/${encodeURIComponent(variant.id)}`, { method: 'DELETE' })
+      setProductVariants((current) => current.filter((candidate) => candidate.id !== variant.id))
+      if (variantForm.id === variant.id) setVariantForm(blankProductVariant)
+    } catch (requestError) {
+      setVariantError(requestError instanceof Error ? requestError.message : 'Unable to remove this variant.')
     }
   }
 
@@ -947,7 +1152,11 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     if (!editor) return
     const strVal = String(value)
     const lines = editor.lines.map((line, lineIndex) => lineIndex === index
-      ? { ...line, [field]: field === 'description' || field === 'unit' ? strVal : field === 'taxRate' && strVal === '' ? null : Number(value) }
+      ? {
+          ...line,
+          [field]: field === 'description' || field === 'unit' ? strVal : field === 'taxRate' && strVal === '' ? null : Number(value),
+          ...(field === 'unitPrice' ? { baseUnitPrice: Number(value) } : {}),
+        }
       : line)
     updateEditor({ lines })
   }
@@ -1139,6 +1348,10 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     try {
       setSaveState('Saving…')
       const saved = await saveDraft(editor, editorQuoteId)
+      if (!saved) {
+        setSaveState('Draft queued offline · reconnect before sharing')
+        return
+      }
       const response = await apiRequest<{ quote: { id: string; publicToken: string } }>(`/api/quotes/${saved.id}/share`, { method: 'POST' })
       const url = `${window.location.origin}/quote/${response.quote.publicToken}`
       setSharedUrl(url)
@@ -1175,6 +1388,10 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     setSendStatus(null)
     try {
       const saved = await saveDraft(editor!, editorQuoteId)
+      if (!saved) {
+        setSendMessage('Draft queued offline. Reconnect and sync it before sending.')
+        return
+      }
       setEditorQuoteId(saved.id)
       const response = await apiRequest<{ delivery: QuoteDelivery; quote: Quote; customerUpdated?: boolean }>(
         `/api/quotes/${saved.id}/send`,
@@ -1283,7 +1500,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     changePage('quotes')
     setQuoteStatusFilter('APPROVED')
   }
-  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'customers' ? 'Customers' : page === 'services' ? 'Services & products' : page === 'jobs' ? 'Jobs' : page === 'invoices' ? 'Finance' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'marketplace' ? 'Marketplace' : page === 'procurement' ? 'Procurement' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
+  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'customers' ? 'Customers' : page === 'services' ? 'Services & products' : page === 'jobs' ? 'Jobs' : page === 'invoices' ? 'Finance' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'marketplace' ? 'Marketplace' : page === 'procurement' ? 'Procurement' : page === 'price-lists' ? 'Price lists' : page === 'developer' ? 'Developer' : page === 'restocking' ? 'Restocking' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
 
   if (loading) return <main className="workspace-loading">Loading your workspace…</main>
 
@@ -1300,8 +1517,10 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
             <button type="button" className={'app-nav-item ' + (page === 'quotes' ? 'active' : '')} onClick={() => changePage('quotes')}><span className="nav-icon nav-glyph" aria-hidden="true">▤</span><span>Quotes</span>{quotes.length > 0 && <small>{quotes.length}</small>}</button>
             <button type="button" className={'app-nav-item ' + (page === 'customers' ? 'active' : '')} onClick={() => changePage('customers')}><span className="nav-icon nav-glyph" aria-hidden="true">♙</span><span>Customers</span></button>
             <button type="button" className={'app-nav-item ' + (page === 'services' ? 'active' : '')} onClick={() => changePage('services')}><span className="nav-icon nav-glyph" aria-hidden="true">◇</span><span>Catalogue</span></button>
+            {growthFeaturesEnabled && <button type="button" className={'app-nav-item ' + (page === 'price-lists' ? 'active' : '')} onClick={() => changePage('price-lists')}><span className="nav-icon nav-glyph" aria-hidden="true">⊟</span><span>Price lists</span></button>}
             <button type="button" className={'app-nav-item ' + (page === 'suppliers' ? 'active' : '')} onClick={() => changePage('suppliers')}><span className="nav-icon nav-glyph" aria-hidden="true">⊞</span><span>Suppliers</span></button>
             <button type="button" className={'app-nav-item ' + (page === 'procurement' ? 'active' : '')} onClick={() => changePage('procurement')}><span className="nav-icon nav-glyph" aria-hidden="true">▧</span><span>Procurement</span></button>
+            {growthFeaturesEnabled && <button type="button" className={'app-nav-item ' + (page === 'restocking' ? 'active' : '')} onClick={() => changePage('restocking')}><span className="nav-icon nav-glyph" aria-hidden="true">↻</span><span>Restocking</span></button>}
           </div>
           <div className="sidebar-nav-group">
             <span className="sidebar-section-label">Find work</span>
@@ -1321,6 +1540,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
             <span className="sidebar-section-label">Account</span>
             <button type="button" className={'app-nav-item ' + (page === 'team' ? 'active' : '')} onClick={() => changePage('team')}><span className="nav-icon nav-glyph" aria-hidden="true">♟</span><span>Team</span></button>
             <button type="button" className={'app-nav-item ' + (page === 'settings' ? 'active' : '')} onClick={() => changePage('settings')}><span className="nav-icon nav-glyph" aria-hidden="true">⚙</span><span>Settings</span></button>
+            {growthFeaturesEnabled && <button type="button" className={'app-nav-item ' + (page === 'developer' ? 'active' : '')} onClick={() => changePage('developer')}><span className="nav-icon nav-glyph" aria-hidden="true">⌨</span><span>Developer</span></button>}
           </div>
           <button type="button" className={`app-nav-item ${page === 'dashboard' ? 'active' : ''}`} onClick={() => changePage('dashboard')}>
             <span className="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></svg></span>
@@ -1568,6 +1788,9 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
         {page === 'suppliers' && business && <SuppliersPanel business={business} />}
 
         {page === 'procurement' && <ProcurementPanel user={user} />}
+        {page === 'price-lists' && <PriceListsPanel currency={business?.currency ?? 'KES'} enabled={growthFeaturesEnabled} />}
+        {page === 'developer' && <DeveloperPanel enabled={growthFeaturesEnabled} />}
+        {page === 'restocking' && <RestockingPanel currency={business?.currency ?? 'KES'} enabled={growthFeaturesEnabled} />}
 
         {page === 'editor' && editor && business && (
           <section className="editor-content">
@@ -1632,6 +1855,21 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                       <p>Describe the work or products in this quotation.</p>
                     </div>
                     <div className="quote-line-tools">
+                      {priceLists.length > 0 && (
+                        <select
+                          className="input-control template-select"
+                          aria-label="Apply price list"
+                          value={editor.priceListId ?? ''}
+                          onChange={(event) => updateEditor({ priceListId: event.target.value || null })}
+                        >
+                          <option value="">Standard pricing</option>
+                          {priceLists.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.name} · {item.discountType === 'PERCENT' ? `${item.discountValue}%` : formatMoney(item.discountValue, item.currency)}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                       <button className="button button-secondary" type="button" onClick={() => { setAiDraftText(''); setAiDraftResult(null); setAiDraftError(''); setAiDraftNeedsUpgrade(false); setAiDraftFromUpload(false); setDocumentWordCount(null); setAiDraftOpen(true) }}>
                         ✦ AI Draft
                       </button>
@@ -1810,7 +2048,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       )}
       {marketplaceSetupOpen && <MarketplaceSetup profile={marketplaceProfile} onClose={() => setMarketplaceSetupOpen(false)} onSaved={setMarketplaceProfile} />}
       {customerModal && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setCustomerModal(false) }}><form className="customer-modal" onSubmit={(event) => void submitCustomer(event)}><div className="modal-heading"><div><p className="workspace-eyebrow">Address book</p><h2>{customerForm.id ? 'Edit customer' : 'Add a customer'}</h2></div><button className="quiet-button" type="button" onClick={() => setCustomerModal(false)} aria-label="Close">×</button></div><label className="field-label">Customer name<input className="input-control" required value={customerForm.name} onChange={(event) => setCustomerForm((current) => ({ ...current, name: event.target.value }))} /></label><label className="field-label">Phone<input className="input-control" type="tel" value={customerForm.phone} onChange={(event) => setCustomerForm((current) => ({ ...current, phone: event.target.value }))} /></label><label className="field-label">Email<input className="input-control" type="email" value={customerForm.email} onChange={(event) => setCustomerForm((current) => ({ ...current, email: event.target.value }))} /></label><p className="field-hint">Add a phone number or an email address.</p>{customerError && <p className="form-error" role="alert">{customerError}</p>}<div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setCustomerModal(false)}>Cancel</button><button type="submit" className="button button-primary">{customerForm.id ? 'Save changes' : 'Add customer'}</button></div></form></div>}
-      {serviceModal && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setServiceModal(false) }}><form className="customer-modal service-modal" onSubmit={(event) => void saveServiceItem(event)}><div className="modal-heading"><div><p className="workspace-eyebrow">Your price book</p><h2>{serviceForm.id ? 'Edit item' : 'Add a service or product'}</h2></div><button className="quiet-button" type="button" onClick={() => setServiceModal(false)} aria-label="Close">×</button></div><div className="settings-section"><h3>Product identity</h3><div className="settings-grid"><label>Name<input className="input-control" required maxLength={100} value={serviceForm.name} onChange={(event) => setServiceForm((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Tap replacement" /></label><label>Category<input className="input-control" required maxLength={60} value={serviceForm.category} onChange={(event) => setServiceForm((current) => ({ ...current, category: event.target.value }))} placeholder="e.g. Plumbing repairs" /></label><label>Subcategory<input className="input-control" maxLength={60} value={serviceForm.subcategory} onChange={(event) => setServiceForm((current) => ({ ...current, subcategory: event.target.value }))} placeholder="e.g. Exercise Books" /></label><label>Type<select className="input-control" value={serviceForm.kind} onChange={(event) => setServiceForm((current) => ({ ...current, kind: event.target.value as ServiceForm['kind'] }))}><option value="SERVICE">Service</option><option value="PRODUCT">Product</option></select></label><label>Unit<input className="input-control" required maxLength={24} value={serviceForm.unit} onChange={(event) => setServiceForm((current) => ({ ...current, unit: event.target.value }))} placeholder="job, hour, visit, item" /></label><label>Variant<input className="input-control" maxLength={60} value={serviceForm.variant} onChange={(event) => setServiceForm((current) => ({ ...current, variant: event.target.value }))} placeholder="e.g. A4, Blue, 500ml" /></label><label>SKU<input className="input-control" maxLength={60} value={serviceForm.sku} onChange={(event) => setServiceForm((current) => ({ ...current, sku: event.target.value }))} placeholder="Internal stock code" /></label><label>ISBN<input className="input-control" maxLength={20} value={serviceForm.isbn} onChange={(event) => setServiceForm((current) => ({ ...current, isbn: event.target.value }))} placeholder="978-…" /></label><label>Barcode<input className="input-control" maxLength={60} value={serviceForm.barcode} onChange={(event) => setServiceForm((current) => ({ ...current, barcode: event.target.value }))} placeholder="EAN-13 or QR value" /></label><label>Grade level<input className="input-control" maxLength={40} value={serviceForm.gradeLevel} onChange={(event) => setServiceForm((current) => ({ ...current, gradeLevel: event.target.value }))} placeholder="e.g. Grade 7, Form 2" /></label><label className="span-two">Customer-facing description<textarea className="input-control" rows={3} maxLength={500} value={serviceForm.description} onChange={(event) => setServiceForm((current) => ({ ...current, description: event.target.value }))} /></label></div></div><div className="settings-section"><h3>Pricing</h3><div className="settings-grid"><label>Default price<input className="input-control" type="number" min="0" step="0.01" required value={serviceForm.defaultPrice} onChange={(event) => setServiceForm((current) => ({ ...current, defaultPrice: event.target.value }))} /></label><label>Tax rate (%)<input className="input-control" type="number" min="0" max="100" step="0.01" value={serviceForm.defaultTaxRate} onChange={(event) => setServiceForm((current) => ({ ...current, defaultTaxRate: event.target.value }))} placeholder={`Business default (${business?.defaultTaxRate ?? 0}%)`} /></label></div></div>{(user.teamRole === 'OWNER' || user.teamRole === 'ADMIN') && <div className="settings-section"><h3>Supplier &amp; cost</h3><div className="settings-grid"><label>Publisher<input className="input-control" maxLength={100} value={serviceForm.publisher} onChange={(event) => setServiceForm((current) => ({ ...current, publisher: event.target.value }))} placeholder="Publisher name" /></label><label>Supplier name<input className="input-control" maxLength={100} value={serviceForm.supplierName} onChange={(event) => setServiceForm((current) => ({ ...current, supplierName: event.target.value }))} /></label><label>Supplier SKU<input className="input-control" maxLength={60} value={serviceForm.supplierSku} onChange={(event) => setServiceForm((current) => ({ ...current, supplierSku: event.target.value }))} /></label><label>Cost price<input className="input-control" type="number" min="0" step="0.01" value={serviceForm.costPrice} onChange={(event) => setServiceForm((current) => ({ ...current, costPrice: event.target.value }))} placeholder="Your cost / buying price" /></label></div></div>}<div className="settings-section"><h3>Image</h3><div className="settings-grid"><label className="span-two">Image URL<input className="input-control" type="url" maxLength={500} value={serviceForm.imageUrl} onChange={(event) => setServiceForm((current) => ({ ...current, imageUrl: event.target.value }))} placeholder="https://…" /><small className="field-hint">Direct link to a product image. Shown as thumbnail in the catalogue list.</small></label></div>{serviceForm.imageUrl && <img src={serviceForm.imageUrl} alt="Preview" className="catalogue-thumb" style={{ marginTop: 8 }} />}</div><div className="settings-section"><h3>Stock</h3><div className="settings-grid"><label className="span-two checkbox-field-label"><input type="checkbox" checked={serviceForm.trackStock} onChange={(event) => setServiceForm((current) => ({ ...current, trackStock: event.target.checked }))} /> Track stock quantity for this item</label><label>Stock quantity<input className="input-control" type="number" min="0" step="1" disabled={!serviceForm.trackStock} value={serviceForm.stockQty} onChange={(event) => setServiceForm((current) => ({ ...current, stockQty: event.target.value }))} placeholder="Current on-hand qty" /></label><label>Reorder level<input className="input-control" type="number" min="0" step="1" disabled={!serviceForm.trackStock} value={serviceForm.reorderLevel} onChange={(event) => setServiceForm((current) => ({ ...current, reorderLevel: event.target.value }))} placeholder="Alert threshold" /></label></div><p className="field-hint">Stock quantity and reorder level are managed by stock transactions. Enable tracking to record movements.</p></div>{serviceError && <p className="form-error" role="alert">{serviceError}</p>}<div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setServiceModal(false)}>Cancel</button><button type="submit" className="button button-primary">{serviceForm.id ? 'Save item' : 'Add item'}</button></div></form></div>}
+      {serviceModal && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setServiceModal(false) }}><form className="customer-modal service-modal" onSubmit={(event) => void saveServiceItem(event)}><div className="modal-heading"><div><p className="workspace-eyebrow">Your price book</p><h2>{serviceForm.id ? 'Edit item' : 'Add a service or product'}</h2></div><button className="quiet-button" type="button" onClick={() => setServiceModal(false)} aria-label="Close">×</button></div><div className="settings-section"><h3>Product identity</h3><div className="settings-grid"><label>Name<input className="input-control" required maxLength={100} value={serviceForm.name} onChange={(event) => setServiceForm((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Tap replacement" /></label><label>Category<input className="input-control" required maxLength={60} value={serviceForm.category} onChange={(event) => setServiceForm((current) => ({ ...current, category: event.target.value }))} placeholder="e.g. Plumbing repairs" /></label><label>Subcategory<input className="input-control" maxLength={60} value={serviceForm.subcategory} onChange={(event) => setServiceForm((current) => ({ ...current, subcategory: event.target.value }))} placeholder="e.g. Exercise Books" /></label><label>Type<select className="input-control" value={serviceForm.kind} onChange={(event) => setServiceForm((current) => ({ ...current, kind: event.target.value as ServiceForm['kind'] }))}><option value="SERVICE">Service</option><option value="PRODUCT">Product</option></select></label><label>Unit<input className="input-control" required maxLength={24} value={serviceForm.unit} onChange={(event) => setServiceForm((current) => ({ ...current, unit: event.target.value }))} placeholder="job, hour, visit, item" /></label><label>Variant<input className="input-control" maxLength={60} value={serviceForm.variant} onChange={(event) => setServiceForm((current) => ({ ...current, variant: event.target.value }))} placeholder="e.g. A4, Blue, 500ml" /></label><label>SKU<input className="input-control" maxLength={60} value={serviceForm.sku} onChange={(event) => setServiceForm((current) => ({ ...current, sku: event.target.value }))} placeholder="Internal stock code" /></label><label>ISBN<input className="input-control" maxLength={20} value={serviceForm.isbn} onChange={(event) => setServiceForm((current) => ({ ...current, isbn: event.target.value }))} placeholder="978-…" /></label><label>Barcode<input className="input-control" maxLength={60} value={serviceForm.barcode} onChange={(event) => setServiceForm((current) => ({ ...current, barcode: event.target.value }))} placeholder="EAN-13 or QR value" /></label><label>Grade level<input className="input-control" maxLength={40} value={serviceForm.gradeLevel} onChange={(event) => setServiceForm((current) => ({ ...current, gradeLevel: event.target.value }))} placeholder="e.g. Grade 7, Form 2" /></label><label className="span-two">Customer-facing description<textarea className="input-control" rows={3} maxLength={500} value={serviceForm.description} onChange={(event) => setServiceForm((current) => ({ ...current, description: event.target.value }))} /></label></div></div><div className="settings-section"><h3>Pricing</h3><div className="settings-grid"><label>Default price<input className="input-control" type="number" min="0" step="0.01" required value={serviceForm.defaultPrice} onChange={(event) => setServiceForm((current) => ({ ...current, defaultPrice: event.target.value }))} /></label><label>Tax rate (%)<input className="input-control" type="number" min="0" max="100" step="0.01" value={serviceForm.defaultTaxRate} onChange={(event) => setServiceForm((current) => ({ ...current, defaultTaxRate: event.target.value }))} placeholder={`Business default (${business?.defaultTaxRate ?? 0}%)`} /></label></div></div>{(user.teamRole === 'OWNER' || user.teamRole === 'ADMIN') && <div className="settings-section"><h3>Supplier &amp; cost</h3><div className="settings-grid"><label>Publisher<input className="input-control" maxLength={100} value={serviceForm.publisher} onChange={(event) => setServiceForm((current) => ({ ...current, publisher: event.target.value }))} placeholder="Publisher name" /></label><label>Supplier name<input className="input-control" maxLength={100} value={serviceForm.supplierName} onChange={(event) => setServiceForm((current) => ({ ...current, supplierName: event.target.value }))} /></label><label>Supplier SKU<input className="input-control" maxLength={60} value={serviceForm.supplierSku} onChange={(event) => setServiceForm((current) => ({ ...current, supplierSku: event.target.value }))} /></label><label>Cost price<input className="input-control" type="number" min="0" step="0.01" value={serviceForm.costPrice} onChange={(event) => setServiceForm((current) => ({ ...current, costPrice: event.target.value }))} placeholder="Your cost / buying price" /></label></div></div>}<div className="settings-section"><h3>Image</h3><div className="settings-grid"><label className="span-two">Image URL<input className="input-control" type="url" maxLength={500} value={serviceForm.imageUrl} onChange={(event) => setServiceForm((current) => ({ ...current, imageUrl: event.target.value }))} placeholder="https://…" /><small className="field-hint">Direct link to a product image. Shown as thumbnail in the catalogue list.</small></label></div>{serviceForm.imageUrl && <img src={serviceForm.imageUrl} alt="Preview" className="catalogue-thumb" style={{ marginTop: 8 }} />}</div><div className="settings-section"><h3>Stock</h3><div className="settings-grid"><label className="span-two checkbox-field-label"><input type="checkbox" checked={serviceForm.trackStock} onChange={(event) => setServiceForm((current) => ({ ...current, trackStock: event.target.checked }))} /> Track stock quantity for this item</label><label>Stock quantity<input className="input-control" type="number" min="0" step="1" disabled={!serviceForm.trackStock} value={serviceForm.stockQty} onChange={(event) => setServiceForm((current) => ({ ...current, stockQty: event.target.value }))} placeholder="Current on-hand qty" /></label><label>Reorder level<input className="input-control" type="number" min="0" step="1" disabled={!serviceForm.trackStock} value={serviceForm.reorderLevel} onChange={(event) => setServiceForm((current) => ({ ...current, reorderLevel: event.target.value }))} placeholder="Alert threshold" /></label></div><p className="field-hint">Stock quantity and reorder level are managed by stock transactions. Enable tracking to record movements.</p></div>{serviceForm.kind === 'PRODUCT' && <section className="settings-section product-variants-section" aria-labelledby="product-variants-title"><div className="variant-section-heading"><div><h3 id="product-variants-title">Product variants</h3><p>Set distinct prices and specifications for sizes, colours, or packs.</p></div><span className="status-badge">{productVariants.length}</span></div>{!serviceForm.id ? <p className="field-hint">Save this product to start adding variants.</p> : variantsLoading ? <p className="field-hint" role="status">Loading variants…</p> : productVariants.length === 0 ? <p className="field-hint">No variants yet. Add the first option below.</p> : <div className="table-scroll"><table className="data-table"><thead><tr><th>Variant</th><th>SKU</th><th>Price</th><th /></tr></thead><tbody>{productVariants.map((variant) => <tr key={variant.id}><td><strong>{variant.name}</strong><small>{Object.keys(variant.attributes).length ? JSON.stringify(variant.attributes) : 'No specifications'}</small></td><td>{variant.sku || '—'}</td><td>{formatMoney(variant.defaultPrice, business?.currency ?? 'KES')}</td><td><div className="table-action-group"><button className="quiet-button" type="button" onClick={() => editProductVariant(variant)}>Edit</button><button className="quiet-button danger-button" type="button" onClick={() => void deleteProductVariant(variant)}>Remove</button></div></td></tr>)}</tbody></table></div>}<div className="variant-editor"><h4>{variantForm.id ? 'Edit variant' : 'Add a variant'}</h4><div className="settings-grid"><label>Variant name<input className="input-control" required maxLength={100} value={variantForm.name} onChange={(event) => setVariantForm((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Blue / A4 / 500 ml" /></label><label>SKU<input className="input-control" maxLength={100} value={variantForm.sku} onChange={(event) => setVariantForm((current) => ({ ...current, sku: event.target.value }))} /></label><label>Price<input className="input-control" type="number" min="0" step="0.01" required value={variantForm.defaultPrice} onChange={(event) => setVariantForm((current) => ({ ...current, defaultPrice: event.target.value }))} /></label><label className="span-two">Specifications (JSON)<textarea className="input-control" rows={3} value={variantForm.attributes} onChange={(event) => setVariantForm((current) => ({ ...current, attributes: event.target.value }))} /></label></div>{variantError && <p className="form-error" role="alert">{variantError}</p>}<div className="variant-actions"><button className="button button-primary" type="button" disabled={!serviceForm.id || variantsLoading} onClick={() => void saveProductVariant()}>{variantForm.id ? 'Save variant' : 'Add variant'}</button>{variantForm.id && <button className="button button-secondary" type="button" onClick={() => { setVariantForm(blankProductVariant); setVariantError('') }}>Cancel edit</button>}</div></div></section>}{serviceError && <p className="form-error" role="alert">{serviceError}</p>}<div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setServiceModal(false)}>{serviceForm.id ? 'Done' : 'Cancel'}</button><button type="submit" className="button button-primary">{serviceForm.id ? 'Save item' : 'Add item'}</button></div></form></div>}
       {templateModal && editor && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setTemplateModal(false) }}><form className="customer-modal" onSubmit={(event) => void saveQuoteTemplate(event)}><div className="modal-heading"><div><p className="workspace-eyebrow">Reusable workflow</p><h2>Save this quote as a template</h2></div><button className="quiet-button" type="button" onClick={() => setTemplateModal(false)} aria-label="Close">×</button></div><label className="field-label">Template name<input className="input-control" required maxLength={100} value={templateName} onChange={(event) => setTemplateName(event.target.value)} placeholder="e.g. Bathroom leak repair" /></label><label className="field-label">When do you use it?<textarea className="input-control" rows={3} maxLength={300} value={templateDescription} onChange={(event) => setTemplateDescription(event.target.value)} placeholder="Briefly describe the job flow" /></label><p className="field-hint">This saves the current quote lines, notes, and terms as a starter for your next quote.</p><div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setTemplateModal(false)}>Cancel</button><button type="submit" className="button button-primary">Save template</button></div></form></div>}
       {showSendModal && (
         <div

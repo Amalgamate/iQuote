@@ -1,0 +1,7 @@
+{
+  "task_id": "task-iquote-phase-5-scale",
+  "task_description": "Phase 5 of iQuote — Scale and Ecosystem: wholesale price lists with tiered pricing, product variants, third-party developer API with API keys, PWA offline drafting with push notifications, and recurring restocking orders.",
+  "status": "in_progress",
+  "feature_order": ["FEAT-001", "FEAT-002", "FEAT-003", "FEAT-004", "FEAT-005"],
+  "blocked_reason": "Database-backed Phase 5 verification remains blocked: the configured local database has not applied the five Phase 5 migrations, and its migration history includes 20261203000000_po_delivery, which is absent from this checkout. Do not apply migrations until the baseline/backup/restore gate is cleared."
+}

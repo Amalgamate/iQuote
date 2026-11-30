@@ -1,4 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { unlink } from 'node:fs/promises'
+import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import request from 'supertest'
 import { app, prisma } from '../src/index.js'
@@ -15,13 +17,14 @@ type ProfileOptions = {
   contactEmail?: string
 }
 
-async function createSessionCookie(userId: string): Promise<string> {
+async function createSessionCookie(userId: string, mfaVerifiedAt?: Date): Promise<string> {
   const token = randomBytes(32).toString('hex')
   await prisma.session.create({
     data: {
       userId,
       token: createHash('sha256').update(token).digest('hex'),
       expiresAt: new Date(Date.now() + 7 * 86400000),
+      mfaVerifiedAt,
     },
   })
   return `iquote_session=${token}`
@@ -127,6 +130,7 @@ describe('Marketplace RFQ creation and management', { skip: !TEST_DB && 'No DATA
       serviceCategories: ['printing'],
       coverageAreas: ['Mombasa'],
     })
+
   })
 
   afterAll(async () => {
@@ -426,10 +430,13 @@ describe('Marketplace proposals, awards, and purchase orders', { skip: !TEST_DB 
   const testId2 = randomUUID()
   const userIds2: string[] = []
   const organisationIds2: string[] = []
+  const disputeIds: string[] = []
+  const attachmentStorageKeys: string[] = []
   let buyerP!: Tenant
   let buyerQ!: Tenant
   let supplierP!: Tenant
   let supplierQ!: Tenant
+  let adminCookie!: string
 
   const createTenant2 = async (
     label: string,
@@ -566,9 +573,27 @@ describe('Marketplace proposals, awards, and purchase orders', { skip: !TEST_DB 
     supplierQ = await createTenant2('SupplierQ', 'SUPPLIER', {
       contactEmail: `supplier-q-${testId2}@example.test`,
     })
+    const admin = await prisma.user.create({
+      data: {
+        name: 'RFQ Test Admin',
+        email: `test-rfq-admin-${testId2}@example.test`,
+        passwordHash: 'unused-rfq-test-hash',
+        emailVerifiedAt: new Date(),
+        role: 'SUPERADMIN',
+        mfaEnabled: true,
+        mfaEnabledAt: new Date(Date.now() - 60_000),
+      },
+    })
+    userIds2.push(admin.id)
+    adminCookie = await createSessionCookie(admin.id, new Date())
   })
 
   afterAll(async () => {
+    if (disputeIds.length) {
+      await prisma.superadminAuditEvent.deleteMany({ where: { targetType: 'MARKETPLACE_DISPUTE', targetId: { in: disputeIds } } })
+    }
+    const uploadsDir = process.env.UPLOADS_DIR ?? join(process.cwd(), 'uploads')
+    await Promise.all(attachmentStorageKeys.map((key) => unlink(join(uploadsDir, 'marketplace-private', key)).catch(() => undefined)))
     if (organisationIds2.length) {
       await prisma.organisation.deleteMany({ where: { id: { in: organisationIds2 } } })
     }
@@ -681,8 +706,13 @@ describe('Marketplace proposals, awards, and purchase orders', { skip: !TEST_DB 
       .post(`/api/marketplace/rfqs/${rfqId1}/purchase-orders`)
       .set('Cookie', buyerP.cookie)
     expect(po1Response.status).toBe(201)
-    const po1Number = (po1Response.body.purchaseOrders as Array<{ poNumber: string }>)[0].poNumber
+    const firstPurchaseOrder = (po1Response.body.purchaseOrders as Array<{
+      poNumber: string
+      deliveries: Array<{ status: string }>
+    }>)[0]
+    const po1Number = firstPurchaseOrder.poNumber
     expect(po1Number).toMatch(/^PO-\d{4}-\d{4}$/)
+    expect(firstPurchaseOrder.deliveries).toMatchObject([{ status: 'PENDING' }])
 
     // Second RFQ: separate cycle, then generate PO, number must be incremented
     const { rfqId: rfqId2, invitationIds: invIds2 } = await setupOpenRfqWithInvitations(buyerP, [supplierP])
@@ -758,6 +788,272 @@ describe('Marketplace proposals, awards, and purchase orders', { skip: !TEST_DB 
 
     await prisma.rFQ.delete({ where: { id: rfqId } })
   })
+
+  it('tracks supplier dispatch and buyer delivery confirmation with tenant isolation', async () => {
+    const po = await prisma.purchaseOrder.create({
+      data: {
+        organisationId: buyerP.organisationId,
+        supplierOrgId: supplierP.organisationId,
+        poNumber: `PO-${testId2.slice(0, 8)}-DELIVERY`,
+        status: 'ISSUED',
+        lineItems: [{ description: 'A4 flyers', quantity: '50', unit: 'copies', unitPrice: '20.00', taxRate: '0', amount: '1000.00' }],
+        currency: 'KES',
+        subtotal: '1000.00',
+        taxTotal: '0.00',
+        total: '1000.00',
+        deliveries: { create: {} },
+      },
+      include: { deliveries: true },
+    })
+    const deliveryId = po.deliveries[0].id
+
+    const acceptedPo = await request(app)
+      .post(`/api/purchase-orders/${po.id}/acknowledge`)
+      .set('Cookie', supplierP.cookie)
+    expect(acceptedPo.status).toBe(200)
+    expect(acceptedPo.body.purchaseOrder.status).toBe('ACCEPTED')
+    expect(acceptedPo.body.purchaseOrder.acknowledgedAt).toBeTruthy()
+    const fulfilledPo = await request(app)
+      .post(`/api/purchase-orders/${po.id}/fulfil`)
+      .set('Cookie', supplierP.cookie)
+    expect(fulfilledPo.status).toBe(200)
+    expect(fulfilledPo.body.purchaseOrder.status).toBe('FULFILLED')
+
+    const supplierList = await request(app)
+      .get('/api/purchase-orders')
+      .set('Cookie', supplierP.cookie)
+    expect(supplierList.status).toBe(200)
+    expect(supplierList.body.viewerOrganisationId).toBe(supplierP.organisationId)
+    expect(supplierList.body.purchaseOrders.map((item: { id: string }) => item.id)).toContain(po.id)
+
+    const otherSupplierList = await request(app)
+      .get('/api/purchase-orders')
+      .set('Cookie', supplierQ.cookie)
+    expect(otherSupplierList.status).toBe(200)
+    expect(otherSupplierList.body.purchaseOrders.map((item: { id: string }) => item.id)).not.toContain(po.id)
+
+    const otherSupplierDispatch = await request(app)
+      .post(`/api/purchase-orders/${po.id}/deliveries/${deliveryId}/dispatch`)
+      .set('Cookie', supplierQ.cookie)
+    expect(otherSupplierDispatch.status).toBe(404)
+
+    const dispatch = await request(app)
+      .post(`/api/purchase-orders/${po.id}/deliveries/${deliveryId}/dispatch`)
+      .set('Cookie', supplierP.cookie)
+      .send({ trackingRef: 'TRACK-001', deliveryNotes: 'First shipment' })
+    expect(dispatch.status).toBe(200)
+    expect(dispatch.body.purchaseOrder.deliveries[0]).toMatchObject({
+      status: 'DISPATCHED',
+      trackingRef: 'TRACK-001',
+      deliveryNotes: 'First shipment',
+    })
+    expect(dispatch.body.purchaseOrder.deliveries[0].dispatchedAt).toBeTruthy()
+
+    const wrongBuyer = await request(app)
+      .post(`/api/purchase-orders/${po.id}/deliveries/${deliveryId}/confirm`)
+      .set('Cookie', buyerQ.cookie)
+      .send({ status: 'PARTIAL' })
+    expect(wrongBuyer.status).toBe(404)
+
+    const partial = await request(app)
+      .post(`/api/purchase-orders/${po.id}/deliveries/${deliveryId}/confirm`)
+      .set('Cookie', buyerP.cookie)
+      .send({ status: 'PARTIAL' })
+    expect(partial.status).toBe(200)
+    expect(partial.body.purchaseOrder.deliveries[0]).toMatchObject({
+      status: 'PARTIAL',
+      confirmedBy: expect.any(String),
+    })
+    expect(partial.body.purchaseOrder.deliveries[0].confirmedAt).toBeTruthy()
+    expect(partial.body.purchaseOrder.deliveries[0].deliveredAt).toBeTruthy()
+    expect(await prisma.invoice.findUnique({ where: { sourcePurchaseOrderId: po.id } })).toBeNull()
+
+    const secondDelivery = await request(app)
+      .post(`/api/purchase-orders/${po.id}/deliveries`)
+      .set('Cookie', supplierP.cookie)
+      .send({})
+    expect(secondDelivery.status).toBe(201)
+    const secondPendingDelivery = secondDelivery.body.purchaseOrder.deliveries.find(
+      (item: { status: string }) => item.status === 'PENDING',
+    )
+    expect(secondPendingDelivery).toBeDefined()
+    const secondDeliveryId = secondPendingDelivery.id
+
+    const duplicatePending = await request(app)
+      .post(`/api/purchase-orders/${po.id}/deliveries`)
+      .set('Cookie', supplierP.cookie)
+      .send({})
+    expect(duplicatePending.status).toBe(409)
+
+    const secondDispatch = await request(app)
+      .post(`/api/purchase-orders/${po.id}/deliveries/${secondDeliveryId}/dispatch`)
+      .set('Cookie', supplierP.cookie)
+    expect(secondDispatch.status).toBe(200)
+    const delivered = await request(app)
+      .post(`/api/purchase-orders/${po.id}/deliveries/${secondDeliveryId}/confirm`)
+      .set('Cookie', buyerP.cookie)
+      .send({ status: 'DELIVERED' })
+    expect(delivered.status).toBe(200)
+    expect(delivered.body.purchaseOrder.deliveries.find(
+      (item: { id: string }) => item.id === secondDeliveryId,
+    ).status).toBe('DELIVERED')
+    expect(delivered.body.invoiceDraftCreated).toBe(true)
+    expect(delivered.body.purchaseOrder.status).toBe('ACKNOWLEDGED')
+    expect(delivered.body.purchaseOrder.receivedAt).toBeTruthy()
+    expect(delivered.body.purchaseOrder.invoice).toBeUndefined()
+    const supplierInvoice = await prisma.invoice.findUnique({ where: { sourcePurchaseOrderId: po.id } })
+    expect(supplierInvoice).toMatchObject({
+      organisationId: supplierP.organisationId,
+      status: 'DRAFT',
+      sourcePurchaseOrderId: po.id,
+    })
+  })
+
+  it('keeps delivery evidence and dispute conversations private to PO participants and superadmins', async () => {
+    const po = await prisma.purchaseOrder.create({
+      data: {
+        organisationId: buyerP.organisationId,
+        supplierOrgId: supplierP.organisationId,
+        poNumber: `PO-${testId2.slice(0, 8)}-EVIDENCE`,
+        status: 'FULFILLED',
+        lineItems: [{ description: 'Custom folders', quantity: '20', unit: 'pieces', unitPrice: '50.00', taxRate: '0', amount: '1000.00' }],
+        currency: 'KES',
+        subtotal: '1000.00',
+        taxTotal: '0.00',
+        total: '1000.00',
+        deliveries: { create: {} },
+      },
+      include: { deliveries: true },
+    })
+    const deliveryId = po.deliveries[0].id
+    const pdf = Buffer.from('%PDF-1.4\n', 'ascii').toString('base64')
+    const deliveryEvidence = await request(app)
+      .post(`/api/purchase-orders/${po.id}/deliveries/${deliveryId}/attachments`)
+      .set('Cookie', supplierP.cookie)
+      .send({ filename: 'packing-slip.pdf', mimeType: 'application/pdf', contentBase64: pdf })
+    expect(deliveryEvidence.status).toBe(201)
+    expect(deliveryEvidence.body.attachment).toMatchObject({
+      originalFilename: 'packing-slip.pdf',
+      mimeType: 'application/pdf',
+      uploaderName: expect.any(String),
+    })
+    expect(deliveryEvidence.body.attachment).not.toHaveProperty('storageKey')
+    const storedDeliveryEvidence = await prisma.pODeliveryAttachment.findUniqueOrThrow({ where: { id: deliveryEvidence.body.attachment.id } })
+    attachmentStorageKeys.push(storedDeliveryEvidence.storageKey)
+
+    const buyerDownload = await request(app)
+      .get(`/api/purchase-orders/${po.id}/deliveries/${deliveryId}/attachments/${storedDeliveryEvidence.id}`)
+      .set('Cookie', buyerP.cookie)
+    expect(buyerDownload.status).toBe(200)
+    expect(buyerDownload.body.toString('ascii')).toBe('%PDF-1.4\n')
+
+    const unrelatedDownload = await request(app)
+      .get(`/api/purchase-orders/${po.id}/deliveries/${deliveryId}/attachments/${storedDeliveryEvidence.id}`)
+      .set('Cookie', supplierQ.cookie)
+    expect(unrelatedDownload.status).toBe(404)
+    const publicUploadPath = await request(app).get(`/uploads/marketplace-private/${storedDeliveryEvidence.storageKey}`)
+    expect(publicUploadPath.status).toBe(404)
+
+    const created = await request(app)
+      .post(`/api/purchase-orders/${po.id}/disputes`)
+      .set('Cookie', buyerP.cookie)
+      .send({ type: 'ITEMS_INCORRECT', description: 'The delivered folders do not match the approved sample.' })
+    expect(created.status).toBe(201)
+    const disputeId = created.body.dispute.id as string
+    disputeIds.push(disputeId)
+    const supplierDispute = await request(app)
+      .post(`/api/purchase-orders/${po.id}/disputes`)
+      .set('Cookie', supplierP.cookie)
+      .send({ type: 'OTHER', description: 'We need to document the agreed replacement delivery date.' })
+    expect(supplierDispute.status).toBe(201)
+    disputeIds.push(supplierDispute.body.dispute.id as string)
+    expect(supplierDispute.body.dispute.raisedByOrganisationId).toBe(supplierP.organisationId)
+
+    const supplierDetail = await request(app)
+      .get(`/api/marketplace/disputes/${disputeId}`)
+      .set('Cookie', supplierP.cookie)
+    expect(supplierDetail.status).toBe(200)
+    expect(supplierDetail.body.dispute).toMatchObject({
+      id: disputeId,
+      purchaseOrder: { id: po.id, poNumber: po.poNumber },
+      status: 'OPEN',
+    })
+    expect(supplierDetail.body.dispute.purchaseOrder).not.toHaveProperty('invoice')
+
+    const unrelatedDetail = await request(app)
+      .get(`/api/marketplace/disputes/${disputeId}`)
+      .set('Cookie', buyerQ.cookie)
+    expect(unrelatedDetail.status).toBe(404)
+
+    const message = await request(app)
+      .post(`/api/marketplace/disputes/${disputeId}/messages`)
+      .set('Cookie', supplierP.cookie)
+      .send({ body: 'We will replace the affected folders and confirm the revised delivery date.' })
+    expect(message.status).toBe(201)
+    expect(message.body.dispute.messages).toHaveLength(1)
+    expect(message.body.dispute.messages[0]).toMatchObject({
+      authorRole: 'SUPPLIER',
+      body: 'We will replace the affected folders and confirm the revised delivery date.',
+    })
+
+    const disputeEvidence = await request(app)
+      .post(`/api/marketplace/disputes/${disputeId}/attachments`)
+      .set('Cookie', buyerP.cookie)
+      .send({ filename: 'approved-sample.pdf', mimeType: 'application/pdf', contentBase64: pdf })
+    expect(disputeEvidence.status).toBe(201)
+    const storedDisputeEvidence = await prisma.marketplaceDisputeAttachment.findUniqueOrThrow({ where: { id: disputeEvidence.body.attachment.id } })
+    attachmentStorageKeys.push(storedDisputeEvidence.storageKey)
+
+    const adminQueue = await request(app)
+      .get('/api/superadmin/marketplace/disputes?status=OPEN')
+      .set('Cookie', adminCookie)
+    expect(adminQueue.status).toBe(200)
+    expect(adminQueue.body.disputes.map((item: { id: string }) => item.id)).toContain(disputeId)
+
+    const updated = await request(app)
+      .post(`/api/superadmin/marketplace/disputes/${disputeId}/status`)
+      .set('Cookie', adminCookie)
+      .send({ status: 'UNDER_REVIEW' })
+    expect(updated.status).toBe(200)
+    expect(updated.body.dispute.status).toBe('UNDER_REVIEW')
+    expect(await prisma.superadminAuditEvent.findFirst({
+      where: { targetType: 'MARKETPLACE_DISPUTE', targetId: disputeId, action: 'MARKETPLACE_DISPUTE_STATUS_UPDATED' },
+    })).not.toBeNull()
+
+    const adminMessage = await request(app)
+      .post(`/api/marketplace/disputes/${disputeId}/messages`)
+      .set('Cookie', adminCookie)
+      .send({ body: 'We are reviewing the delivery evidence and will update this case.' })
+    expect(adminMessage.status).toBe(201)
+    expect(adminMessage.body.dispute.messages.at(-1)).toMatchObject({ authorRole: 'SUPERADMIN' })
+    expect(await prisma.superadminAuditEvent.findFirst({
+      where: { targetType: 'MARKETPLACE_DISPUTE', targetId: disputeId, action: 'MARKETPLACE_DISPUTE_MESSAGE_POSTED' },
+    })).not.toBeNull()
+
+    const resolved = await request(app)
+      .post(`/api/superadmin/marketplace/disputes/${disputeId}/status`)
+      .set('Cookie', adminCookie)
+      .send({ status: 'RESOLVED' })
+    expect(resolved.status).toBe(200)
+    expect(resolved.body.dispute.resolvedAt).toBeTruthy()
+    const reopened = await request(app)
+      .post(`/api/superadmin/marketplace/disputes/${disputeId}/status`)
+      .set('Cookie', adminCookie)
+      .send({ status: 'ESCALATED' })
+    expect(reopened.status).toBe(409)
+    const messageAfterResolution = await request(app)
+      .post(`/api/marketplace/disputes/${disputeId}/messages`)
+      .set('Cookie', supplierP.cookie)
+      .send({ body: 'This update should not be accepted after resolution.' })
+    expect(messageAfterResolution.status).toBe(409)
+
+    const adminEvidence = await request(app)
+      .get(`/api/marketplace/disputes/${disputeId}/attachments/${storedDisputeEvidence.id}`)
+      .set('Cookie', adminCookie)
+    expect(adminEvidence.status).toBe(200)
+    expect(adminEvidence.body.toString('ascii')).toBe('%PDF-1.4\n')
+  })
+
   it('enforces supplier monthly allowances and lets PRO suppliers accept beyond the free allowance', async () => {
     const rfqId = await createOpenRfq()
     const invitationId = await inviteOneSupplier(rfqId, buyerP, supplierP)

@@ -299,6 +299,7 @@ app.use(cookieParser())
 // ---- Logo uploads: static serving ----
 const uploadsDir = process.env.UPLOADS_DIR ?? join(process.cwd(), 'uploads')
 app.use('/uploads/job-attachments', (_req, res) => res.status(404).end())
+app.use('/uploads/marketplace-private', (_req, res) => res.status(404).end())
 app.use('/uploads', express.static(uploadsDir, { maxAge: '7d', immutable: true }))
 
 function readTokenFromRequest(req: Request) {
@@ -760,7 +761,7 @@ async function listInvoiceAllocationHistory(db: any, invoiceId: string, organisa
 
 function normalizeQuoteLines(input: unknown, defaultTaxRate: number) {
   if (!Array.isArray(input)) return null
-  const lines: Array<{ description: string; quantity: number; unit: string; unitPrice: number; taxRate: number | null; position: number }> = []
+  const lines: Array<{ description: string; quantity: number; unit: string; unitPrice: number; baseUnitPrice: number; taxRate: number | null; position: number }> = []
 
   for (const [position, value] of input.entries()) {
     if (!value || typeof value !== 'object') return null
@@ -769,15 +770,34 @@ function normalizeQuoteLines(input: unknown, defaultTaxRate: number) {
     if (!description) continue
     const quantity = Number(line.quantity)
     const unitPrice = Number(line.unitPrice)
+    const baseUnitPrice = line.baseUnitPrice === undefined || line.baseUnitPrice === null ? unitPrice : Number(line.baseUnitPrice)
     const rawTax = line.taxRate === '' || line.taxRate === undefined ? defaultTaxRate : line.taxRate
     const taxRate = rawTax === null ? null : Number(rawTax)
     const unit = String(line.unit ?? 'unit').trim() || 'unit'
 
-    if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(unitPrice) || unitPrice < 0) return null
+    if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(unitPrice) || unitPrice < 0 || !Number.isFinite(baseUnitPrice) || baseUnitPrice < 0) return null
     if (taxRate !== null && (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100)) return null
-    lines.push({ description, quantity, unit, unitPrice, taxRate, position })
+    lines.push({ description, quantity, unit, unitPrice, baseUnitPrice, taxRate, position })
   }
 
+  const subtotal = roundMoney(lines.reduce((sum, line) => sum + line.quantity * line.baseUnitPrice, 0))
+  const taxTotal = roundMoney(lines.reduce((sum, line) => sum + line.quantity * line.unitPrice * (line.taxRate ?? 0) / 100, 0))
+  return { lines, subtotal, taxTotal, total: roundMoney(subtotal + taxTotal) }
+}
+
+function priceQuoteAmounts(
+  amounts: NonNullable<ReturnType<typeof normalizeQuoteLines>>,
+  priceList: { discountType: string; discountValue: unknown } | null,
+) {
+  const lines = amounts.lines.map((line) => {
+    const baseUnitPrice = Number(line.baseUnitPrice)
+    const unitPrice = priceList
+      ? roundMoney(priceList.discountType === 'PERCENT'
+        ? baseUnitPrice * (1 - Number(priceList.discountValue) / 100)
+        : Math.max(0, baseUnitPrice - Number(priceList.discountValue)))
+      : baseUnitPrice
+    return { ...line, unitPrice, baseUnitPrice: priceList ? baseUnitPrice : null }
+  })
   const subtotal = roundMoney(lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0))
   const taxTotal = roundMoney(lines.reduce((sum, line) => sum + line.quantity * line.unitPrice * (line.taxRate ?? 0) / 100, 0))
   return { lines, subtotal, taxTotal, total: roundMoney(subtotal + taxTotal) }
@@ -2694,6 +2714,119 @@ app.post('/api/suppliers/:id/restore', requireAuth, async (req, res) => {
   res.json({ supplier })
 })
 
+app.get('/api/price-lists', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const priceLists = await prisma.priceList.findMany({
+    where: { organisationId },
+    orderBy: [{ active: 'desc' }, { name: 'asc' }],
+  })
+  res.json({ priceLists: priceLists.map((item) => ({
+    ...item,
+    discountValue: Number(item.discountValue),
+    minOrderValue: item.minOrderValue === null ? null : Number(item.minOrderValue),
+  })) })
+})
+
+app.post('/api/price-lists', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const entitlements = await getEntitlements(organisationId)
+  if (!featureAllowed(entitlements, 'priceLists')) return res.status(403).json({ message: featureUnavailableMessage('priceLists', 'Wholesale price lists'), code: PLAN_FEATURE_CODE })
+
+  const name = String(req.body?.name ?? '').trim()
+  const discountType = String(req.body?.discountType ?? '').toUpperCase()
+  const discountValue = Number(req.body?.discountValue)
+  const minOrderValue = req.body?.minOrderValue === '' || req.body?.minOrderValue === null || req.body?.minOrderValue === undefined
+    ? null
+    : Number(req.body.minOrderValue)
+  const organisation = await prisma.organisation.findUnique({ where: { id: organisationId }, select: { currency: true } })
+  const currency = String(req.body?.currency ?? organisation?.currency ?? 'KES').trim().toUpperCase()
+  if (!name || name.length > 100) return res.status(400).json({ message: 'Enter a price list name (up to 100 characters).' })
+  if (!['PERCENT', 'FIXED'].includes(discountType) || !Number.isFinite(discountValue) || discountValue <= 0 || (discountType === 'PERCENT' && discountValue > 100)) {
+    return res.status(400).json({ message: 'Enter a valid discount type and value.' })
+  }
+  if (minOrderValue !== null && (!Number.isFinite(minOrderValue) || minOrderValue < 0)) return res.status(400).json({ message: 'Minimum order value must be a non-negative number.' })
+  if (!/^[A-Z]{3}$/.test(currency)) return res.status(400).json({ message: 'Enter a valid three-letter currency code.' })
+  try {
+    const priceList = await prisma.priceList.create({
+      data: {
+        organisationId,
+        name,
+        description: String(req.body?.description ?? '').trim().slice(0, 1000) || null,
+        currency,
+        discountType,
+        discountValue,
+        minOrderValue,
+        active: req.body?.active !== false,
+      },
+    })
+    res.status(201).json({ priceList: { ...priceList, discountValue: Number(priceList.discountValue), minOrderValue: priceList.minOrderValue === null ? null : Number(priceList.minOrderValue) } })
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return res.status(409).json({ message: 'A price list with that name already exists.' })
+    throw error
+  }
+})
+
+app.put('/api/price-lists/:id', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const entitlements = await getEntitlements(organisationId)
+  if (!featureAllowed(entitlements, 'priceLists')) return res.status(403).json({ message: featureUnavailableMessage('priceLists', 'Wholesale price lists'), code: PLAN_FEATURE_CODE })
+  const existing = await prisma.priceList.findFirst({ where: { id: String(req.params.id), organisationId } })
+  if (!existing) return res.status(404).json({ message: 'Price list not found.' })
+  const name = String(req.body?.name ?? existing.name).trim()
+  const discountType = String(req.body?.discountType ?? existing.discountType).toUpperCase()
+  const discountValue = Number(req.body?.discountValue ?? existing.discountValue)
+  const minOrderValue = req.body?.minOrderValue === undefined
+    ? (existing.minOrderValue === null ? null : Number(existing.minOrderValue))
+    : req.body.minOrderValue === null || req.body.minOrderValue === '' ? null : Number(req.body.minOrderValue)
+  const currency = String(req.body?.currency ?? existing.currency).trim().toUpperCase()
+  if (!name || name.length > 100) return res.status(400).json({ message: 'Enter a price list name (up to 100 characters).' })
+  if (!['PERCENT', 'FIXED'].includes(discountType) || !Number.isFinite(discountValue) || discountValue <= 0 || (discountType === 'PERCENT' && discountValue > 100)) {
+    return res.status(400).json({ message: 'Enter a valid discount type and value.' })
+  }
+  if (minOrderValue !== null && (!Number.isFinite(minOrderValue) || minOrderValue < 0)) return res.status(400).json({ message: 'Minimum order value must be a non-negative number.' })
+  if (!/^[A-Z]{3}$/.test(currency)) return res.status(400).json({ message: 'Enter a valid three-letter currency code.' })
+  try {
+    const priceList = await prisma.priceList.update({
+      where: { id: existing.id },
+      data: {
+        name,
+        description: req.body?.description === undefined ? existing.description : String(req.body.description).trim().slice(0, 1000) || null,
+        currency,
+        discountType,
+        discountValue,
+        minOrderValue,
+        active: req.body?.active === undefined ? existing.active : req.body.active === true,
+      },
+    })
+    res.json({ priceList: { ...priceList, discountValue: Number(priceList.discountValue), minOrderValue: priceList.minOrderValue === null ? null : Number(priceList.minOrderValue) } })
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return res.status(409).json({ message: 'A price list with that name already exists.' })
+    throw error
+  }
+})
+
+app.delete('/api/price-lists/:id', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const priceList = await prisma.priceList.findFirst({ where: { id: String(req.params.id), organisationId } })
+  if (!priceList) return res.status(404).json({ message: 'Price list not found.' })
+  const inUse = await prisma.quote.count({ where: { organisationId, priceListId: priceList.id, status: { not: 'DRAFT' } } })
+  if (inUse > 0) return res.status(409).json({ message: 'This price list is used by an active quote and cannot be deleted.' })
+  await prisma.priceList.delete({ where: { id: priceList.id } })
+  res.json({ success: true })
+})
+
 app.get('/api/service-items', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
@@ -2796,6 +2929,82 @@ app.delete('/api/service-items/:id', requireAuth, async (req, res) => {
   if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
   const result = await prisma.serviceItem.updateMany({ where: { id: String(req.params.id ?? ''), organisationId }, data: { active: false } })
   if (!result.count) return res.status(404).json({ message: 'Service or product not found.' })
+  res.json({ success: true })
+})
+
+app.get('/api/service-items/:id/variants', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const item = await prisma.serviceItem.findFirst({ where: { id: String(req.params.id), organisationId } })
+  if (!item) return res.status(404).json({ message: 'Service or product not found.' })
+  if (item.kind !== 'PRODUCT') return res.status(400).json({ message: 'Variants can only be managed for products.' })
+  const variants = await prisma.productVariant.findMany({ where: { serviceItemId: item.id }, orderBy: { name: 'asc' } })
+  res.json({ variants: variants.map((variant) => ({ ...variant, defaultPrice: Number(variant.defaultPrice) })) })
+})
+
+app.post('/api/service-items/:id/variants', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const item = await prisma.serviceItem.findFirst({ where: { id: String(req.params.id), organisationId } })
+  if (!item) return res.status(404).json({ message: 'Service or product not found.' })
+  if (item.kind !== 'PRODUCT') return res.status(400).json({ message: 'Variants can only be managed for products.' })
+  const name = String(req.body?.name ?? '').trim()
+  const defaultPrice = Number(req.body?.defaultPrice)
+  if (!name || name.length > 100 || !Number.isFinite(defaultPrice) || defaultPrice < 0) return res.status(400).json({ message: 'Enter a variant name and a valid non-negative price.' })
+  const attributes = req.body?.attributes === undefined ? {} : req.body.attributes
+  if (!attributes || typeof attributes !== 'object' || Array.isArray(attributes)) return res.status(400).json({ message: 'Variant attributes must be a JSON object.' })
+  try {
+    const variant = await prisma.productVariant.create({
+      data: { serviceItemId: item.id, name, sku: String(req.body?.sku ?? '').trim() || null, defaultPrice, attributes },
+    })
+    res.status(201).json({ variant: { ...variant, defaultPrice: Number(variant.defaultPrice) } })
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return res.status(409).json({ message: 'A variant with that name already exists for this item.' })
+    throw error
+  }
+})
+
+app.put('/api/service-items/:id/variants/:variantId', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const variant = await prisma.productVariant.findFirst({
+    where: { id: String(req.params.variantId), serviceItemId: String(req.params.id), serviceItem: { organisationId } },
+  })
+  if (!variant) return res.status(404).json({ message: 'Variant not found.' })
+  const name = String(req.body?.name ?? variant.name).trim()
+  const defaultPrice = Number(req.body?.defaultPrice ?? variant.defaultPrice)
+  if (!name || name.length > 100 || !Number.isFinite(defaultPrice) || defaultPrice < 0) return res.status(400).json({ message: 'Enter a variant name and a valid non-negative price.' })
+  const attributes = req.body?.attributes === undefined ? variant.attributes : req.body.attributes
+  if (!attributes || typeof attributes !== 'object' || Array.isArray(attributes)) return res.status(400).json({ message: 'Variant attributes must be a JSON object.' })
+  try {
+    const updated = await prisma.productVariant.update({
+      where: { id: variant.id },
+      data: { name, sku: req.body?.sku === undefined ? variant.sku : String(req.body.sku).trim() || null, defaultPrice, attributes },
+    })
+    res.json({ variant: { ...updated, defaultPrice: Number(updated.defaultPrice) } })
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return res.status(409).json({ message: 'A variant with that name already exists for this item.' })
+    throw error
+  }
+})
+
+app.delete('/api/service-items/:id/variants/:variantId', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const variant = await prisma.productVariant.findFirst({
+    where: { id: String(req.params.variantId), serviceItemId: String(req.params.id), serviceItem: { organisationId } },
+    select: { id: true },
+  })
+  if (!variant) return res.status(404).json({ message: 'Variant not found.' })
+  await prisma.productVariant.delete({ where: { id: variant.id } })
   res.json({ success: true })
 })
 
@@ -3156,8 +3365,21 @@ app.post('/api/quotes', requireAuth, async (req, res) => {
     return res.status(403).json({ message: limitReachedMessage('quotes', planLimits.quotesPerMonth), code: PLAN_LIMIT_CODE })
   }
 
-  const amounts = normalizeQuoteLines(req.body?.lines ?? [], Number(organisation.defaultTaxRate ?? 0))
-  if (!amounts) return res.status(400).json({ message: 'Quote lines are invalid.' })
+  const amountsInput = normalizeQuoteLines(req.body?.lines ?? [], Number(organisation.defaultTaxRate ?? 0))
+  if (!amountsInput) return res.status(400).json({ message: 'Quote lines are invalid.' })
+  const priceListId = req.body?.priceListId ? String(req.body.priceListId) : null
+  let priceList: { id: string; currency: string; discountType: string; discountValue: unknown; minOrderValue: unknown } | null = null
+  if (priceListId) {
+    const entitlements = await getEntitlements(organisation.id)
+    if (!featureAllowed(entitlements, 'priceLists')) return res.status(403).json({ message: featureUnavailableMessage('priceLists', 'Wholesale price lists'), code: PLAN_FEATURE_CODE })
+    priceList = await prisma.priceList.findFirst({ where: { id: priceListId, organisationId: organisation.id, active: true } })
+    if (!priceList) return res.status(400).json({ message: 'Choose an active price list from this workspace.' })
+    if (priceList.currency !== organisation.currency) return res.status(400).json({ message: 'The price list currency must match the workspace currency.' })
+    if (priceList.minOrderValue !== null && amountsInput.subtotal < Number(priceList.minOrderValue)) {
+      return res.status(400).json({ message: `This price list requires a minimum order of ${Number(priceList.minOrderValue).toFixed(2)} ${priceList.currency}.` })
+    }
+  }
+  const amounts = priceQuoteAmounts(amountsInput, priceList)
   const validUntil = req.body?.validUntil ? new Date(req.body.validUntil) : null
   if (validUntil && Number.isNaN(validUntil.getTime())) return res.status(400).json({ message: 'Enter a valid expiry date.' })
 
@@ -3178,6 +3400,7 @@ app.post('/api/quotes', requireAuth, async (req, res) => {
           customerId,
           documentNumber,
           currency: organisation.currency,
+          priceListId: priceList?.id ?? null,
           validUntil,
           notes: String(req.body?.notes ?? '').trim() || null,
           terms: String(req.body?.terms ?? organisation.terms ?? '').trim() || null,
@@ -3475,8 +3698,26 @@ app.put('/api/quotes/:id', requireAuth, async (req, res) => {
   const customer = await prisma.customer.findFirst({ where: { id: customerId, organisationId: quote.organisationId } })
   if (!customer) return res.status(400).json({ message: 'Choose a customer for this quote.' })
   const organisation = await prisma.organisation.findUnique({ where: { id: quote.organisationId } })
-  const amounts = normalizeQuoteLines(req.body?.lines, Number(organisation?.defaultTaxRate ?? 0))
-  if (!amounts) return res.status(400).json({ message: 'Quote lines are invalid. Each line needs a description and positive quantity.' })
+  const amountsInput = normalizeQuoteLines(req.body?.lines, Number(organisation?.defaultTaxRate ?? 0))
+  if (!amountsInput) return res.status(400).json({ message: 'Quote lines are invalid. Each line needs a description and positive quantity.' })
+  const hasPriceListId = Object.prototype.hasOwnProperty.call(req.body ?? {}, 'priceListId')
+  const priceListId = hasPriceListId
+    ? (req.body.priceListId ? String(req.body.priceListId) : null)
+    : quote.priceListId
+  let priceList: { id: string; currency: string; discountType: string; discountValue: unknown; minOrderValue: unknown } | null = null
+  if (priceListId) {
+    const entitlements = await getEntitlements(quote.organisationId)
+    if (!featureAllowed(entitlements, 'priceLists')) return res.status(403).json({ message: featureUnavailableMessage('priceLists', 'Wholesale price lists'), code: PLAN_FEATURE_CODE })
+    priceList = await prisma.priceList.findFirst({
+      where: { id: priceListId, organisationId: quote.organisationId, OR: [{ active: true }, { id: quote.priceListId ?? '__none__' }] },
+    })
+    if (!priceList) return res.status(400).json({ message: 'Choose an active price list from this workspace.' })
+    if (priceList.currency !== quote.currency) return res.status(400).json({ message: 'The price list currency must match the quote currency.' })
+    if (priceList.minOrderValue !== null && amountsInput.subtotal < Number(priceList.minOrderValue)) {
+      return res.status(400).json({ message: `This price list requires a minimum order of ${Number(priceList.minOrderValue).toFixed(2)} ${priceList.currency}.` })
+    }
+  }
+  const amounts = priceQuoteAmounts(amountsInput, priceList)
   const validUntil = req.body?.validUntil ? new Date(req.body.validUntil) : null
   if (validUntil && Number.isNaN(validUntil.getTime())) return res.status(400).json({ message: 'Enter a valid expiry date.' })
 
@@ -3487,6 +3728,7 @@ app.put('/api/quotes/:id', requireAuth, async (req, res) => {
         where: { id: quote.id },
         data: {
           customerId,
+          priceListId: priceList?.id ?? null,
           validUntil,
           notes: String(req.body?.notes ?? '').trim() || null,
           terms: String(req.body?.terms ?? '').trim() || null,
@@ -4697,6 +4939,66 @@ function parseDeliveryText(value: unknown, label: string, maxLength: number): { 
   const normalized = value.trim()
   if (normalized.length > maxLength) return { error: `${label} must be ${maxLength} characters or fewer.` }
   return { value: normalized || null }
+}
+
+const MARKETPLACE_ATTACHMENT_MAX_BYTES = 6 * 1024 * 1024
+const MARKETPLACE_ATTACHMENT_TYPES: Record<string, string> = {
+  'application/pdf': '.pdf',
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/webp': '.webp',
+}
+const marketplacePrivateUploadsDir = join(uploadsDir, 'marketplace-private')
+
+function parseMarketplaceAttachment(body: unknown):
+  | { value: { buffer: Buffer; mimeType: string; originalFilename: string; extension: string } }
+  | { error: string; status: number } {
+  const input = body && typeof body === 'object' ? body as Record<string, unknown> : {}
+  const mimeType = typeof input.mimeType === 'string' ? input.mimeType.toLowerCase() : ''
+  const extension = MARKETPLACE_ATTACHMENT_TYPES[mimeType]
+  const encoded = typeof input.contentBase64 === 'string' ? input.contentBase64 : ''
+  if (!extension || !encoded || encoded.length > Math.ceil(MARKETPLACE_ATTACHMENT_MAX_BYTES * 4 / 3) + 8 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+    return { error: 'Attach a PDF, PNG, JPEG, or WebP file no larger than 6 MB.', status: 400 }
+  }
+  const buffer = Buffer.from(encoded, 'base64')
+  if (!buffer.length || buffer.length > MARKETPLACE_ATTACHMENT_MAX_BYTES) {
+    return { error: 'Marketplace attachments are limited to 6 MB.', status: 413 }
+  }
+  const validContent = mimeType === 'application/pdf'
+    ? buffer.subarray(0, 5).toString('ascii') === '%PDF-'
+    : detectImageType(buffer)?.mime === mimeType
+  if (!validContent) return { error: 'File content does not match its supported type.', status: 400 }
+
+  const originalFilename = String(input.filename ?? 'attachment')
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
+    .trim()
+    .slice(0, 160) || 'attachment'
+  return { value: { buffer, mimeType, originalFilename, extension } }
+}
+
+async function saveMarketplaceAttachmentFile(file: { buffer: Buffer; extension: string }): Promise<string> {
+  const storageKey = `${randomBytes(24).toString('hex')}${file.extension}`
+  await mkdir(marketplacePrivateUploadsDir, { recursive: true })
+  await writeFile(join(marketplacePrivateUploadsDir, storageKey), file.buffer, { flag: 'wx' })
+  return storageKey
+}
+
+function marketplaceDisputeInclude() {
+  return {
+    messages: { orderBy: { createdAt: 'asc' as const } },
+    attachments: { orderBy: { createdAt: 'asc' as const }, select: { id: true, originalFilename: true, mimeType: true, sizeBytes: true, uploaderName: true, createdAt: true } },
+    purchaseOrder: { select: { id: true, poNumber: true, status: true, currency: true, total: true, supplierOrgId: true, organisation: { select: { id: true, name: true } } } },
+  }
+}
+
+function isMarketplaceDisputeStatusTransitionAllowed(current: string, next: string): boolean {
+  const transitions: Record<string, string[]> = {
+    OPEN: ['UNDER_REVIEW', 'ESCALATED'],
+    UNDER_REVIEW: ['RESOLVED', 'ESCALATED'],
+    ESCALATED: ['UNDER_REVIEW', 'RESOLVED'],
+    RESOLVED: [],
+  }
+  return transitions[current]?.includes(next) ?? false
 }
 
 app.get('/api/marketplace/profile', requireAuth, async (req, res) => {
@@ -6117,11 +6419,86 @@ app.get('/api/purchase-orders/:id', requireAuth, async (req, res) => {
 
   const purchaseOrder = await prisma.purchaseOrder.findFirst({
     where: { id: String(req.params.id), OR: [{ organisationId }, { supplierOrgId: organisationId }] },
-    include: { deliveries: { orderBy: { createdAt: 'asc' } } },
+    include: {
+      deliveries: { orderBy: { createdAt: 'asc' }, include: { attachments: { orderBy: { createdAt: 'asc' }, select: { id: true, originalFilename: true, mimeType: true, sizeBytes: true, uploaderName: true, createdAt: true } } } },
+      disputes: { orderBy: { createdAt: 'desc' }, include: marketplaceDisputeInclude() },
+    },
   })
   if (!purchaseOrder) return res.status(404).json({ message: 'Purchase order not found.' })
   res.json({ purchaseOrder })
 })
+
+async function createMarketplaceInvoiceDraft(
+  tx: PrismaTypes.TransactionClient,
+  po: { id: string; lineItems: PrismaTypes.JsonValue; currency: string; subtotal: PrismaTypes.Decimal; taxTotal: PrismaTypes.Decimal; total: PrismaTypes.Decimal; poNumber: string },
+  buyerOrganisationId: string,
+  supplierOrganisationId: string,
+): Promise<boolean> {
+  const existing = await tx.invoice.findUnique({ where: { sourcePurchaseOrderId: po.id }, select: { id: true } })
+  if (existing) return false
+
+  const [buyer, supplier] = await Promise.all([
+    tx.organisation.findUnique({ where: { id: buyerOrganisationId }, select: { name: true, email: true, phone: true } }),
+    tx.organisation.findUnique({ where: { id: supplierOrganisationId }, select: { ownerId: true, quotePrefix: true } }),
+  ])
+  if (!buyer || !supplier) throw new Error('Marketplace invoice parties are unavailable.')
+
+  const customer = await tx.customer.findFirst({
+    where: {
+      organisationId: supplierOrganisationId,
+      ...(buyer.email ? { email: buyer.email } : { name: buyer.name ?? 'Marketplace buyer' }),
+    },
+    select: { id: true },
+  }) ?? await tx.customer.create({
+    data: {
+      organisationId: supplierOrganisationId,
+      ownerId: supplier.ownerId,
+      name: buyer.name ?? 'Marketplace buyer',
+      email: buyer.email,
+      phone: buyer.phone,
+    },
+    select: { id: true },
+  })
+
+  if (!Array.isArray(po.lineItems)) throw new Error('Purchase order line items are invalid.')
+  const lineItems = po.lineItems.map((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('Purchase order line items are invalid.')
+    const description = typeof item.description === 'string' ? item.description : ''
+    const quantity = Number(item.quantity)
+    const unitPrice = Number(item.unitPrice)
+    const taxRate = Number(item.taxRate ?? 0)
+    const unit = typeof item.unit === 'string' ? item.unit : 'unit'
+    if (!description || ![quantity, unitPrice, taxRate].every(Number.isFinite)) {
+      throw new Error('Purchase order line items are invalid.')
+    }
+    return { description, quantity, unit, unitPrice, taxRate }
+  })
+  const subtotal = Number(po.subtotal)
+  const taxTotal = Number(po.taxTotal)
+  const total = Number(po.total)
+  if (![subtotal, taxTotal, total].every(Number.isFinite) || Math.abs(roundMoney(subtotal + taxTotal) - roundMoney(total)) > 0.01) {
+    throw new Error('Purchase order totals are invalid.')
+  }
+
+  const invoiceNumber = await generateInvoiceNumber(supplierOrganisationId, supplier.quotePrefix ?? 'INV')
+  await tx.invoice.create({
+    data: {
+      organisationId: supplierOrganisationId,
+      sourcePurchaseOrderId: po.id,
+      customerId: customer.id,
+      invoiceNumber,
+      status: 'DRAFT',
+      currency: po.currency,
+      subtotal,
+      taxTotal,
+      total,
+      balanceDue: total,
+      lineItems,
+      notes: `Draft created from purchase order ${po.poNumber}. Review before issuing to the buyer.`,
+    },
+  })
+  return true
+}
 
 // POST /api/purchase-orders/:id/deliveries — supplier prepares a delivery record
 app.post('/api/purchase-orders/:id/deliveries', requireAuth, async (req, res) => {
@@ -6134,7 +6511,7 @@ app.post('/api/purchase-orders/:id/deliveries', requireAuth, async (req, res) =>
     where: { id: String(req.params.id), supplierOrgId: actor.organisationId },
   })
   if (!po) return res.status(404).json({ message: 'Purchase order not found.' })
-  if (po.status !== 'ACKNOWLEDGED' && po.status !== 'FULFILLED') {
+  if (po.status !== 'ACCEPTED' && po.status !== 'FULFILLED') {
     return res.status(409).json({ message: 'The purchase order must be acknowledged before delivery tracking can start.' })
   }
 
@@ -6160,7 +6537,7 @@ app.post('/api/purchase-orders/:id/deliveries', requireAuth, async (req, res) =>
   })
   const purchaseOrder = await prisma.purchaseOrder.findUnique({
     where: { id: po.id },
-    include: { deliveries: { orderBy: { createdAt: 'asc' } } },
+    include: { deliveries: { orderBy: { createdAt: 'asc' }, include: { attachments: { orderBy: { createdAt: 'asc' } } } } },
   })
   if (!purchaseOrder) return res.status(404).json({ message: 'Purchase order not found.' })
   res.status(201).json({ purchaseOrder })
@@ -6177,7 +6554,7 @@ app.post('/api/purchase-orders/:id/deliveries/:deliveryId/dispatch', requireAuth
     where: { id: String(req.params.id), supplierOrgId: actor.organisationId },
   })
   if (!po) return res.status(404).json({ message: 'Purchase order not found.' })
-  if (po.status !== 'ACKNOWLEDGED' && po.status !== 'FULFILLED') {
+  if (po.status !== 'ACCEPTED' && po.status !== 'FULFILLED') {
     return res.status(409).json({ message: 'The purchase order must be acknowledged before dispatch.' })
   }
   const delivery = await prisma.pODelivery.findFirst({
@@ -6206,7 +6583,7 @@ app.post('/api/purchase-orders/:id/deliveries/:deliveryId/dispatch', requireAuth
   if (!dispatched.count) return res.status(409).json({ message: 'Only pending deliveries can be dispatched.' })
   const purchaseOrder = await prisma.purchaseOrder.findUnique({
     where: { id: po.id },
-    include: { deliveries: { orderBy: { createdAt: 'asc' } } },
+    include: { deliveries: { orderBy: { createdAt: 'asc' }, include: { attachments: { orderBy: { createdAt: 'asc' } } } } },
   })
   if (!purchaseOrder) return res.status(404).json({ message: 'Purchase order not found.' })
   res.json({ purchaseOrder })
@@ -6223,7 +6600,7 @@ app.post('/api/purchase-orders/:id/deliveries/:deliveryId/confirm', requireAuth,
     where: { id: String(req.params.id), organisationId: actor.organisationId },
   })
   if (!po) return res.status(404).json({ message: 'Purchase order not found.' })
-  if (po.status === 'CANCELLED') return res.status(409).json({ message: 'Cancelled purchase orders cannot receive delivery confirmations.' })
+  if (po.status !== 'FULFILLED') return res.status(409).json({ message: 'The supplier must mark the purchase order fulfilled before receipt can be confirmed.' })
   const delivery = await prisma.pODelivery.findFirst({
     where: { id: String(req.params.deliveryId), purchaseOrderId: po.id },
   })
@@ -6235,22 +6612,352 @@ app.post('/api/purchase-orders/:id/deliveries/:deliveryId/confirm', requireAuth,
     return res.status(400).json({ message: 'Delivery confirmation status must be DELIVERED or PARTIAL.' })
   }
 
-  const confirmation = await prisma.pODelivery.updateMany({
-    where: { id: delivery.id, status: 'DISPATCHED' },
+  let result: { purchaseOrder: unknown; invoiceDraftCreated: boolean } | null
+  try {
+    result = await prisma.$transaction(async (tx) => {
+    let invoiceDraftCreated = false
+    if (req.body.status === 'DELIVERED') {
+      const poUpdate = await tx.purchaseOrder.updateMany({
+        where: { id: po.id, status: 'FULFILLED' },
+        data: { status: 'ACKNOWLEDGED', receivedAt: new Date() },
+      })
+      if (!poUpdate.count) return null
+    }
+
+    const confirmation = await tx.pODelivery.updateMany({
+      where: { id: delivery.id, status: 'DISPATCHED' },
+      data: {
+        status: req.body.status,
+        deliveredAt: new Date(),
+        confirmedBy: user.email,
+        confirmedAt: new Date(),
+      },
+    })
+    if (!confirmation.count) {
+      if (req.body.status === 'DELIVERED') throw new Error('PURCHASE_ORDER_RECEIPT_CONFLICT')
+      return null
+    }
+
+    if (req.body.status === 'DELIVERED') {
+      invoiceDraftCreated = await createMarketplaceInvoiceDraft(tx, po, po.organisationId, po.supplierOrgId)
+    }
+
+    const purchaseOrder = await tx.purchaseOrder.findUnique({
+      where: { id: po.id },
+      include: {
+        deliveries: { orderBy: { createdAt: 'asc' }, include: { attachments: { orderBy: { createdAt: 'asc' }, select: { id: true, originalFilename: true, mimeType: true, sizeBytes: true, uploaderName: true, createdAt: true } } } },
+        disputes: { orderBy: { createdAt: 'desc' }, include: marketplaceDisputeInclude() },
+      },
+    })
+    return purchaseOrder ? { purchaseOrder, invoiceDraftCreated } : null
+    })
+  } catch (error) {
+    if (error instanceof Error && error.message === 'PURCHASE_ORDER_RECEIPT_CONFLICT') {
+      return res.status(409).json({ message: 'The purchase order changed before receipt could be recorded.' })
+    }
+    throw error
+  }
+  if (!result) return res.status(409).json({ message: 'Only dispatched deliveries can be confirmed.' })
+  res.json(result)
+})
+
+app.post('/api/purchase-orders/:id/deliveries/:deliveryId/attachments', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['SUPPLIER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+  const po = await prisma.purchaseOrder.findFirst({ where: { id: String(req.params.id), supplierOrgId: actor.organisationId } })
+  if (!po) return res.status(404).json({ message: 'Purchase order not found.' })
+  if (po.status === 'CANCELLED' || po.status === 'ACKNOWLEDGED') {
+    return res.status(409).json({ message: 'Delivery evidence can no longer be added to this purchase order.' })
+  }
+  const delivery = await prisma.pODelivery.findFirst({ where: { id: String(req.params.deliveryId), purchaseOrderId: po.id } })
+  if (!delivery) return res.status(404).json({ message: 'Delivery record not found.' })
+  if (delivery.status !== 'PENDING' && delivery.status !== 'DISPATCHED') {
+    return res.status(409).json({ message: 'Evidence can only be added before the delivery is confirmed.' })
+  }
+
+  const parsed = parseMarketplaceAttachment(req.body)
+  if ('error' in parsed) return res.status(parsed.status).json({ message: parsed.error })
+  let storageKey: string | null = null
+  try {
+    storageKey = await saveMarketplaceAttachmentFile(parsed.value)
+    const attachment = await prisma.pODeliveryAttachment.create({
+      data: {
+        deliveryId: delivery.id,
+        storageKey,
+        originalFilename: parsed.value.originalFilename,
+        mimeType: parsed.value.mimeType,
+        sizeBytes: parsed.value.buffer.length,
+        uploadedBy: user.id,
+        uploaderName: user.name,
+      },
+      select: { id: true, originalFilename: true, mimeType: true, sizeBytes: true, uploaderName: true, createdAt: true },
+    })
+    return res.status(201).json({ attachment })
+  } catch {
+    if (storageKey) await unlink(join(marketplacePrivateUploadsDir, storageKey)).catch(() => {})
+    return res.status(500).json({ message: 'Could not save the delivery evidence.' })
+  }
+})
+
+app.get('/api/purchase-orders/:id/deliveries/:deliveryId/attachments/:attachmentId', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = user.role === 'SUPERADMIN' ? null : await getOrganisationId(user.id)
+  const po = await prisma.purchaseOrder.findFirst({
+    where: {
+      id: String(req.params.id),
+      ...(organisationId ? { OR: [{ organisationId }, { supplierOrgId: organisationId }] } : {}),
+    },
+    select: { id: true },
+  })
+  if (!po || (user.role !== 'SUPERADMIN' && !organisationId)) return res.status(404).json({ message: 'Attachment not found.' })
+  const attachment = await prisma.pODeliveryAttachment.findFirst({
+    where: { id: String(req.params.attachmentId), deliveryId: String(req.params.deliveryId), delivery: { purchaseOrderId: po.id } },
+  })
+  if (!attachment) return res.status(404).json({ message: 'Attachment not found.' })
+  return res.download(join(marketplacePrivateUploadsDir, attachment.storageKey), attachment.originalFilename, (error) => {
+    if (error && !res.headersSent) res.status(404).json({ message: 'Attachment file is unavailable.' })
+  })
+})
+
+const MARKETPLACE_DISPUTE_TYPES = ['DELIVERY_NOT_RECEIVED', 'ITEMS_INCORRECT', 'PARTIAL_DELIVERY', 'OTHER'] as const
+const MARKETPLACE_DISPUTE_STATUSES = ['OPEN', 'UNDER_REVIEW', 'RESOLVED', 'ESCALATED'] as const
+
+app.get('/api/purchase-orders/:id/disputes', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  if (user.role === 'SUPERADMIN') return res.status(403).json({ message: 'Use the superadmin dispute queue.' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['BUYER', 'SUPPLIER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+  const po = await prisma.purchaseOrder.findFirst({
+    where: { id: String(req.params.id), OR: [{ organisationId: actor.organisationId }, { supplierOrgId: actor.organisationId }] },
+    select: { id: true },
+  })
+  if (!po) return res.status(404).json({ message: 'Purchase order not found.' })
+  const disputes = await prisma.marketplaceDispute.findMany({
+    where: { purchaseOrderId: po.id },
+    orderBy: { createdAt: 'desc' },
+    include: marketplaceDisputeInclude(),
+  })
+  res.json({ disputes })
+})
+
+app.post('/api/purchase-orders/:id/disputes', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['BUYER', 'SUPPLIER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+  const po = await prisma.purchaseOrder.findFirst({
+    where: { id: String(req.params.id), OR: [{ organisationId: actor.organisationId }, { supplierOrgId: actor.organisationId }] },
+    select: { id: true, status: true },
+  })
+  if (!po) return res.status(404).json({ message: 'Purchase order not found.' })
+  if (po.status === 'CANCELLED') return res.status(409).json({ message: 'A cancelled purchase order cannot be disputed.' })
+
+  const type = String(req.body?.type ?? '').toUpperCase()
+  const description = String(req.body?.description ?? '').trim()
+  if (!(MARKETPLACE_DISPUTE_TYPES as readonly string[]).includes(type)) {
+    return res.status(400).json({ message: 'Choose a valid dispute type.' })
+  }
+  if (description.length < 10 || description.length > 5000) {
+    return res.status(400).json({ message: 'Describe the issue in 10 to 5,000 characters.' })
+  }
+
+  const dispute = await prisma.marketplaceDispute.create({
     data: {
-      status: req.body.status,
-      deliveredAt: new Date(),
-      confirmedBy: user.email,
-      confirmedAt: new Date(),
+      purchaseOrderId: po.id,
+      raisedByOrganisationId: actor.organisationId,
+      raisedByUserId: user.id,
+      type,
+      description,
+    },
+    include: marketplaceDisputeInclude(),
+  })
+  res.status(201).json({ dispute })
+})
+
+app.get('/api/marketplace/disputes/:id', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const isSuperadmin = user.role === 'SUPERADMIN'
+  const organisationId = isSuperadmin ? null : await getOrganisationId(user.id)
+  if (!isSuperadmin && !organisationId) return res.status(409).json({ message: 'No workspace found.' })
+  const dispute = await prisma.marketplaceDispute.findFirst({
+    where: {
+      id: String(req.params.id),
+      ...(organisationId ? { purchaseOrder: { OR: [{ organisationId }, { supplierOrgId: organisationId }] } } : {}),
+    },
+    include: marketplaceDisputeInclude(),
+  })
+  if (!dispute) return res.status(404).json({ message: 'Dispute not found.' })
+  res.json({ dispute })
+})
+
+app.post('/api/marketplace/disputes/:id/messages', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const body = String(req.body?.body ?? '').trim()
+  if (!body || body.length > 5000) return res.status(400).json({ message: 'Messages must be 1 to 5,000 characters.' })
+
+  const isSuperadmin = user.role === 'SUPERADMIN'
+  const actor = isSuperadmin ? null : await getMarketplaceOrganisationForRoles(user.id, ['BUYER', 'SUPPLIER', 'BOTH'])
+  if (actor && !actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+  const dispute = await prisma.marketplaceDispute.findFirst({
+    where: {
+      id: String(req.params.id),
+      ...(actor?.organisationId ? { purchaseOrder: { OR: [{ organisationId: actor.organisationId }, { supplierOrgId: actor.organisationId }] } } : {}),
+    },
+    include: { purchaseOrder: { select: { organisationId: true, supplierOrgId: true } } },
+  })
+  if (!dispute) return res.status(404).json({ message: 'Dispute not found.' })
+  if (dispute.status === 'RESOLVED') return res.status(409).json({ message: 'Resolved disputes cannot receive new messages.' })
+  const authorRole = isSuperadmin
+    ? 'SUPERADMIN'
+    : actor?.organisationId === dispute.purchaseOrder.organisationId ? 'BUYER' : 'SUPPLIER'
+  await prisma.$transaction(async (tx) => {
+    await tx.marketplaceDisputeMessage.create({
+      data: {
+        disputeId: dispute.id,
+        authorUserId: user.id,
+        authorOrganisationId: actor?.organisationId ?? null,
+        authorName: user.name,
+        authorRole,
+        body,
+      },
+    })
+    if (isSuperadmin) {
+      await writeSuperadminAudit(req, user, 'MARKETPLACE_DISPUTE_MESSAGE_POSTED', 'MARKETPLACE_DISPUTE', dispute.id, 'Posted a message in a marketplace dispute.', undefined, tx)
+    }
+  })
+  const updated = await prisma.marketplaceDispute.findUnique({
+    where: { id: dispute.id },
+    include: marketplaceDisputeInclude(),
+  })
+  res.status(201).json({ dispute: updated })
+})
+
+app.post('/api/marketplace/disputes/:id/attachments', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const isSuperadmin = user.role === 'SUPERADMIN'
+  const actor = isSuperadmin ? null : await getMarketplaceOrganisationForRoles(user.id, ['BUYER', 'SUPPLIER', 'BOTH'])
+  if (actor && !actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+  const dispute = await prisma.marketplaceDispute.findFirst({
+    where: {
+      id: String(req.params.id),
+      ...(actor?.organisationId ? { purchaseOrder: { OR: [{ organisationId: actor.organisationId }, { supplierOrgId: actor.organisationId }] } } : {}),
     },
   })
-  if (!confirmation.count) return res.status(409).json({ message: 'Only dispatched deliveries can be confirmed.' })
-  const purchaseOrder = await prisma.purchaseOrder.findUnique({
-    where: { id: po.id },
-    include: { deliveries: { orderBy: { createdAt: 'asc' } } },
+  if (!dispute) return res.status(404).json({ message: 'Dispute not found.' })
+  if (dispute.status === 'RESOLVED') return res.status(409).json({ message: 'Evidence cannot be added to a resolved dispute.' })
+  const parsed = parseMarketplaceAttachment(req.body)
+  if ('error' in parsed) return res.status(parsed.status).json({ message: parsed.error })
+  let storageKey: string | null = null
+  try {
+    storageKey = await saveMarketplaceAttachmentFile(parsed.value)
+    const attachment = await prisma.marketplaceDisputeAttachment.create({
+      data: {
+        disputeId: dispute.id,
+        storageKey,
+        originalFilename: parsed.value.originalFilename,
+        mimeType: parsed.value.mimeType,
+        sizeBytes: parsed.value.buffer.length,
+        uploadedBy: user.id,
+        uploaderName: user.name,
+      },
+      select: { id: true, originalFilename: true, mimeType: true, sizeBytes: true, uploaderName: true, createdAt: true },
+    })
+    return res.status(201).json({ attachment })
+  } catch {
+    if (storageKey) await unlink(join(marketplacePrivateUploadsDir, storageKey)).catch(() => {})
+    return res.status(500).json({ message: 'Could not save the dispute evidence.' })
+  }
+})
+
+app.get('/api/marketplace/disputes/:id/attachments/:attachmentId', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const isSuperadmin = user.role === 'SUPERADMIN'
+  const organisationId = isSuperadmin ? null : await getOrganisationId(user.id)
+  if (!isSuperadmin && !organisationId) return res.status(409).json({ message: 'No workspace found.' })
+  const attachment = await prisma.marketplaceDisputeAttachment.findFirst({
+    where: {
+      id: String(req.params.attachmentId),
+      disputeId: String(req.params.id),
+      ...(organisationId ? { dispute: { purchaseOrder: { OR: [{ organisationId }, { supplierOrgId: organisationId }] } } } : {}),
+    },
   })
-  if (!purchaseOrder) return res.status(404).json({ message: 'Purchase order not found.' })
-  res.json({ purchaseOrder })
+  if (!attachment) return res.status(404).json({ message: 'Attachment not found.' })
+  return res.download(join(marketplacePrivateUploadsDir, attachment.storageKey), attachment.originalFilename, (error) => {
+    if (error && !res.headersSent) res.status(404).json({ message: 'Attachment file is unavailable.' })
+  })
+})
+
+app.get('/api/superadmin/marketplace/disputes', requireSuperadmin, async (req, res) => {
+  const status = req.query.status ? String(req.query.status).toUpperCase() : undefined
+  if (status && !(MARKETPLACE_DISPUTE_STATUSES as readonly string[]).includes(status)) {
+    return res.status(400).json({ message: 'Invalid dispute status filter.' })
+  }
+  const pageValue = Number(req.query.page ?? 1)
+  const limitValue = Number(req.query.limit ?? 25)
+  if (!Number.isInteger(pageValue) || pageValue < 1 || !Number.isInteger(limitValue) || limitValue < 1) {
+    return res.status(400).json({ message: 'Page and limit must be positive integers.' })
+  }
+  const page = pageValue
+  const limit = Math.min(limitValue, 100)
+  const where = status ? { status } : {}
+  const [disputes, totalCount] = await Promise.all([
+    prisma.marketplaceDispute.findMany({
+      where,
+      orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
+      skip: (page - 1) * limit,
+      take: limit,
+      include: marketplaceDisputeInclude(),
+    }),
+    prisma.marketplaceDispute.count({ where }),
+  ])
+  res.json({ disputes, totalCount, hasMore: page * limit < totalCount })
+})
+
+app.post('/api/superadmin/marketplace/disputes/:id/status', requireSuperadmin, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const status = String(req.body?.status ?? '').toUpperCase()
+  if (!(MARKETPLACE_DISPUTE_STATUSES as readonly string[]).includes(status)) {
+    return res.status(400).json({ message: 'Choose a valid dispute status.' })
+  }
+  const existing = await prisma.marketplaceDispute.findUnique({ where: { id: String(req.params.id) } })
+  if (!existing) return res.status(404).json({ message: 'Dispute not found.' })
+  if (!isMarketplaceDisputeStatusTransitionAllowed(existing.status, status)) {
+    return res.status(409).json({ message: `A dispute cannot move from ${existing.status} to ${status}.` })
+  }
+  const dispute = await prisma.$transaction(async (tx) => {
+    const changed = await tx.marketplaceDispute.updateMany({
+      where: { id: existing.id, status: existing.status },
+      data: { status, resolvedAt: status === 'RESOLVED' ? new Date() : null },
+    })
+    if (!changed.count) return null
+    const updated = await tx.marketplaceDispute.findUnique({ where: { id: existing.id } })
+    if (!updated) return null
+    await tx.marketplaceDisputeMessage.create({
+      data: {
+        disputeId: updated.id,
+        authorUserId: user.id,
+        authorName: user.name,
+        authorRole: 'SUPERADMIN',
+        body: `Status changed to ${status.replaceAll('_', ' ').toLowerCase()}.`,
+      },
+    })
+    await writeSuperadminAudit(req, user, 'MARKETPLACE_DISPUTE_STATUS_UPDATED', 'MARKETPLACE_DISPUTE', updated.id, `Changed marketplace dispute status to ${status}.`, { status }, tx)
+    return tx.marketplaceDispute.findUnique({
+      where: { id: updated.id },
+      include: marketplaceDisputeInclude(),
+    })
+  })
+  if (!dispute) return res.status(409).json({ message: 'The dispute changed before its status could be updated.' })
+  res.json({ dispute })
 })
 
 // POST /api/purchase-orders/:id/acknowledge — supplier acknowledges a PO
@@ -6262,11 +6969,11 @@ app.post('/api/purchase-orders/:id/acknowledge', requireAuth, async (req, res) =
 
   const po = await prisma.purchaseOrder.findFirst({ where: { id: String(req.params.id), supplierOrgId: actor.organisationId } })
   if (!po) return res.status(404).json({ message: 'Purchase order not found.' })
-  if (po.status !== 'ISSUED') return res.status(409).json({ message: 'Only issued purchase orders can be acknowledged.' })
+  if (po.status !== 'ISSUED') return res.status(409).json({ message: 'Only issued purchase orders can be accepted.' })
 
   const purchaseOrder = await prisma.purchaseOrder.update({
     where: { id: po.id },
-    data: { status: 'ACKNOWLEDGED', acknowledgedAt: new Date() },
+    data: { status: 'ACCEPTED', acknowledgedAt: new Date() },
   })
   res.json({ purchaseOrder })
 })
@@ -6280,7 +6987,7 @@ app.post('/api/purchase-orders/:id/fulfil', requireAuth, async (req, res) => {
 
   const po = await prisma.purchaseOrder.findFirst({ where: { id: String(req.params.id), supplierOrgId: actor.organisationId } })
   if (!po) return res.status(404).json({ message: 'Purchase order not found.' })
-  if (po.status !== 'ACKNOWLEDGED') return res.status(409).json({ message: 'Only acknowledged purchase orders can be fulfilled.' })
+  if (po.status !== 'ACCEPTED') return res.status(409).json({ message: 'Only accepted purchase orders can be fulfilled.' })
 
   const purchaseOrder = await prisma.purchaseOrder.update({
     where: { id: po.id },
@@ -6298,8 +7005,8 @@ app.post('/api/purchase-orders/:id/cancel', requireAuth, async (req, res) => {
 
   const po = await prisma.purchaseOrder.findFirst({ where: { id: String(req.params.id), organisationId: actor.organisationId } })
   if (!po) return res.status(404).json({ message: 'Purchase order not found.' })
-  if (po.status !== 'ISSUED' && po.status !== 'ACKNOWLEDGED') {
-    return res.status(409).json({ message: 'Only issued or acknowledged purchase orders can be cancelled.' })
+  if (po.status !== 'ISSUED' && po.status !== 'ACCEPTED') {
+    return res.status(409).json({ message: 'Only issued or accepted purchase orders can be cancelled.' })
   }
 
   const purchaseOrder = await prisma.purchaseOrder.update({
@@ -10046,6 +10753,12 @@ app.put('/api/institution/profile', requireAuth, async (req, res) => {
   if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
   const existing = await prisma.institutionProfile.findUnique({ where: { organisationId } })
   if (!existing) return res.status(404).json({ message: 'No institution profile found. Use POST to create one.' })
+  const pendingCount = await prisma.procurementRequisition.count({
+    where: { institutionId: existing.id, status: 'PENDING_APPROVAL' }
+  })
+  if (pendingCount > 0 && (req.body as Record<string, unknown>)?.approvalLevels !== undefined) {
+    return res.status(409).json({ message: 'Cannot change approval levels while requisitions are in PENDING_APPROVAL status. Approve or reject all pending requisitions first.' })
+  }
   const body = req.body as Record<string, unknown>
   const data: Record<string, unknown> = {}
   if (body.institutionType !== undefined) data.institutionType = String(body.institutionType).trim()
@@ -10054,7 +10767,9 @@ app.put('/api/institution/profile', requireAuth, async (req, res) => {
   if (body.budgetYear !== undefined) data.budgetYear = body.budgetYear ? Number(body.budgetYear) : null
   if (body.annualBudget !== undefined) data.annualBudget = body.annualBudget ? Number(body.annualBudget) : null
   if (body.currency !== undefined) data.currency = String(body.currency)
-  if (body.approvalLevels !== undefined) data.approvalLevels = Number(body.approvalLevels)
+  if (body.approvalLevels !== undefined) {
+    data.approvalLevels = Number(body.approvalLevels)
+  }
   const profile = await prisma.institutionProfile.update({ where: { organisationId }, data })
   res.json({ profile: { ...profile, annualBudget: profile.annualBudget ? Number(profile.annualBudget) : null } })
 })
@@ -10226,13 +10941,33 @@ app.post('/api/institution/requisitions/:id/approve', requireTeamRole('ADMIN', '
   })
   if (!requisition) return res.status(404).json({ message: 'Requisition not found.' })
   if (requisition.status !== 'PENDING_APPROVAL') return res.status(409).json({ message: 'Only PENDING_APPROVAL requisitions can be approved.' })
+  // Finding #1: prevent the requisition creator from approving their own request,
+  // and prevent the same person from approving multiple levels (self-walking the chain).
+  if (user.id === requisition.requestedBy) {
+    return res.status(403).json({ message: 'You cannot approve your own requisition.' })
+  }
+  const alreadyApproved = requisition.approvals.some((a) => a.approverId === user.id && a.status === 'APPROVED')
+  if (alreadyApproved) {
+    return res.status(403).json({ message: 'You have already approved a previous level of this requisition.' })
+  }
   const pendingApproval = requisition.approvals.find((a) => a.status === 'PENDING')
   if (!pendingApproval) return res.status(409).json({ message: 'No pending approval level found.' })
+  if (pendingApproval.approverId === user.id) {
+    return res.status(403).json({ message: 'You cannot approve your own requisition.' })
+  }
   const body = req.body as Record<string, unknown>
   const comments = body.comments ? String(body.comments).trim() : null
+  const approver = await loadUserWithTeamRole(user.id)
   await prisma.procurementApproval.update({
     where: { id: pendingApproval.id },
-    data: { status: 'APPROVED', comments, decidedAt: new Date() },
+    data: {
+      approverId: user.id,
+      approverName: user.name,
+      approverRole: approver?.teamRole ?? pendingApproval.approverRole,
+      status: 'APPROVED',
+      comments,
+      decidedAt: new Date(),
+    },
   })
   const isFinalLevel = pendingApproval.level >= institution.approvalLevels
   if (isFinalLevel) {
@@ -10240,14 +10975,34 @@ app.post('/api/institution/requisitions/:id/approve', requireTeamRole('ADMIN', '
     return res.json({ requisition: { ...updated, estimatedAmount: updated.estimatedAmount ? Number(updated.estimatedAmount) : null }, approved: true })
   }
   const nextLevel = pendingApproval.level + 1
-  const fullUser = await loadUserWithTeamRole(user.id)
+  // Finding #1: designate the next level's approver instead of re-using the
+  // current approver. Prefer the organisation owner, then any other senior
+  // member who is neither the requester nor the current approver.
+  const organisation = await prisma.organisation.findUnique({ where: { id: organisationId }, select: { ownerId: true } })
+  let designated = organisation?.ownerId ?? user.id
+  if (designated === requisition.requestedBy || designated === user.id) {
+    const alternative = await prisma.user.findFirst({
+      where: {
+        activeOrganisationId: organisationId,
+        teamRole: { in: ['ADMIN', 'OWNER'] },
+        id: { notIn: [requisition.requestedBy, user.id] },
+      },
+      select: { id: true },
+      orderBy: { createdAt: 'asc' },
+    })
+    if (alternative) designated = alternative.id
+  }
+  if (designated === user.id) {
+    return res.status(403).json({ message: 'No other approver available. Please assign a team member as approver.' })
+  }
+  const designatedUser = await prisma.user.findUnique({ where: { id: designated }, select: { id: true, name: true, teamRole: true } })
   await prisma.procurementApproval.create({
     data: {
       requisitionId: requisition.id,
       level: nextLevel,
-      approverId: user.id,
-      approverName: user.name,
-      approverRole: fullUser?.teamRole ?? 'ADMIN',
+      approverId: designatedUser?.id ?? designated,
+      approverName: designatedUser?.name ?? 'Designated approver',
+      approverRole: (designatedUser?.teamRole as string) ?? 'OWNER',
       status: 'PENDING',
     },
   })
@@ -10268,14 +11023,26 @@ app.post('/api/institution/requisitions/:id/reject', requireTeamRole('ADMIN', 'O
   })
   if (!requisition) return res.status(404).json({ message: 'Requisition not found.' })
   if (requisition.status !== 'PENDING_APPROVAL') return res.status(409).json({ message: 'Only PENDING_APPROVAL requisitions can be rejected.' })
+  // Finding #1: prevent the requisition creator from rejecting their own request.
+  if (user.id === requisition.requestedBy) {
+    return res.status(403).json({ message: 'You cannot reject your own requisition.' })
+  }
   const pendingApproval = requisition.approvals.find((a) => a.status === 'PENDING')
   if (!pendingApproval) return res.status(409).json({ message: 'No pending approval level found.' })
   const body = req.body as Record<string, unknown>
   const comments = body.comments ? String(body.comments).trim() : null
   if (!comments) return res.status(400).json({ message: 'comments are required when rejecting.' })
+  const approver = await loadUserWithTeamRole(user.id)
   await prisma.procurementApproval.update({
     where: { id: pendingApproval.id },
-    data: { status: 'REJECTED', comments, decidedAt: new Date() },
+    data: {
+      approverId: user.id,
+      approverName: user.name,
+      approverRole: approver?.teamRole ?? pendingApproval.approverRole,
+      status: 'REJECTED',
+      comments,
+      decidedAt: new Date(),
+    },
   })
   const updated = await prisma.procurementRequisition.update({ where: { id: requisition.id }, data: { status: 'REJECTED' } })
   res.json({ requisition: { ...updated, estimatedAmount: updated.estimatedAmount ? Number(updated.estimatedAmount) : null } })
@@ -10294,6 +11061,9 @@ app.post('/api/institution/requisitions/:id/convert-to-rfq', requireAuth, async 
   })
   if (!requisition) return res.status(404).json({ message: 'Requisition not found.' })
   if (requisition.status !== 'APPROVED') return res.status(409).json({ message: 'Only APPROVED requisitions can be converted to RFQ.' })
+  if (requisition.budgetId && (!requisition.estimatedAmount || Number(requisition.estimatedAmount) === 0)) {
+    return res.status(400).json({ message: 'estimatedAmount is required when a budget is linked.' })
+  }
   const lineItems = Array.isArray(requisition.lineItems) ? requisition.lineItems as Array<Record<string, unknown>> : []
   const rfqLineItems = lineItems.map((item, index) => ({
     description: String(item.description ?? 'Item'),
@@ -10329,15 +11099,570 @@ app.post('/api/institution/requisitions/:id/convert-to-rfq', requireAuth, async 
     })
     if (requisition.budget && requisition.estimatedAmount) {
       const newSpent = roundMoney(Number(requisition.budget.spentAmount) + Number(requisition.estimatedAmount))
+      const isExhausted = newSpent >= Number(requisition.budget.totalAmount)
       await tx.procurementBudget.update({
         where: { id: requisition.budget.id },
-        data: { spentAmount: newSpent },
+        data: { spentAmount: newSpent, ...(isExhausted ? { status: 'EXHAUSTED' } : {}) },
       })
+      return { rfq, budgetDebited: true }
     }
-    return rfq
+    return { rfq, budgetDebited: false }
   })
-  res.json({ rfqId: result.id, message: 'Requisition converted to RFQ successfully.' })
+  // Finding #2: surface budget-debit status so callers know whether a budget was updated.
+  res.json({ rfqId: result.rfq.id, budgetDebited: result.budgetDebited, message: result.budgetDebited ? 'Requisition converted to RFQ successfully.' : 'Requisition converted to RFQ successfully. No budget was debited (no linked budget or estimated amount).' })
 })
+
+// ---- Phase 5: Scale and ecosystem ----
+
+type Phase5ApiContext = { organisationId: string; userId: string; scopes: string[] | null }
+type Phase5ApiRequest = Request & { phase5Api?: Phase5ApiContext }
+
+const API_KEY_SCOPES = ['quotes:read', 'quotes:write', 'products:read'] as const
+type ApiKeyScope = (typeof API_KEY_SCOPES)[number]
+
+async function resolvePhase5ApiContext(req: Request, res: Response): Promise<Phase5ApiContext | null> {
+  const sessionToken = readTokenFromRequest(req)
+  if (sessionToken) {
+    const user = await loadUserFromToken(sessionToken)
+    if (user) {
+      if (user.role === 'SUPERADMIN') {
+        if (!(await hasVerifiedSuperadminSession(sessionToken, user.id))) {
+          res.status(403).json({ message: 'Verify your authenticator code to continue.', code: 'MFA_REQUIRED' })
+          return null
+        }
+        res.status(403).json({ message: 'Superadmin accounts cannot use workspace API endpoints.' })
+        return null
+      }
+      const workspace = await getWorkspaceSuspension(user.id)
+      if (workspace && workspace.status !== 'ACTIVE') {
+        res.status(403).json(workspaceAccessError(workspace.status, workspace.suspensionReason))
+        return null
+      }
+      if (!await workspaceBillingIsCurrent(user.id)) {
+        res.status(402).json({ message: 'Your trial or subscription has ended. Complete payment to reopen this workspace.', code: 'SUBSCRIPTION_PAYMENT_REQUIRED' })
+        return null
+      }
+      const organisationId = await getOrganisationId(user.id)
+      if (!organisationId) {
+        res.status(409).json({ message: 'Set up a business workspace first.' })
+        return null
+      }
+      return { organisationId, userId: user.id, scopes: null }
+    }
+  }
+
+  const authorization = req.get('authorization') ?? ''
+  const tokenMatch = /^Bearer (iq_live_[a-f0-9]{64})$/i.exec(authorization)
+  if (!tokenMatch) {
+    res.status(401).json({ message: 'A valid session or developer API key is required.' })
+    return null
+  }
+  const keyHash = createHash('sha256').update(tokenMatch[1]).digest('hex')
+  const apiKey = await prisma.apiKey.findUnique({ where: { keyHash } })
+  if (!apiKey || apiKey.revokedAt || (apiKey.expiresAt && apiKey.expiresAt <= new Date())) {
+    res.status(401).json({ message: 'The developer API key is invalid, revoked, or expired.' })
+    return null
+  }
+  const organisation = await prisma.organisation.findUnique({
+    where: { id: apiKey.organisationId },
+    select: { id: true, ownerId: true, status: true, suspensionReason: true },
+  })
+  if (!organisation) {
+    res.status(401).json({ message: 'The developer API key is invalid.' })
+    return null
+  }
+  if (organisation.status !== 'ACTIVE') {
+    res.status(403).json(workspaceAccessError(organisation.status, organisation.suspensionReason))
+    return null
+  }
+  if (!await workspaceBillingIsCurrent(organisation.ownerId)) {
+    res.status(402).json({ message: 'Your trial or subscription has ended. Complete payment to reopen this workspace.', code: 'SUBSCRIPTION_PAYMENT_REQUIRED' })
+    return null
+  }
+  const scopes = Array.isArray(apiKey.scopes) ? apiKey.scopes.filter((scope): scope is string => typeof scope === 'string') : []
+  void prisma.apiKey.update({ where: { id: apiKey.id }, data: { lastUsedAt: new Date() } })
+    .catch((error: unknown) => console.error('[developer-api] failed to update key usage:', error instanceof Error ? error.message : 'unknown error'))
+  return { organisationId: organisation.id, userId: organisation.ownerId, scopes }
+}
+
+const phase5ApiAuth = async (req: Request, res: Response, next: NextFunction) => {
+  const context = await resolvePhase5ApiContext(req, res)
+  if (!context) return
+  ;(req as Phase5ApiRequest).phase5Api = context
+  next()
+}
+
+function requireApiKeyScope(scope: ApiKeyScope) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const context = (req as Phase5ApiRequest).phase5Api
+    if (!context) return res.status(401).json({ message: 'Unauthorized' })
+    if (context.scopes && !context.scopes.includes(scope)) return res.status(403).json({ message: `This API key does not have the ${scope} scope.` })
+    next()
+  }
+}
+
+app.get('/api/developer/keys', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const apiKeys = await prisma.apiKey.findMany({
+    where: { organisationId },
+    orderBy: { createdAt: 'desc' },
+    select: { id: true, name: true, prefix: true, scopes: true, lastUsedAt: true, expiresAt: true, revokedAt: true, createdAt: true },
+  })
+  res.json({ apiKeys })
+})
+
+app.post('/api/developer/keys', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const entitlements = await getEntitlements(organisationId)
+  if (!featureAllowed(entitlements, 'developerApi')) return res.status(403).json({ message: featureUnavailableMessage('developerApi', 'Developer API access'), code: PLAN_FEATURE_CODE })
+  const name = String(req.body?.name ?? '').trim()
+  const inputScopes = req.body?.scopes
+  const scopes = Array.isArray(inputScopes) ? [...new Set(inputScopes.filter((scope): scope is ApiKeyScope => typeof scope === 'string' && API_KEY_SCOPES.includes(scope as ApiKeyScope)))] : []
+  if (!name || name.length > 100) return res.status(400).json({ message: 'Enter an API key name (up to 100 characters).' })
+  if (!scopes.length || scopes.length !== (Array.isArray(inputScopes) ? new Set(inputScopes).size : 0)) return res.status(400).json({ message: 'Choose one or more valid API key scopes.' })
+  const expiresAt = req.body?.expiresAt ? new Date(String(req.body.expiresAt)) : null
+  if (expiresAt && (Number.isNaN(expiresAt.getTime()) || expiresAt <= new Date())) return res.status(400).json({ message: 'Enter a valid future expiry date.' })
+  const activeKeyCount = await prisma.apiKey.count({ where: { organisationId, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] } })
+  if (activeKeyCount >= 20) return res.status(409).json({ message: 'A workspace can have at most 20 active developer keys.' })
+  const key = `iq_live_${randomBytes(32).toString('hex')}`
+  const apiKey = await prisma.apiKey.create({
+    data: {
+      organisationId,
+      name,
+      keyHash: createHash('sha256').update(key).digest('hex'),
+      prefix: key.slice(8, 16),
+      scopes,
+      expiresAt,
+    },
+    select: { id: true, name: true, prefix: true, scopes: true, expiresAt: true, createdAt: true },
+  })
+  res.status(201).json({ apiKey: { ...apiKey, key } })
+})
+
+app.delete('/api/developer/keys/:id', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const result = await prisma.apiKey.updateMany({
+    where: { id: String(req.params.id), organisationId, revokedAt: null },
+    data: { revokedAt: new Date() },
+  })
+  if (!result.count) return res.status(404).json({ message: 'Active API key not found.' })
+  res.json({ success: true })
+})
+
+app.get('/api/v1/quotes', phase5ApiAuth, requireApiKeyScope('quotes:read'), async (req, res) => {
+  const { organisationId } = (req as Phase5ApiRequest).phase5Api!
+  const page = Math.max(1, Number(req.query.page) || 1)
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50))
+  const [quotes, totalCount] = await Promise.all([
+    prisma.quote.findMany({
+      where: { organisationId },
+      orderBy: { updatedAt: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+      select: {
+        id: true, documentNumber: true, status: true, currency: true, validUntil: true,
+        subtotal: true, taxTotal: true, total: true, createdAt: true, updatedAt: true,
+        customer: { select: { id: true, name: true } },
+        lines: { orderBy: { position: 'asc' } },
+      },
+    }),
+    prisma.quote.count({ where: { organisationId } }),
+  ])
+  res.json({
+    quotes: quotes.map((quote) => ({
+      ...serializeQuote(quote),
+      lines: quote.lines.map((line) => ({
+        id: line.id, description: line.description, quantity: Number(line.quantity),
+        unit: line.unit, unitPrice: Number(line.unitPrice), taxRate: line.taxRate === null ? null : Number(line.taxRate),
+      })),
+    })),
+    page,
+    limit,
+    totalCount,
+    hasMore: page * limit < totalCount,
+  })
+})
+
+app.get('/api/v1/quotes/:id', phase5ApiAuth, requireApiKeyScope('quotes:read'), async (req, res) => {
+  const { organisationId } = (req as Phase5ApiRequest).phase5Api!
+  const quote = await prisma.quote.findFirst({
+    where: { id: String(req.params.id), organisationId },
+    select: {
+      id: true, documentNumber: true, status: true, currency: true, validUntil: true,
+      notes: true, terms: true, subtotal: true, taxTotal: true, total: true, createdAt: true, updatedAt: true,
+      customer: { select: { id: true, name: true } },
+      lines: { orderBy: { position: 'asc' } },
+    },
+  })
+  if (!quote) return res.status(404).json({ message: 'Quote not found.' })
+  res.json({
+    quote: {
+      ...serializeQuote(quote),
+      lines: quote.lines.map((line) => ({
+        id: line.id, description: line.description, quantity: Number(line.quantity),
+        unit: line.unit, unitPrice: Number(line.unitPrice), taxRate: line.taxRate === null ? null : Number(line.taxRate),
+      })),
+    },
+  })
+})
+
+app.get('/api/v1/products', phase5ApiAuth, requireApiKeyScope('products:read'), async (req, res) => {
+  const { organisationId } = (req as Phase5ApiRequest).phase5Api!
+  const items = await prisma.serviceItem.findMany({
+    where: { organisationId, active: true },
+    orderBy: [{ category: 'asc' }, { name: 'asc' }],
+    select: { id: true, name: true, category: true, kind: true, description: true, unit: true, defaultPrice: true, defaultTaxRate: true, sku: true, updatedAt: true },
+  })
+  res.json({ products: items.map((item) => ({ ...item, defaultPrice: Number(item.defaultPrice), defaultTaxRate: item.defaultTaxRate === null ? null : Number(item.defaultTaxRate) })) })
+})
+
+app.post('/api/v1/quotes', phase5ApiAuth, requireApiKeyScope('quotes:write'), async (req, res) => {
+  const context = (req as Phase5ApiRequest).phase5Api!
+  const organisation = await prisma.organisation.findUnique({ where: { id: context.organisationId } })
+  if (!organisation?.name) return res.status(409).json({ message: 'Complete your business profile before creating a quote.' })
+  const customerId = String(req.body?.customerId ?? '')
+  const customer = await prisma.customer.findFirst({ where: { id: customerId, organisationId: organisation.id } })
+  if (!customer) return res.status(400).json({ message: 'Choose a customer for this quote.' })
+  const limits = await getEntitlements(organisation.id)
+  if (!quotaState(await countQuotesThisMonth(organisation.id), limits.quotesPerMonth).allowed) {
+    return res.status(403).json({ message: limitReachedMessage('quotes', limits.quotesPerMonth), code: PLAN_LIMIT_CODE })
+  }
+  const amounts = normalizeQuoteLines(req.body?.lines ?? [], Number(organisation.defaultTaxRate ?? 0))
+  if (!amounts) return res.status(400).json({ message: 'Quote lines are invalid.' })
+  const validUntil = req.body?.validUntil ? new Date(String(req.body.validUntil)) : null
+  if (validUntil && Number.isNaN(validUntil.getTime())) return res.status(400).json({ message: 'Enter a valid expiry date.' })
+  try {
+    const quote = await prisma.$transaction(async (transaction) => {
+      await reserveTrialSlot(transaction, organisation.id, 'quotes')
+      const year = new Date().getFullYear()
+      const sequence = await transaction.quoteSequence.upsert({
+        where: { organisationId_year: { organisationId: organisation.id, year } },
+        update: { nextNumber: { increment: 1 } },
+        create: { organisationId: organisation.id, year, nextNumber: 1 },
+      })
+      const documentNumber = `${organisation.quotePrefix || 'QT'}-${year}-${String(sequence.nextNumber).padStart(4, '0')}`
+      return transaction.quote.create({
+        data: {
+          organisationId: organisation.id, ownerId: context.userId, customerId, documentNumber,
+          currency: organisation.currency, validUntil, notes: String(req.body?.notes ?? '').trim() || null,
+          terms: String(req.body?.terms ?? organisation.terms ?? '').trim() || null,
+          subtotal: amounts.subtotal, taxTotal: amounts.taxTotal, total: amounts.total,
+          lines: { create: amounts.lines },
+        },
+        include: { customer: { select: { id: true, name: true } }, lines: { orderBy: { position: 'asc' } } },
+      })
+    })
+    res.status(201).json({ quote: serializeQuote(quote) })
+  } catch (error) {
+    if (error instanceof TrialLimitReachedError) return res.status(403).json({ message: error.message, code: PLAN_LIMIT_CODE, kind: error.kind, limit: TRIAL_LIMITS[error.kind] })
+    throw error
+  }
+})
+
+app.post('/api/notifications/push/subscribe', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const endpoint = String(req.body?.endpoint ?? '').trim()
+  const p256dh = String(req.body?.p256dh ?? '').trim()
+  const auth = String(req.body?.auth ?? '').trim()
+  let endpointUrl: URL
+  try { endpointUrl = new URL(endpoint) } catch { return res.status(400).json({ message: 'Enter a valid push subscription endpoint.' }) }
+  if (endpointUrl.protocol !== 'https:' || !p256dh || !auth || endpoint.length > 2048) return res.status(400).json({ message: 'A secure endpoint and valid encryption keys are required.' })
+  const existing = await prisma.pushSubscription.findUnique({ where: { endpoint }, select: { id: true, userId: true } })
+  if (existing && existing.userId !== user.id) return res.status(409).json({ message: 'This push endpoint is already registered to another account.' })
+  const subscription = existing
+    ? await prisma.pushSubscription.update({ where: { id: existing.id }, data: { p256dh, auth } })
+    : await prisma.pushSubscription.create({ data: { userId: user.id, endpoint, p256dh, auth } })
+  res.json({ subscription: { id: subscription.id, endpoint: subscription.endpoint } })
+})
+
+app.delete('/api/notifications/push/unsubscribe', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const endpoint = String(req.body?.endpoint ?? '').trim()
+  if (!endpoint) return res.status(400).json({ message: 'Push subscription endpoint is required.' })
+  await prisma.pushSubscription.deleteMany({ where: { userId: user.id, endpoint } })
+  res.json({ success: true })
+})
+
+const RESTOCKING_FREQUENCIES = ['WEEKLY', 'MONTHLY', 'QUARTERLY'] as const
+type RestockingFrequency = (typeof RESTOCKING_FREQUENCIES)[number]
+
+function nextRestockingDate(from: Date, frequency: RestockingFrequency) {
+  if (frequency === 'WEEKLY') {
+    const next = new Date(from)
+    next.setUTCDate(next.getUTCDate() + 7)
+    return next
+  }
+  const months = frequency === 'MONTHLY' ? 1 : 3
+  const targetMonth = from.getUTCMonth() + months
+  const targetYear = from.getUTCFullYear() + Math.floor(targetMonth / 12)
+  const normalizedMonth = targetMonth % 12
+  const lastDay = new Date(Date.UTC(targetYear, normalizedMonth + 1, 0)).getUTCDate()
+  return new Date(Date.UTC(
+    targetYear,
+    normalizedMonth,
+    Math.min(from.getUTCDate(), lastDay),
+    from.getUTCHours(),
+    from.getUTCMinutes(),
+    from.getUTCSeconds(),
+    from.getUTCMilliseconds(),
+  ))
+}
+
+function normalizeRestockingLines(input: unknown) {
+  if (!Array.isArray(input) || input.length === 0 || input.length > 100) return null
+  const lines: Array<{ description: string; quantity: number; unit: string; unitPrice: number }> = []
+  for (const raw of input) {
+    if (!raw || typeof raw !== 'object') return null
+    const item = raw as Record<string, unknown>
+    const description = String(item.description ?? '').trim().slice(0, 250)
+    const quantity = Number(item.quantity)
+    const unitPrice = Number(item.unitPrice)
+    const unit = String(item.unit ?? 'unit').trim().slice(0, 24) || 'unit'
+    if (!description || !Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(unitPrice) || unitPrice < 0) return null
+    lines.push({ description, quantity, unit, unitPrice })
+  }
+  return lines
+}
+
+async function runRestockingSchedule(scheduleId: string, organisationId: string, scheduled = false) {
+  const now = new Date()
+  return prisma.$transaction(async (tx) => {
+    const schedule = await tx.restockingSchedule.findFirst({ where: { id: scheduleId, organisationId, active: true } })
+    if (!schedule || (scheduled && schedule.nextRunAt > now)) return null
+    const frequency = schedule.frequency as RestockingFrequency
+    const nextRunAt = nextRestockingDate(scheduled ? schedule.nextRunAt : now, frequency)
+    const claimed = await tx.restockingSchedule.updateMany({
+      where: {
+        id: scheduleId,
+        organisationId,
+        active: true,
+        lastRunAt: schedule.lastRunAt,
+        AND: [
+          { nextRunAt: schedule.nextRunAt },
+          ...(scheduled ? [{ nextRunAt: { lte: now } }] : []),
+        ],
+      },
+      data: { lastRunAt: now, nextRunAt },
+    })
+    if (!claimed.count) return null
+    const baseItems = normalizeRestockingLines(schedule.lineItems)
+    if (!baseItems) throw new Error(`Restocking schedule ${schedule.id} contains invalid line items.`)
+    let result: { type: 'PURCHASE_ORDER' | 'RFQ'; id: string }
+    if (schedule.supplierOrgId) {
+      const supplierProfile = await tx.marketplaceProfile.findFirst({
+        where: { organisationId: schedule.supplierOrgId, role: { in: ['SUPPLIER', 'BOTH'] }, verificationStatus: 'VERIFIED' },
+        select: { organisationId: true },
+      })
+      if (schedule.supplierOrgId === organisationId) throw new Error(`Restocking schedule ${schedule.id} cannot target its own workspace.`)
+      if (!supplierProfile) throw new Error(`Restocking schedule ${schedule.id} targets an unverified supplier.`)
+      const subtotal = roundMoney(baseItems.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0))
+      const poNumber = await generatePoNumber(tx, organisationId)
+      const purchaseOrder = await tx.purchaseOrder.create({
+        data: {
+          organisationId,
+          supplierOrgId: schedule.supplierOrgId,
+          poNumber,
+          status: 'ISSUED',
+          lineItems: baseItems,
+          currency: schedule.currency,
+          subtotal,
+          total: subtotal,
+          notes: schedule.notes,
+          deliveryAddress: schedule.deliveryAddress,
+          issuedAt: now,
+        },
+        select: { id: true },
+      })
+      result = { type: 'PURCHASE_ORDER', id: purchaseOrder.id }
+    } else {
+      const rfq = await tx.rFQ.create({
+        data: {
+          organisationId,
+          title: `Restocking: ${schedule.name}`,
+          description: schedule.notes,
+          category: 'restocking',
+          currency: schedule.currency,
+          location: schedule.deliveryAddress,
+          status: 'OPEN',
+          lineItems: { create: baseItems.map((item, index) => ({ ...item, sortPosition: index })) },
+        },
+        select: { id: true },
+      })
+      result = { type: 'RFQ', id: rfq.id }
+    }
+    return result
+  })
+}
+
+app.get('/api/restocking', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const schedules = await prisma.restockingSchedule.findMany({
+    where: { organisationId },
+    orderBy: { nextRunAt: 'asc' },
+    include: { supplier: { select: { id: true, name: true } } },
+  })
+  res.json({ schedules })
+})
+
+app.post('/api/restocking', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const entitlements = await getEntitlements(organisationId)
+  if (!featureAllowed(entitlements, 'restocking')) return res.status(403).json({ message: featureUnavailableMessage('restocking', 'Recurring restocking'), code: PLAN_FEATURE_CODE })
+  const name = String(req.body?.name ?? '').trim()
+  const frequency = String(req.body?.frequency ?? '').toUpperCase()
+  const nextRunAt = new Date(String(req.body?.nextRunAt ?? ''))
+  const lineItems = normalizeRestockingLines(req.body?.lineItems)
+  const supplierId = req.body?.supplierId ? String(req.body.supplierId) : null
+  const supplierOrgId = req.body?.supplierOrgId ? String(req.body.supplierOrgId) : null
+  if (!name || name.length > 120 || !RESTOCKING_FREQUENCIES.includes(frequency as RestockingFrequency)) return res.status(400).json({ message: 'Enter a schedule name and valid frequency.' })
+  if (Number.isNaN(nextRunAt.getTime()) || nextRunAt <= new Date()) return res.status(400).json({ message: 'Choose a future next-run date.' })
+  if (!lineItems) return res.status(400).json({ message: 'Add at least one valid line item.' })
+  if (supplierId) {
+    const supplier = await prisma.supplier.findFirst({ where: { id: supplierId, organisationId, active: true } })
+    if (!supplier) return res.status(400).json({ message: 'Choose an active supplier from this workspace.' })
+  }
+  if (supplierOrgId) {
+    if (supplierOrgId === organisationId) return res.status(400).json({ message: 'A workspace cannot target itself as a supplier.' })
+    const supplier = await prisma.marketplaceProfile.findFirst({ where: { organisationId: supplierOrgId, role: { in: ['SUPPLIER', 'BOTH'] }, verificationStatus: 'VERIFIED' } })
+    if (!supplier) return res.status(400).json({ message: 'Choose a verified marketplace supplier.' })
+  }
+  const currency = String(req.body?.currency ?? 'KES').trim().toUpperCase()
+  if (!/^[A-Z]{3}$/.test(currency)) return res.status(400).json({ message: 'Enter a valid three-letter currency code.' })
+  const schedule = await prisma.restockingSchedule.create({
+    data: {
+      organisationId, name, supplierId, supplierOrgId, frequency,
+      nextRunAt, lineItems,
+      currency,
+      deliveryAddress: String(req.body?.deliveryAddress ?? '').trim().slice(0, 1000) || null,
+      notes: String(req.body?.notes ?? '').trim().slice(0, 2000) || null,
+    },
+  })
+  res.status(201).json({ schedule })
+})
+
+app.put('/api/restocking/:id', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const entitlements = await getEntitlements(organisationId)
+  if (!featureAllowed(entitlements, 'restocking')) return res.status(403).json({ message: featureUnavailableMessage('restocking', 'Recurring restocking'), code: PLAN_FEATURE_CODE })
+  const existing = await prisma.restockingSchedule.findFirst({ where: { id: String(req.params.id), organisationId } })
+  if (!existing) return res.status(404).json({ message: 'Restocking schedule not found.' })
+  const name = String(req.body?.name ?? existing.name).trim()
+  const frequency = String(req.body?.frequency ?? existing.frequency).toUpperCase()
+  const nextRunAt = req.body?.nextRunAt === undefined ? existing.nextRunAt : new Date(String(req.body.nextRunAt))
+  const lineItems = req.body?.lineItems === undefined ? normalizeRestockingLines(existing.lineItems) : normalizeRestockingLines(req.body.lineItems)
+  if (!name || name.length > 120 || !RESTOCKING_FREQUENCIES.includes(frequency as RestockingFrequency)) return res.status(400).json({ message: 'Enter a schedule name and valid frequency.' })
+  if (Number.isNaN(nextRunAt.getTime()) || (req.body?.nextRunAt !== undefined && nextRunAt <= new Date())) return res.status(400).json({ message: 'Choose a future next-run date.' })
+  if (!lineItems) return res.status(400).json({ message: 'Add at least one valid line item.' })
+  const supplierId = req.body?.supplierId === undefined ? existing.supplierId : req.body.supplierId ? String(req.body.supplierId) : null
+  const supplierOrgId = req.body?.supplierOrgId === undefined ? existing.supplierOrgId : req.body.supplierOrgId ? String(req.body.supplierOrgId) : null
+  if (supplierId) {
+    const supplier = await prisma.supplier.findFirst({ where: { id: supplierId, organisationId, active: true } })
+    if (!supplier) return res.status(400).json({ message: 'Choose an active supplier from this workspace.' })
+  }
+  if (supplierOrgId) {
+    if (supplierOrgId === organisationId) return res.status(400).json({ message: 'A workspace cannot target itself as a supplier.' })
+    const supplier = await prisma.marketplaceProfile.findFirst({ where: { organisationId: supplierOrgId, role: { in: ['SUPPLIER', 'BOTH'] }, verificationStatus: 'VERIFIED' } })
+    if (!supplier) return res.status(400).json({ message: 'Choose a verified marketplace supplier.' })
+  }
+  const currency = String(req.body?.currency ?? existing.currency).trim().toUpperCase()
+  if (!/^[A-Z]{3}$/.test(currency)) return res.status(400).json({ message: 'Enter a valid three-letter currency code.' })
+  const schedule = await prisma.restockingSchedule.update({
+    where: { id: existing.id },
+    data: {
+      name, frequency, nextRunAt, lineItems,
+      supplierId,
+      supplierOrgId,
+      currency,
+      deliveryAddress: req.body?.deliveryAddress === undefined ? existing.deliveryAddress : String(req.body.deliveryAddress).trim().slice(0, 1000) || null,
+      notes: req.body?.notes === undefined ? existing.notes : String(req.body.notes).trim().slice(0, 2000) || null,
+    },
+  })
+  res.json({ schedule })
+})
+
+app.post('/api/restocking/:id/pause', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const result = await prisma.restockingSchedule.updateMany({ where: { id: String(req.params.id), organisationId }, data: { active: false } })
+  if (!result.count) return res.status(404).json({ message: 'Restocking schedule not found.' })
+  res.json({ success: true })
+})
+
+app.post('/api/restocking/:id/resume', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const entitlements = await getEntitlements(organisationId)
+  if (!featureAllowed(entitlements, 'restocking')) return res.status(403).json({ message: featureUnavailableMessage('restocking', 'Recurring restocking'), code: PLAN_FEATURE_CODE })
+  const result = await prisma.restockingSchedule.updateMany({ where: { id: String(req.params.id), organisationId }, data: { active: true } })
+  if (!result.count) return res.status(404).json({ message: 'Restocking schedule not found.' })
+  res.json({ success: true })
+})
+
+app.post('/api/restocking/:id/run-now', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const schedule = await prisma.restockingSchedule.findFirst({ where: { id: String(req.params.id), organisationId } })
+  if (!schedule) return res.status(404).json({ message: 'Restocking schedule not found.' })
+  const entitlements = await getEntitlements(organisationId)
+  if (!featureAllowed(entitlements, 'restocking')) return res.status(403).json({ message: featureUnavailableMessage('restocking', 'Recurring restocking'), code: PLAN_FEATURE_CODE })
+  if (!schedule.active) return res.status(409).json({ message: 'Resume this restocking schedule before running it.' })
+  try {
+    const result = await runRestockingSchedule(schedule.id, organisationId)
+    if (!result) return res.status(409).json({ message: 'This schedule is already being processed.' })
+    res.json(result)
+  } catch (error) {
+    console.error(`[restocking] failed to run ${schedule.id}:`, error instanceof Error ? error.message : 'unknown error')
+    return res.status(409).json({ message: error instanceof Error ? error.message : 'Unable to run this restocking schedule.' })
+  }
+})
+
+async function runDueRestockingSchedules() {
+  const due = await prisma.restockingSchedule.findMany({
+    where: { active: true, nextRunAt: { lte: new Date() } },
+    select: { id: true, organisationId: true },
+    take: 100,
+    orderBy: { nextRunAt: 'asc' },
+  })
+  for (const schedule of due) {
+    try {
+      await runRestockingSchedule(schedule.id, schedule.organisationId, true)
+    } catch (error) {
+      console.error(`[restocking] scheduled run failed for ${schedule.id}:`, error instanceof Error ? error.message : 'unknown error')
+    }
+  }
+}
+
+function startRestockingScheduler() {
+  if (process.env.RESTOCKING_SWEEP_DISABLED === '1') return
+  setTimeout(() => { void runDueRestockingSchedules().catch((error) => console.error('[restocking] initial sweep failed:', error)) }, 20_000).unref?.()
+  setInterval(() => { void runDueRestockingSchedules().catch((error) => console.error('[restocking] hourly sweep failed:', error)) }, 60 * 60 * 1000).unref?.()
+}
 
 // ---- 404 handler (catches all unmatched routes) ----
 app.use((_req: Request, res: Response) => {
@@ -10399,6 +11724,7 @@ const isMainModule = process.argv[1]?.endsWith('index.js') || process.argv[1]?.e
   process.argv[1]?.includes('src/index') || process.argv[1]?.includes('dist/index')
 if (isMainModule) {
   startTrialExpirySweep()
+  startRestockingScheduler()
   void hydratePlatformNcbaConfig().catch((error: unknown) => console.error('[billing] Could not load saved NCBA configuration:', error instanceof Error ? error.message : 'unknown error')).finally(() => {
     const server = app.listen(port, () => {
       console.log(`iQuote API listening on http://localhost:${port}`)

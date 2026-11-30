@@ -1,0 +1,33 @@
+{
+  "id": "FEAT-005",
+  "type": "feat",
+  "description": "Recurring Restocking Orders (item 5.5). Add RestockingSchedule model, six REST endpoints, hourly scheduler that fires PO/RFQ creation, and RestockingPanel UI. Depends on PurchaseOrder and RFQ models already in the schema (confirmed present). Independent of FEAT-001 through FEAT-004.",
+  "status": "in_progress",
+  "steps": [
+    "1. In api/src/plans.ts: add `restocking: boolean` to the Entitlements type. Set false on STARTER, true on GROWTH and TEAM.",
+    "2. In api/prisma/schema.prisma: append the RestockingSchedule model as specified. Add `restockingSchedules RestockingSchedule[]` to Organisation.",
+    "3. Create api/prisma/migrations/20261205040000_restocking_schedules/migration.sql. Apply: cd api && npx prisma migrate deploy && npx prisma generate.",
+    "4. In api/src/index.ts add REST endpoints (all requireAuth + getOrganisationId): GET /api/restocking, POST /api/restocking (GROWTH gate; body: { name, supplierId?, supplierOrgId?, frequency, nextRunAt, lineItems, currency?, deliveryAddress?, notes? }), PUT /api/restocking/:id, POST /api/restocking/:id/pause (set active=false), POST /api/restocking/:id/resume (set active=true), POST /api/restocking/:id/run-now.",
+    "5. Implement the run-now logic as a shared async function runRestockingSchedule(scheduleId, orgId, actorId): (a) fetch the RestockingSchedule; (b) if supplierOrgId is set, create an RFQ (prisma.rFQ.create) with the schedule's lineItems mapped to RFQLineItem shapes; otherwise create a PurchaseOrder (prisma.purchaseOrder.create) with status='ISSUED', poNumber generated from the org's POSequence; (c) update lastRunAt=now(), calculate nextRunAt: WEEKLY +7 days, MONTHLY +1 calendar month, QUARTERLY +3 calendar months. Call this function from the POST /:id/run-now handler.",
+    "6. At the bottom of api/src/index.ts (after the app.listen call), add a setInterval that fires every 60 minutes: query RestockingSchedule where active=true and nextRunAt <= now(); for each result, call runRestockingSchedule(). Log errors per schedule but do not stop the loop.",
+    "7. Create web/src/RestockingPanel.tsx: list table showing name, frequency, nextRunAt as countdown (e.g. '3 days'), active status badge, and action buttons (Pause/Resume, Run now, Edit); Create/Edit modal with fields: name, supplier select (populated from GET /api/suppliers), frequency select (WEEKLY/MONTHLY/QUARTERLY), nextRunAt date, deliveryAddress textarea, notes textarea, and a line-items sub-table (description, qty, unit, unitPrice with Add/Remove rows). GROWTH gate: show upgrade prompt if entitlement is false.",
+    "8. In web/src/QuoteWorkspace.tsx: add 'restocking' to the Page type. Import RestockingPanel. Add nav button in Workspace sidebar group after Procurement (glyph ↻, label 'Restocking'), GROWTH gate. Render <RestockingPanel> when page === 'restocking'.",
+    "9. Create api/tests/phase-5-restocking.test.ts: (a) POST /api/restocking creates schedule (201); (b) POST /api/restocking/:id/run-now creates a PurchaseOrder and updates lastRunAt; (c) POST /api/restocking/:id/pause sets active=false; GET /api/restocking confirms active=false; POST /api/restocking/:id/resume sets active=true."
+  ],
+  "acceptance_criteria": [
+    "POST /api/restocking returns 201 with the new schedule",
+    "POST /api/restocking/:id/run-now returns 200 and a PurchaseOrder row exists in the database",
+    "POST /api/restocking/:id/pause sets active=false; /resume sets active=true",
+    "POST /api/restocking returns 403 for STARTER tenants",
+    "cd web && npm run build completes without TypeScript errors",
+    "cd api && npx vitest run tests/phase-5-restocking.test.ts passes all tests"
+  ],
+  "verification": [
+    "cd api && npx prisma validate",
+    "cd api && npm run build",
+    "cd api && npx vitest run tests/phase-5-restocking.test.ts",
+    "cd web && npm run build"
+  ],
+  "blocked_reason": null,
+  "findings": "Recurring schedule API, UI, and scheduler are implemented. Confirmed behavior: a specified verified supplier creates a purchase order; a schedule without a marketplace supplier creates an open RFQ. Integration coverage is present in api/tests/phase-5-features.test.ts but is skipped until the Phase 5 migrations are safely applied to a test database."
+}

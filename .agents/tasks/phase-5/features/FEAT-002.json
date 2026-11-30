@@ -1,0 +1,29 @@
+{
+  "id": "FEAT-002",
+  "type": "feat",
+  "description": "Product Variants and Specifications (item 5.2). Add ProductVariant model, four CRUD variant endpoints, Variants tab in catalogue item detail, and variant selector in the quote editor. Independent of FEAT-001 but runs after it to keep migrations sequential.",
+  "status": "in_progress",
+  "steps": [
+    "1. In api/prisma/schema.prisma: append ProductVariant model as specified. Add `variants ProductVariant[]` to ServiceItem.",
+    "2. Create api/prisma/migrations/20261205010000_product_variants/migration.sql with CREATE TABLE ProductVariant and the index statements. Apply with: cd api && npx prisma migrate deploy. Then: cd api && npx prisma generate.",
+    "3. In api/src/index.ts add: GET /api/service-items/:id/variants, POST /api/service-items/:id/variants (body: { name, sku?, defaultPrice, attributes? }), PUT /api/service-items/:id/variants/:variantId, DELETE /api/service-items/:id/variants/:variantId. All org-scoped: verify the parent ServiceItem belongs to the caller's org before operating on variants.",
+    "4. In web/src/QuoteWorkspace.tsx service-item detail/edit modal: add a 'Variants' tab. When selected, fetch GET /api/service-items/:id/variants and render the variant list with Add/Edit/Delete controls. Variant form fields: name (text), SKU (text), defaultPrice (number), attributes (textarea accepting JSON).",
+    "5. In web/src/QuoteWorkspace.tsx LineItemDescriptionField component: after the user selects an item from the catalogue dropdown, if that item has variants (determined by calling GET /api/service-items/:id/variants), show a <select> for the variant. Selecting a variant overrides unitPrice with variant.defaultPrice and appends ' — {variant.name}' to the description.",
+    "6. Create api/tests/phase-5-variants.test.ts: (a) create variant on a service item, GET returns it; (b) create second variant, GET returns both; (c) DELETE removes the first variant, GET returns only the second."
+  ],
+  "acceptance_criteria": [
+    "POST /api/service-items/:id/variants returns 201 with the new variant",
+    "GET /api/service-items/:id/variants returns all variants for that item",
+    "DELETE /api/service-items/:id/variants/:variantId returns 200 and the variant is gone",
+    "cd web && npm run build completes without TypeScript errors",
+    "cd api && npx vitest run tests/phase-5-variants.test.ts passes all tests"
+  ],
+  "verification": [
+    "cd api && npx prisma validate",
+    "cd api && npm run build",
+    "cd api && npx vitest run tests/phase-5-variants.test.ts",
+    "cd web && npm run build"
+  ],
+  "blocked_reason": null,
+  "findings": "Variant CRUD, product-only management UI, and quote-editor selection are implemented. Integration coverage is present in api/tests/phase-5-features.test.ts but is skipped until the Phase 5 migrations are safely applied to a test database."
+}

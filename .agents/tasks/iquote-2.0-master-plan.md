@@ -453,22 +453,22 @@ model OrganisationMembership {
 3. New `IndustryPackTemplate` model: mirroring `QuoteTemplate` structure.
 4. Superadmin endpoints: CRUD for packs, items, templates.
 5. `ensureIndustryDefaults()` reads from DB instead of hardcoded TypeScript.
-6. Seed migration: convert all 16 existing packs from `industry-packs.ts` into DB rows.
+6. Idempotent seed command: convert all 16 existing packs from `industry-packs.ts` into DB rows
+   without overwriting existing admin edits.
 7. Hardcoded business type dropdowns in `MarketingSite.tsx` and `QuoteWorkspace.tsx` replaced with `GET /api/public/industry-types` endpoint reading from DB.
 
 **Files to modify:** `api/src/industry-packs.ts` (becomes a DB reader), `api/src/index.ts` (new endpoints), `web/src/MarketingSite.tsx`, `web/src/QuoteWorkspace.tsx`.
 
-**Migration:** Additive new tables; seed data inserted from existing TS definitions.
+**Migration:** Additive new tables. Run `npm run seed:industry-packs` after migration to seed the
+legacy 16 packs; production deployment must run this idempotent seed step.
 
 ---
 
-### Phase 1.6 — Missing Industry Packs
+### Phase 1.6 — Deferred into Phase 5
 
-**Business objective:** Add the remaining verticals that have market demand but no pack: agrovets, office/institutional supplies, lab/medical equipment, industrial/manufacturing, universities/TVET.
-
-**Functional requirements:** Add 5 new industry packs (each 10–20 items) using the admin interface from Phase 1.5. No code changes if Phase 1.5 is complete; data-only additions.
-
-**Files to modify:** Only needed if Phase 1.5 not done: `api/src/industry-packs.ts`, `web/src/MarketingSite.tsx`, `web/src/QuoteWorkspace.tsx`.
+The five missing vertical packs originally scoped here are consolidated into Phase 5 to avoid
+duplicating the same work in two phases. Phase 1.5 provides the database-backed pack infrastructure;
+Phase 5 adds and validates the pack data. Phase 1.6 is not a separate implementation gate.
 
 ---
 
@@ -692,11 +692,11 @@ model PurchaseOrder {
 **Business objective:** Allow suppliers to update delivery status and buyers to confirm receipt.
 
 **Functional requirements:**
-1. Supplier updates `PurchaseOrder.status` from `ISSUED` → `FULFILLED`.
-2. Supplier can attach delivery note (PDF/image).
-3. Buyer confirms receipt: `FULFILLED` → `ACKNOWLEDGED` (or raises dispute).
-4. iQuote does not own or manage the physical delivery — this tracks status only.
-5. Delivery confirmation triggers invoice creation workflow.
+1. Supplier accepts an issued PO: `ISSUED` → `ACCEPTED`, then marks it fulfilled: `ACCEPTED` → `FULFILLED`.
+2. Suppliers record dispatches, tracking references, notes, and private PDF/image delivery evidence.
+3. Buyer confirms full or partial receipt. Full receipt moves `FULFILLED` → `ACKNOWLEDGED` and records `receivedAt`; partial receipt leaves the PO open for another delivery.
+4. Full receipt creates a supplier-owned draft invoice linked to the PO. The supplier reviews and issues it; partial receipt does not create an invoice.
+5. iQuote does not own or manage the physical delivery — this tracks status only.
 
 **Non-functional:** iQuote explicitly does not hold supplier funds. No escrow. Payment terms are between buyer and supplier.
 
@@ -705,11 +705,11 @@ model PurchaseOrder {
 ### Phase 2.8 — Disputes
 
 **Functional requirements:**
-1. Buyer can raise a dispute on a PO (delivery not received, item wrong, partial delivery).
-2. Dispute fields: `type`, `description`, `evidence` (attachments).
-3. Dispute statuses: `OPEN → UNDER_REVIEW → RESOLVED → ESCALATED`.
-4. iQuote facilitates dispute communication; does not arbitrate financial outcomes (funds not held).
-5. Superadmin can escalate to manual review.
+1. Either PO participant can raise a dispute (delivery not received, incorrect items, partial delivery, or other).
+2. Disputes include a description, a participant-only message thread, and private PDF/image evidence.
+3. Status transitions are `OPEN → UNDER_REVIEW|ESCALATED`, `UNDER_REVIEW → ESCALATED|RESOLVED`, and `ESCALATED → UNDER_REVIEW|RESOLVED`; `RESOLVED` is terminal.
+4. iQuote facilitates dispute communication; it does not arbitrate financial outcomes or hold funds.
+5. Superadmins can review, escalate, resolve, and message on disputes; administrative status changes are audited.
 
 ---
 
@@ -832,7 +832,9 @@ model PurchaseOrder {
 
 ## Phase 5 — Industry Expansion and Vertical Specialisation
 
-**Business objective:** Expand to additional industries where the product direction already applies technically. Marketing rollout is phased; technical support is added ahead of marketing.
+**Business objective:** Expand to additional industries where the product direction already applies
+technically. This phase absorbs the former Phase 1.6 missing-pack scope. Marketing rollout is phased;
+technical support is added ahead of marketing.
 
 **Estimated complexity:** M per vertical
 
@@ -844,10 +846,23 @@ model PurchaseOrder {
 5. Education / TVET — training materials, lab equipment, uniforms.
 6. Professional services — legal, accounting, consulting (SOW-based quoting).
 
-**Technical work per vertical:**
-- Add industry pack (Phase 1.5 makes this admin-configurable, so no code change).
-- Add document template if vertical requires a unique document layout.
-- Add any vertical-specific product metadata fields (most covered by existing `ServiceItem` schema).
+**Acceptance criteria per vertical:**
+- Add an active, database-backed industry pack with 10–20 useful starter items, match keywords,
+  and at least one quote template; leave prices unset/zero unless they are validated with users.
+- Verify the pack appears in public industry types, resolves during workspace setup, and its starter
+  items/templates are available in the catalogue.
+- Add a document template or schema fields only where an evidenced workflow requires them; prefer
+  the existing `ServiceItem` metadata.
+
+**Implementation status:** All six verticals are now represented by migration
+`20261204000000_phase5_vertical_packs`; each has ten unpriced starter items, match keywords, and
+two quote templates. Local migration, public-listing, and workspace-resolution checks pass. The
+production rollout remains blocked by the Phase 0.1 release gate below.
+
+**Release gate:** Phase 5 is the final numbered feature phase in this master plan, not a production
+readiness sign-off. Production migrations remain blocked on completing the Phase 0.1 production
+schema-drift, backup, and restore-baseline work. Deployment and operational readiness must be
+verified separately before launch.
 
 ---
 

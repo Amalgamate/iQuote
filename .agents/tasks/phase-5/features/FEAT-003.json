@@ -1,0 +1,33 @@
+{
+  "id": "FEAT-003",
+  "type": "feat",
+  "description": "Third-Party Developer API — API key management and v1 public endpoints (item 5.3). Add ApiKey model, apiKeyAuth middleware, developer key management endpoints, four v1 public endpoints that accept both session and API-key auth, and DeveloperPanel UI. Independent of FEAT-001 and FEAT-002.",
+  "status": "in_progress",
+  "steps": [
+    "1. In api/src/plans.ts: add `developerApi: boolean` to the Entitlements type. Set false on STARTER, true on GROWTH and TEAM.",
+    "2. In api/prisma/schema.prisma: append the ApiKey model as specified. Add `apiKeys ApiKey[]` to Organisation.",
+    "3. Create api/prisma/migrations/20261205020000_api_keys/migration.sql (CREATE TABLE ApiKey with indexes). Apply: cd api && npx prisma migrate deploy && npx prisma generate.",
+    "4. In api/src/index.ts, implement apiKeyAuth middleware function: (a) read Authorization header; (b) if it starts with 'Bearer iq_live_', extract the raw key; (c) hash with createHash('sha256').update(rawKey).digest('hex'); (d) look up ApiKey by keyHash where revokedAt IS NULL and (expiresAt IS NULL OR expiresAt > now()); (e) if not found return 401; (f) set (req as any).apiKeyOrgId and (req as any).apiKeyScopes; (g) fire-and-forget prisma.apiKey.update({ where: { id }, data: { lastUsedAt: new Date() } }).",
+    "5. In api/src/index.ts add developer key management endpoints (all requireAuth + GROWTH gate): GET /api/developer/keys (list, never expose keyHash), POST /api/developer/keys (generate iq_live_ + 32 randomBytes hex, store hash + first 8 chars as prefix, return full key once), DELETE /api/developer/keys/:id (set revokedAt = now()).",
+    "6. In api/src/index.ts add v1 public endpoints that accept both session auth and apiKeyAuth. Create a helper tryDualAuth(req, res, next) that first tries requireAuth; on 401 falls back to apiKeyAuth. Add scope check helper requireScope(scope). Endpoints: GET /api/v1/quotes (scope quotes:read), GET /api/v1/quotes/:id (scope quotes:read), GET /api/v1/products (scope products:read), POST /api/v1/quotes (scope quotes:write). v1 responses mirror the existing /api/quotes endpoints but strip internal fields.",
+    "7. Create web/src/DeveloperPanel.tsx: table of API keys (name, prefix, scopes, lastUsedAt, expiresAt, Revoke button); Create button opens modal (name text, scopes checkboxes: quotes:read / quotes:write / products:read, optional expiresAt date); on creation show full key in a one-time modal with copy button and 'will not be shown again' warning. GROWTH gate: show upgrade prompt if entitlement flag is false.",
+    "8. In web/src/QuoteWorkspace.tsx: add 'developer' to the Page type. Import DeveloperPanel. Add nav button in Account sidebar group (glyph ⌨, label 'Developer'), GROWTH gate. Render <DeveloperPanel> when page === 'developer'.",
+    "9. Create api/tests/phase-5-apikeys.test.ts: (a) POST /api/developer/keys returns full key; (b) GET /api/v1/quotes with Bearer token returns 200; (c) DELETE /api/developer/keys/:id revokes, subsequent GET /api/v1/quotes with same token returns 401."
+  ],
+  "acceptance_criteria": [
+    "POST /api/developer/keys returns 201 with a key starting 'iq_live_' and full 72-char raw key",
+    "GET /api/v1/quotes with valid Bearer token returns 200 and quote list",
+    "GET /api/v1/quotes with revoked token returns 401",
+    "POST /api/developer/keys returns 403 for STARTER tenants",
+    "cd web && npm run build completes without TypeScript errors",
+    "cd api && npx vitest run tests/phase-5-apikeys.test.ts passes all tests"
+  ],
+  "verification": [
+    "cd api && npx prisma validate",
+    "cd api && npm run build",
+    "cd api && npx vitest run tests/phase-5-apikeys.test.ts",
+    "cd web && npm run build"
+  ],
+  "blocked_reason": null,
+  "findings": "Developer key management and scoped v1 API coverage are implemented. Integration coverage is present in api/tests/phase-5-features.test.ts but is skipped until the Phase 5 migrations are safely applied to a test database."
+}

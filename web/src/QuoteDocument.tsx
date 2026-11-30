@@ -6,6 +6,7 @@ export type QuoteLine = {
   quantity: number
   unit: string
   unitPrice: number
+  baseUnitPrice?: number | null
   taxRate: number | null
 }
 

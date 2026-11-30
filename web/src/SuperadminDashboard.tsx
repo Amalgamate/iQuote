@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { apiRequest, formatMoney } from './api'
+import { apiRequest, downloadAuthenticatedFile, formatMoney } from './api'
 import MarketplaceCommercialAdmin from './MarketplaceCommercialAdmin'
 import PwaControls from './PwaControls'
 import IndustryPacksAdmin from './IndustryPacksAdmin'
@@ -113,6 +113,27 @@ type MarketplaceAdminProfile = {
   organisation: { id: string; name: string | null }
 }
 type MarketplaceProfilesResponse = { profiles: MarketplaceAdminProfile[]; totalCount: number; hasMore: boolean }
+type MarketplaceAdminDispute = {
+  id: string
+  purchaseOrderId: string
+  type: string
+  description: string
+  status: 'OPEN' | 'UNDER_REVIEW' | 'RESOLVED' | 'ESCALATED'
+  createdAt: string
+  resolvedAt: string | null
+  purchaseOrder: {
+    id: string
+    poNumber: string
+    status: string
+    currency: string
+    total: string
+    supplierOrgId: string
+    organisation: { id: string; name: string | null }
+  }
+  messages: Array<{ id: string; authorName: string; authorRole: string; body: string; createdAt: string }>
+  attachments: Array<{ id: string; originalFilename: string; mimeType: string; sizeBytes: number; uploaderName: string; createdAt: string }>
+}
+type MarketplaceDisputesResponse = { disputes: MarketplaceAdminDispute[]; totalCount: number; hasMore: boolean }
 
 type SuperadminPage = 'revenue' | 'workspaces' | 'accounts' | 'settings' | 'reports' | 'marketplace'
 type PlatformSettingsSection = 'operations' | 'billing' | 'industry' | 'system'
@@ -222,7 +243,16 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
   const [marketplaceRoleFilter, setMarketplaceRoleFilter] = useState('ALL')
   const [marketplacePage, setMarketplacePage] = useState(1)
   const [marketplaceActionId, setMarketplaceActionId] = useState('')
-  const [marketplaceAdminTab, setMarketplaceAdminTab] = useState<'profiles' | 'commercial'>('profiles')
+  const [marketplaceAdminTab, setMarketplaceAdminTab] = useState<'profiles' | 'disputes' | 'commercial'>('profiles')
+  const [marketplaceDisputes, setMarketplaceDisputes] = useState<MarketplaceAdminDispute[]>([])
+  const [marketplaceDisputesTotal, setMarketplaceDisputesTotal] = useState(0)
+  const [marketplaceDisputesHasMore, setMarketplaceDisputesHasMore] = useState(false)
+  const [marketplaceDisputesLoading, setMarketplaceDisputesLoading] = useState(false)
+  const [marketplaceDisputeStatusFilter, setMarketplaceDisputeStatusFilter] = useState('ALL')
+  const [marketplaceDisputePage, setMarketplaceDisputePage] = useState(1)
+  const [marketplaceDisputeActionId, setMarketplaceDisputeActionId] = useState('')
+  const [selectedMarketplaceDisputeId, setSelectedMarketplaceDisputeId] = useState('')
+  const [marketplaceDisputeMessage, setMarketplaceDisputeMessage] = useState('')
 
   const WORKSPACE_PAGE_SIZE = 50
   const loadAll = async () => {
@@ -247,6 +277,76 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
       setError(err instanceof Error ? err.message : 'Could not load marketplace profiles.')
     } finally {
       setMarketplaceProfilesLoading(false)
+    }
+  }
+
+  const loadMarketplaceDisputes = async (page = 1, append = false) => {
+    setMarketplaceDisputesLoading(true)
+    try {
+      const query = new URLSearchParams({ page: String(page), limit: '25' })
+      if (marketplaceDisputeStatusFilter !== 'ALL') query.set('status', marketplaceDisputeStatusFilter)
+      const result = await apiRequest<MarketplaceDisputesResponse>(`/api/superadmin/marketplace/disputes?${query}`)
+      setMarketplaceDisputes((current) => append ? [...current, ...result.disputes] : result.disputes)
+      setMarketplaceDisputesTotal(result.totalCount)
+      setMarketplaceDisputesHasMore(result.hasMore)
+      setMarketplaceDisputePage(page)
+      if (selectedMarketplaceDisputeId && !append && !result.disputes.some((item) => item.id === selectedMarketplaceDisputeId)) {
+        setSelectedMarketplaceDisputeId('')
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load marketplace disputes.')
+    } finally {
+      setMarketplaceDisputesLoading(false)
+    }
+  }
+
+  const updateMarketplaceDispute = async (dispute: MarketplaceAdminDispute, status: MarketplaceAdminDispute['status']) => {
+    setMarketplaceDisputeActionId(dispute.id)
+    setError('')
+    try {
+      const result = await apiRequest<{ dispute: MarketplaceAdminDispute }>(`/api/superadmin/marketplace/disputes/${encodeURIComponent(dispute.id)}/status`, {
+        method: 'POST',
+        body: JSON.stringify({ status }),
+      })
+      setMarketplaceDisputes((current) => current.map((item) => item.id === dispute.id ? result.dispute : item))
+      if (marketplaceDisputeStatusFilter !== 'ALL' && status !== marketplaceDisputeStatusFilter) {
+        await loadMarketplaceDisputes(1)
+        setSelectedMarketplaceDisputeId('')
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update this dispute.')
+    } finally {
+      setMarketplaceDisputeActionId('')
+    }
+  }
+
+  const sendMarketplaceDisputeMessage = async (dispute: MarketplaceAdminDispute) => {
+    const body = marketplaceDisputeMessage.trim()
+    if (!body) return
+    setMarketplaceDisputeActionId(dispute.id)
+    setError('')
+    try {
+      const result = await apiRequest<{ dispute: MarketplaceAdminDispute }>(`/api/marketplace/disputes/${encodeURIComponent(dispute.id)}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({ body }),
+      })
+      setMarketplaceDisputes((current) => current.map((item) => item.id === dispute.id ? result.dispute : item))
+      setMarketplaceDisputeMessage('')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not send this dispute update.')
+    } finally {
+      setMarketplaceDisputeActionId('')
+    }
+  }
+
+  const downloadMarketplaceEvidence = async (dispute: MarketplaceAdminDispute, attachment: MarketplaceAdminDispute['attachments'][number]) => {
+    try {
+      await downloadAuthenticatedFile(
+        `/api/marketplace/disputes/${encodeURIComponent(dispute.id)}/attachments/${encodeURIComponent(attachment.id)}`,
+        attachment.originalFilename,
+      )
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not download dispute evidence.')
     }
   }
 
@@ -401,7 +501,8 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
       if (page === 'settings' && settingsSection === 'operations') await loadOperations()
       if (page === 'reports') await loadPlatformReport()
       if (page === 'revenue') await loadPlatformRevenue()
-      if (page === 'marketplace') await loadMarketplaceProfiles(marketplacePage)
+      if (page === 'marketplace' && marketplaceAdminTab === 'profiles') await loadMarketplaceProfiles(marketplacePage)
+      if (page === 'marketplace' && marketplaceAdminTab === 'disputes') await loadMarketplaceDisputes(marketplaceDisputePage)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to refresh data.')
     } finally {
@@ -414,7 +515,8 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
     setError('')
     try {
       await loadAll()
-      if (page === 'marketplace') await loadMarketplaceProfiles(1)
+      if (page === 'marketplace' && marketplaceAdminTab === 'profiles') await loadMarketplaceProfiles(1)
+      if (page === 'marketplace' && marketplaceAdminTab === 'disputes') await loadMarketplaceDisputes(1)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load dashboard data.')
     } finally {
@@ -617,9 +719,13 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
 
   useEffect(() => {
     if (page !== 'marketplace') return
-    const timer = window.setTimeout(() => void loadMarketplaceProfiles(1), 150)
+    if (marketplaceAdminTab === 'commercial') return
+    const timer = window.setTimeout(() => {
+      if (marketplaceAdminTab === 'profiles') void loadMarketplaceProfiles(1)
+      else void loadMarketplaceDisputes(1)
+    }, 150)
     return () => window.clearTimeout(timer)
-  }, [page, marketplaceStatusFilter, marketplaceRoleFilter])
+  }, [page, marketplaceAdminTab, marketplaceStatusFilter, marketplaceRoleFilter, marketplaceDisputeStatusFilter])
 
   useEffect(() => {
     if (page === 'settings' && settingsSection === 'billing') void loadPlanPrices()
@@ -627,7 +733,7 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
 
   const filteredWorkspaces = workspaces
 
-  const heading = page === 'revenue' ? 'Revenue' : page === 'workspaces' ? 'Workspace Management' : page === 'accounts' ? 'Users & devices' : page === 'settings' ? 'Platform Settings' : page === 'marketplace' ? 'Marketplace profiles' : 'Subscriber Reports'
+  const heading = page === 'revenue' ? 'Revenue' : page === 'workspaces' ? 'Workspace Management' : page === 'accounts' ? 'Users & devices' : page === 'settings' ? 'Platform Settings' : page === 'marketplace' ? (marketplaceAdminTab === 'disputes' ? 'Marketplace disputes' : 'Marketplace profiles') : 'Subscriber Reports'
 
   const openSecurity = async () => {
     setPage('settings')
@@ -811,6 +917,7 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
           <section className="workspace-content">
             <div className="filter-row marketplace-admin-tabs" role="tablist" aria-label="Marketplace administration">
               <button type="button" role="tab" aria-selected={marketplaceAdminTab === 'profiles'} className={`quiet-button${marketplaceAdminTab === 'profiles' ? ' active' : ''}`} onClick={() => setMarketplaceAdminTab('profiles')}>Profile review</button>
+              <button type="button" role="tab" aria-selected={marketplaceAdminTab === 'disputes'} className={`quiet-button${marketplaceAdminTab === 'disputes' ? ' active' : ''}`} onClick={() => { setSelectedMarketplaceDisputeId(''); setMarketplaceAdminTab('disputes') }}>Disputes</button>
               <button type="button" role="tab" aria-selected={marketplaceAdminTab === 'commercial'} className={`quiet-button${marketplaceAdminTab === 'commercial' ? ' active' : ''}`} onClick={() => setMarketplaceAdminTab('commercial')}>Commercial tools</button>
             </div>
             {marketplaceAdminTab === 'profiles' ? <>
@@ -861,6 +968,121 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
               {!marketplaceProfiles.length && !marketplaceProfilesLoading && <div className="panel-empty"><h3>No marketplace profiles</h3><p>Profiles matching these filters will appear here.</p></div>}
               {marketplaceProfilesHasMore && <div className="load-more-row"><button type="button" className="quiet-button" disabled={marketplaceProfilesLoading} onClick={() => void loadMarketplaceProfiles(marketplacePage + 1, true)}>{marketplaceProfilesLoading ? 'Loading…' : `Load more (${marketplaceProfiles.length} of ${marketplaceProfilesTotal})`}</button></div>}
             </section>
+            </> : marketplaceAdminTab === 'disputes' ? <>
+              {(() => {
+                const selectedDispute = marketplaceDisputes.find((item) => item.id === selectedMarketplaceDisputeId)
+                if (selectedDispute) {
+                  const availableStatuses: MarketplaceAdminDispute['status'][] = selectedDispute.status === 'OPEN'
+                    ? ['UNDER_REVIEW', 'ESCALATED']
+                    : selectedDispute.status === 'UNDER_REVIEW'
+                      ? ['RESOLVED', 'ESCALATED']
+                      : selectedDispute.status === 'ESCALATED'
+                        ? ['UNDER_REVIEW', 'RESOLVED']
+                        : []
+                  return (
+                    <>
+                      <div className="list-toolbar">
+                        <div>
+                          <button type="button" className="dashboard-text-link" onClick={() => setSelectedMarketplaceDisputeId('')}>← All disputes</button>
+                          <h2>{selectedDispute.purchaseOrder.poNumber} · {selectedDispute.type.replaceAll('_', ' ')}</h2>
+                          <p>{selectedDispute.purchaseOrder.organisation.name ?? 'Buyer workspace'} · Supplier workspace {selectedDispute.purchaseOrder.supplierOrgId}</p>
+                        </div>
+                        <span className={`rfq-status status-${selectedDispute.status.toLowerCase()}`}>{selectedDispute.status.replaceAll('_', ' ')}</span>
+                      </div>
+                      <section className="workspace-panel po-admin-dispute-detail">
+                        <dl className="rfq-detail-facts">
+                          <div><dt>Purchase order</dt><dd>{selectedDispute.purchaseOrder.poNumber} · {formatMoney(Number(selectedDispute.purchaseOrder.total), selectedDispute.purchaseOrder.currency)}</dd></div>
+                          <div><dt>PO status</dt><dd>{selectedDispute.purchaseOrder.status}</dd></div>
+                          <div><dt>Opened</dt><dd>{new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(selectedDispute.createdAt))}</dd></div>
+                        </dl>
+                        <div className="rfq-detail-description"><h3>Reported issue</h3><p>{selectedDispute.description}</p></div>
+                        <div className="rfq-detail-actions">
+                          {availableStatuses.map((status) => (
+                            <button
+                              key={status}
+                              type="button"
+                              className={status === 'RESOLVED' ? 'button button-primary' : 'button button-secondary'}
+                              disabled={marketplaceDisputeActionId === selectedDispute.id}
+                              onClick={() => void updateMarketplaceDispute(selectedDispute, status)}
+                            >
+                              {marketplaceDisputeActionId === selectedDispute.id ? 'Updating…' : status.replaceAll('_', ' ')}
+                            </button>
+                          ))}
+                        </div>
+                        <section className="po-dispute-list" aria-label="Dispute conversation">
+                          <h3>Conversation</h3>
+                          {selectedDispute.messages.map((message) => (
+                            <article className="po-dispute-message" key={message.id}>
+                              <div><strong>{message.authorName}</strong><span>{message.authorRole} · {new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(message.createdAt))}</span></div>
+                              <p>{message.body}</p>
+                            </article>
+                          ))}
+                          {!selectedDispute.messages.length && <p className="po-delivery-empty">No updates have been posted.</p>}
+                          {selectedDispute.attachments.length > 0 && (
+                            <div className="po-attachment-list" aria-label="Dispute evidence">
+                              {selectedDispute.attachments.map((attachment) => (
+                                <button key={attachment.id} type="button" className="dashboard-text-link" onClick={() => void downloadMarketplaceEvidence(selectedDispute, attachment)}>
+                                  {attachment.originalFilename} · {attachment.uploaderName}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </section>
+                        {selectedDispute.status !== 'RESOLVED' && (
+                          <div className="po-dispute-form">
+                            <label className="field-label">
+                              Message both parties
+                              <textarea className="input-control" rows={3} maxLength={5000} value={marketplaceDisputeMessage} onChange={(event) => setMarketplaceDisputeMessage(event.target.value)} />
+                            </label>
+                            <button type="button" className="button button-secondary" disabled={marketplaceDisputeActionId === selectedDispute.id || !marketplaceDisputeMessage.trim()} onClick={() => void sendMarketplaceDisputeMessage(selectedDispute)}>
+                              {marketplaceDisputeActionId === selectedDispute.id ? 'Sending…' : 'Send update'}
+                            </button>
+                          </div>
+                        )}
+                      </section>
+                    </>
+                  )
+                }
+                return (
+                  <>
+                    <div className="list-toolbar">
+                      <div><h2>Marketplace disputes</h2><p>Review delivery disputes and keep communication visible to both parties.</p></div>
+                      <span className="workspace-eyebrow">{marketplaceDisputesTotal} disputes</span>
+                    </div>
+                    <div className="filter-row">
+                      <select className="input-control" value={marketplaceDisputeStatusFilter} onChange={(event) => setMarketplaceDisputeStatusFilter(event.target.value)} aria-label="Filter disputes by status">
+                        <option value="ALL">All statuses</option>
+                        <option value="OPEN">Open</option>
+                        <option value="UNDER_REVIEW">Under review</option>
+                        <option value="ESCALATED">Escalated</option>
+                        <option value="RESOLVED">Resolved</option>
+                      </select>
+                      <span className="workspace-eyebrow" aria-live="polite">{marketplaceDisputesLoading ? 'Loading…' : 'Recently updated'}</span>
+                    </div>
+                    <section className="workspace-panel quote-list-panel">
+                      <div className="table-scroll">
+                        <table className="data-table">
+                          <thead><tr><th>Purchase order</th><th>Buyer</th><th>Issue</th><th>Status</th><th>Opened</th><th>Action</th></tr></thead>
+                          <tbody>
+                            {marketplaceDisputes.map((dispute) => (
+                              <tr key={dispute.id}>
+                                <td><strong>{dispute.purchaseOrder.poNumber}</strong><small>{dispute.purchaseOrder.supplierOrgId}</small></td>
+                                <td>{dispute.purchaseOrder.organisation.name ?? 'Unnamed workspace'}</td>
+                                <td>{dispute.type.replaceAll('_', ' ')}</td>
+                                <td><span className={`rfq-status status-${dispute.status.toLowerCase()}`}>{dispute.status.replaceAll('_', ' ')}</span></td>
+                                <td>{new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium' }).format(new Date(dispute.createdAt))}</td>
+                                <td><button type="button" className="dashboard-text-link" onClick={() => { setSelectedMarketplaceDisputeId(dispute.id); setMarketplaceDisputeMessage('') }}>Review</button></td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                      {!marketplaceDisputes.length && !marketplaceDisputesLoading && <div className="panel-empty"><h3>No disputes</h3><p>Open marketplace disputes will appear here.</p></div>}
+                      {marketplaceDisputesHasMore && <div className="load-more-row"><button type="button" className="quiet-button" disabled={marketplaceDisputesLoading} onClick={() => void loadMarketplaceDisputes(marketplaceDisputePage + 1, true)}>{marketplaceDisputesLoading ? 'Loading…' : `Load more (${marketplaceDisputes.length} of ${marketplaceDisputesTotal})`}</button></div>}
+                    </section>
+                  </>
+                )
+              })()}
             </> : <MarketplaceCommercialAdmin />}
           </section>
         )}

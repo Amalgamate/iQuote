@@ -63,6 +63,12 @@ export type Entitlements = {
   customEmailDomain: boolean
   /** Draft quote line items from a customer request with AI assistance. */
   aiDraft: boolean
+  /** Create and manage wholesale price lists. */
+  priceLists: boolean
+  /** Manage third-party developer API keys. */
+  developerApi: boolean
+  /** Create and manage recurring restocking schedules. */
+  restocking: boolean
 }
 
 export const PLAN_ENTITLEMENTS: Record<PlanName, Entitlements> = {
@@ -77,6 +83,9 @@ export const PLAN_ENTITLEMENTS: Record<PlanName, Entitlements> = {
     reports: false,
     customEmailDomain: false,
     aiDraft: false,
+    priceLists: false,
+    developerApi: false,
+    restocking: false,
   },
   GROWTH: {
     quotesPerMonth: 500,
@@ -89,6 +98,9 @@ export const PLAN_ENTITLEMENTS: Record<PlanName, Entitlements> = {
     reports: true,
     customEmailDomain: false,
     aiDraft: true,
+    priceLists: true,
+    developerApi: true,
+    restocking: true,
   },
   TEAM: {
     quotesPerMonth: 2000,
@@ -101,6 +113,9 @@ export const PLAN_ENTITLEMENTS: Record<PlanName, Entitlements> = {
     reports: true,
     customEmailDomain: true,
     aiDraft: true,
+    priceLists: true,
+    developerApi: true,
+    restocking: true,
   },
 }
 
