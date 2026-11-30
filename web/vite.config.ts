@@ -44,6 +44,11 @@ export default defineConfig({
       // an empty static cache instead of reusing the previous build's assets.
       name: 'iquote-sw-build-id',
       enforce: 'post',
+      transformIndexHtml(html) {
+        // The build id also goes into the document so the client can detect a
+        // stale running build and reload without waiting for the worker.
+        return html.replaceAll('__BUILD_ID__', BUILD_ID)
+      },
       generateBundle() {
         const source = readFileSync('public/sw.js', 'utf8')
         this.emitFile({
