@@ -77,6 +77,11 @@ services:
       PLATFORM_HEADER_IMAGE: ${PLATFORM_HEADER_IMAGE:-}
       SUPPORT_EMAIL: ${SUPPORT_EMAIL:-hello@iquote.app}
       UPLOADS_DIR: /app/uploads
+      # AI quote drafting. OLLAMA_BASE_URL points at the shared AI gateway and
+      # OLLAMA_API_KEY is this app's bearer key from the gateway's .env.ai.
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-}
+      OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
       DOCUMENT_DESIGN_ENABLED: ${DOCUMENT_DESIGN_ENABLED:-}
       SERVER_PDF_ENABLED: ${SERVER_PDF_ENABLED:-}
       EMAIL_PDF_ATTACH_ENABLED: ${EMAIL_PDF_ATTACH_ENABLED:-}
