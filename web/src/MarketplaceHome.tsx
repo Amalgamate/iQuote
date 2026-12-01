@@ -398,12 +398,12 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
 
       {/* ── B. Hero ── */}
       <section className="mh-hero">
-        <span className="mh-hero-eyebrow">Agentic Sourcing Platform</span>
+        <span className="mh-hero-eyebrow">AI-Powered Sourcing Network</span>
         <h1 className="mh-hero-headline">
-          Tell us what you need.<br />We'll find who can supply it.
+          One request.<br />Multiple suppliers.<br />Better decisions.
         </h1>
         <p className="mh-hero-sub">
-          Upload a BOQ, share a photo or describe your requirements. iQuote helps you find suppliers, request quotations and compare offers in one place.
+          The AI-powered sourcing network for Africa — and beyond. Upload a BOQ, share a photo or describe what you need. iQuote finds the suppliers, collects the quotations and helps you compare.
         </p>
 
         {/* Sourcing panel */}
