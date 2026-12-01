@@ -1,0 +1,7 @@
+FEAT-003 completed.
+
+Commit 1 (enrichment fixes): 9f2c5cd
+  feat: web content enrichment — marketplace live copy, M-Pesa, SEO, PWA, offline brand fixes
+
+Commit 2 (marketplace transformation): 1f0af7a
+  feat: marketplace-first website — public marketplace, bookshop pilot, supplier profiles, booklist enquiry

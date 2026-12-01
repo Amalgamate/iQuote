@@ -1,0 +1,31 @@
+Fixer run — iteration 2 (verdict was CHANGES_REQUESTED)
+
+Fixes applied
+=============
+
+1. BLOCKING — serviceItems / items field name mismatch (SupplierPublicProfile.tsx)
+   Renamed `serviceItems` to `items` in the SupplierProfile interface and updated the
+   reference `profile.serviceItems ?? []` → `profile.items ?? []`.
+
+2. BLOCKING — id and unitPrice missing from ServiceItem interface (SupplierPublicProfile.tsx)
+   Removed `id` from the ServiceItem interface (the API sends none).
+   Changed `key={item.id}` → `key={item.name}`.
+   Renamed `unitPrice` → `defaultPrice` in the interface and in the conditional render.
+
+3. BLOCKING — mpCategory renders MarketplaceHome instead of MarketplaceCategoryPage (App.tsx)
+   Added `if (mpCategory) return <MarketplaceCategoryPage />` in the always-public block
+   (before the auth-state loading check), so both authenticated and unauthenticated users
+   reach the category page. Removed `mpCategory` from the !user combined condition.
+
+4. LOW — No collision retry on enquiry reference generation (api/src/index.ts)
+   Replaced Math.random() with node:crypto randomBytes (already imported).
+   Added a retry loop (up to 5 attempts) that checks for an existing reference before
+   inserting; returns 500 with a user-readable message if all attempts collide.
+
+Verification results
+====================
+  api tsc --noEmit : PASS
+  api vitest run   : PASS (280/280 tests)
+  web tsc --noEmit : PASS
+
+Commit: ef53d8a — fix: resolve marketplace review BLOCKING findings and LOW reference collision risk

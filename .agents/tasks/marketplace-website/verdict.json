@@ -1,0 +1,16 @@
+{
+  "verdict": "APPROVED",
+  "findings": [
+    {
+      "severity": "MEDIUM",
+      "label": "Category slug → API mismatch",
+      "description": "MarketplaceCategoryPage converts URL slugs by replacing hyphens with spaces (bookshop-stationery → \"bookshop stationery\"), but categories are stored as \"Bookshop / Stationery\". The array_contains query is case- and punctuation-sensitive, so the category page returns zero results for the most prominent navigation entry points even when verified suppliers exist. Affects bookshop-stationery, food-beverage, auto-repair and any other multi-word category with punctuation."
+    },
+    {
+      "severity": "LOW",
+      "label": "Unnecessary session request on always-public routes",
+      "description": "loadSession fires GET /api/auth/me for mpBooklistRequest, mpBookshops, supplierProfile, and mpCategory even though these components have already returned. The auth result is never used. These routes should be added to the early-return guard alongside publicMatch and publicJobMatch."
+    }
+  ],
+  "reviewDoc": "c:\\Amalgamate\\Projects\\Trends CORE Apps\\iQuote\\.agents\\tasks\\marketplace-website\\review.md"
+}

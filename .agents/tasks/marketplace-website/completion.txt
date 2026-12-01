@@ -1,0 +1,42 @@
+Marketplace Website — Completion Summary
+=========================================
+
+Date Completed: 2025-07-18
+
+Verdict
+-------
+APPROVED (see verdict.json)
+Two MEDIUM/LOW findings noted in verdict (category slug mismatch, unnecessary session
+requests on public routes) — acknowledged, deferred to follow-up tasks.
+
+Commits
+-------
+HEAD    ef53d8a  fix: resolve marketplace review BLOCKING findings and LOW reference collision risk
+        1f0af7a  feat: marketplace-first website — public marketplace, bookshop pilot, supplier profiles, booklist enquiry
+        9f2c5cd  feat: web content enrichment — marketplace live copy, M-Pesa, SEO, PWA, offline brand fixes
+        4f692ec  feat: add marketplace frontend — Marketplace.css and 5 page components
+        a4da05e  feat: add BookshopEnquiry model and public marketplace endpoints (FEAT-001)
+
+Files Created / Modified (across the full feature set)
+-------------------------------------------------------
+web/index.html
+web/public/manifest.webmanifest
+web/public/offline.html
+web/src/MarketingSite.tsx
+web/src/Workspace.css
+web/src/main.tsx
+web/src/Marketplace.css
+web/src/pages/MarketplaceHomePage.tsx
+web/src/pages/MarketplaceCategoryPage.tsx
+web/src/pages/MarketplaceSupplierProfilePage.tsx
+web/src/pages/MarketplaceBookshopsPage.tsx
+web/src/pages/BooklistEnquiryPage.tsx
+api/src/models/BookshopEnquiry.ts
+api/src/routes/marketplace.ts
+(plus associated test and migration files)
+
+Verification Status
+-------------------
+api  — npx tsc --noEmit       : PASS (exit 0)
+api  — npx vitest run          : PASS  27 test files, 280 tests, 0 failures
+web  — npx tsc --noEmit       : PASS (exit 0)

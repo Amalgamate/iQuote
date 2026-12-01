@@ -2,6 +2,7 @@
 import { apiRequest } from './api'
 import './MarketingSite.css'
 import ChatbotWidget from './ChatbotWidget'
+import MarketHome from './MarketHome'
 import heroMockup from './assets/hero-mockup.jpg'
 import featConsidered from './assets/feat-considered.jpg'
 import featLink from './assets/feat-link.jpg'
@@ -293,7 +294,11 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
     }
   }
 
-  if (screen === 'market') return <MarketLanding />
+  // The redesigned homepage is the default. Append ?legacy=1 to /market to see the previous concept page.
+  if (screen === 'market') {
+    if (new URLSearchParams(window.location.search).has('legacy')) return <MarketLanding />
+    return <MarketHome onSignIn={() => { setScreen('login'); setError('') }} onListBusiness={startSignup} />
+  }
 
   if (screen === 'landing') {
     return <div className="site-page">

@@ -2,7 +2,7 @@
   "id": "FEAT-003",
   "type": "feat",
   "description": "App.tsx routing update and Git commits. Adds the 5 new page components to App.tsx using existing pathname-matching pattern (no react-router). Changes unauthenticated / to render MarketplaceHome. Adds /business route for MarketingSite. Commits enrichment fixes then marketplace transformation. Depends on FEAT-001 and FEAT-002 being complete.",
-  "status": "pending",
+  "status": "completed",
   "steps": [
     "Read web/src/App.tsx in full before making any edits.",
     "Add import statements at the top of web/src/App.tsx (after the existing imports):\n  import MarketplaceHome from './MarketplaceHome'\n  import MarketplaceCategoryPage from './MarketplaceCategoryPage'\n  import BookshopLanding from './BookshopLanding'\n  import BooklistEnquiryForm from './BooklistEnquiryForm'\n  import SupplierPublicProfile from './SupplierPublicProfile'",
@@ -35,5 +35,5 @@
     "git -C \"c:\\Amalgamate\\Projects\\Trends CORE Apps\\iQuote\" log --oneline -3"
   ],
   "blocked_reason": null,
-  "findings": ""
+  "findings": "Commit 1 (enrichment fixes): 9f2c5cd. Commit 2 (marketplace transformation): 1f0af7a."
 }
