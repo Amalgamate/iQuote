@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import './Marketplace.css'
 
 /* ─── Types ─────────────────────────────────────────────────────── */
@@ -117,6 +117,42 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const photoInputRef = useRef<HTMLInputElement>(null)
+  const botRef = useRef<HTMLDivElement>(null)
+  const [tilt, setTilt] = useState({ x: 0, y: 0, scale: 1 })
+  const animRef = useRef<number | null>(null)
+  const currentTilt = useRef({ x: 0, y: 0 })
+
+  const handleBotMouseMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const el = botRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    const cx = rect.left + rect.width / 2
+    const cy = rect.top + rect.height / 2
+    const targetX = ((e.clientY - cy) / rect.height) * 14
+    const targetY = -((e.clientX - cx) / rect.width) * 14
+    if (animRef.current) cancelAnimationFrame(animRef.current)
+    const animate = () => {
+      currentTilt.current.x += (targetX - currentTilt.current.x) * 0.12
+      currentTilt.current.y += (targetY - currentTilt.current.y) * 0.12
+      setTilt({ x: currentTilt.current.x, y: currentTilt.current.y, scale: 1.04 })
+      const dist = Math.abs(targetX - currentTilt.current.x) + Math.abs(targetY - currentTilt.current.y)
+      if (dist > 0.05) animRef.current = requestAnimationFrame(animate)
+    }
+    animRef.current = requestAnimationFrame(animate)
+  }, [])
+
+  const handleBotMouseLeave = useCallback(() => {
+    if (animRef.current) cancelAnimationFrame(animRef.current)
+    const animate = () => {
+      currentTilt.current.x += (0 - currentTilt.current.x) * 0.1
+      currentTilt.current.y += (0 - currentTilt.current.y) * 0.1
+      setTilt({ x: currentTilt.current.x, y: currentTilt.current.y, scale: 1 })
+      const dist = Math.abs(currentTilt.current.x) + Math.abs(currentTilt.current.y)
+      if (dist > 0.05) animRef.current = requestAnimationFrame(animate)
+      else setTilt({ x: 0, y: 0, scale: 1 })
+    }
+    animRef.current = requestAnimationFrame(animate)
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -251,7 +287,18 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
           <p className="mh-hero2-note">No account required to get started.</p>
         </div>
         <div className="mh-hero2-right">
-          <div className="mh-hero2-img-wrap">
+          <div
+            className="mh-hero2-img-wrap"
+            ref={botRef}
+            onMouseMove={handleBotMouseMove}
+            onMouseLeave={handleBotMouseLeave}
+            style={{
+              transform: `perspective(800px) rotateX(${tilt.x}deg) rotateY(${tilt.y}deg) scale(${tilt.scale})`,
+              transition: 'transform 0.05s linear',
+              willChange: 'transform',
+              cursor: 'none',
+            }}
+          >
             <img src="/iq-bot.png" alt="iQ — AI-powered sourcing assistant" className="mh-hero2-img" />
           </div>
         </div>
