@@ -39,7 +39,8 @@ function App() {
 
   // Routes that render only when user is NOT authenticated (checked after loading)
   const mpMarketplace = pathname === '/marketplace'
-  const mpCategory    = /^\/marketplace\/([^/]+)\/?$/.test(pathname)
+  // Explicit check prevents /marketplace/bookshops being silently swallowed by the category regex
+  const mpCategory    = /^\/marketplace\/[^/]+\/?$/.test(pathname) && !mpBookshops && !mpBooklistRequest
   const isBusinessPage = pathname === '/business'
 
   const [user, setUser] = useState<User | null>(null)
@@ -62,7 +63,7 @@ function App() {
   }, [])
 
   useEffect(() => {
-    if (publicMatch || publicJobMatch) {
+    if (publicMatch || publicJobMatch || acceptInviteMatch) {
       setLoading(false)
       return
     }
