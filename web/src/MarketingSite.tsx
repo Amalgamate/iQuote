@@ -2,7 +2,6 @@
 import { apiRequest } from './api'
 import './MarketingSite.css'
 import ChatbotWidget from './ChatbotWidget'
-import MarketHome from './MarketHome'
 import heroMockup from './assets/hero-mockup.jpg'
 import featConsidered from './assets/feat-considered.jpg'
 import featLink from './assets/feat-link.jpg'
@@ -107,7 +106,10 @@ function planFeatures(id: Plan, quotes: number, users: number): string[] {
 }
 
 export default function MarketingSite({ initialScreen }: { initialScreen?: 'login' } = {}) {
-  const [screen, setScreen] = useState<'landing' | 'signup' | 'login' | 'market'>(() => initialScreen ?? (window.location.pathname === '/market' ? 'market' : 'landing'))
+  const initialScreenFromUrl = new URLSearchParams(window.location.search).get('screen')
+  const [screen, setScreen] = useState<'landing' | 'signup' | 'login' | 'market'>(
+    (initialScreenFromUrl === 'login' ? 'login' : (initialScreen ?? (window.location.pathname === '/market' ? 'market' : 'landing'))) as 'landing' | 'signup' | 'login' | 'market'
+  )
   const [step, setStep] = useState<Step>(1)
   const [resendWait, setResendWait] = useState(0)
   const [name, setName] = useState('')
@@ -294,10 +296,10 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
     }
   }
 
-  // The redesigned homepage is the default. Append ?legacy=1 to /market to see the previous concept page.
   if (screen === 'market') {
     if (new URLSearchParams(window.location.search).has('legacy')) return <MarketLanding />
-    return <MarketHome onSignIn={() => { setScreen('login'); setError('') }} onListBusiness={startSignup} />
+    window.location.replace('/marketplace')
+    return null
   }
 
   if (screen === 'landing') {

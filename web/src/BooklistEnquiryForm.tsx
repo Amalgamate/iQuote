@@ -44,6 +44,7 @@ const GRADES = [
 export default function BooklistEnquiryForm() {
   const params = new URLSearchParams(window.location.search)
   const preselectedShop = params.get('shop') ?? ''
+  const descFromUrl = params.get('description') ?? ''
 
   const [bookshops, setBookshops] = useState<BookshopOption[]>([])
   const [bookshopsLoaded, setBookshopsLoaded] = useState(false)
@@ -54,7 +55,7 @@ export default function BooklistEnquiryForm() {
   const [grade, setGrade] = useState('')
   const [location, setLocation] = useState('')
   const [bookshopOrgId, setBookshopOrgId] = useState(preselectedShop)
-  const [instructions, setInstructions] = useState('')
+  const [instructions, setInstructions] = useState(descFromUrl)
 
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')

@@ -18,9 +18,29 @@ interface SuppliersResponse {
 
 export default function MarketplaceCategoryPage() {
   const parts = window.location.pathname.split('/')
-  const rawCategory = decodeURIComponent(parts[2] ?? '')
-  // Convert slug back to a readable name for display and API query
-  const category = rawCategory.replace(/-/g, ' ')
+  const rawSlug = decodeURIComponent(parts[2] ?? '')
+
+  // Map URL slugs to the category names stored in the DB
+  const SLUG_MAP: Record<string, string> = {
+    'bookshops': 'Bookshop / Stationery',
+    'construction': 'Construction & contracting',
+    'medical': 'Medical / Laboratory Supplies',
+    'printing': 'Printing Services',
+    'hardware': 'Hardware Store',
+    'office': 'Office & Institutional Supplies',
+    'food': 'Restaurant / Catering',
+    'automotive': 'Auto Repair / Garage',
+    'services': 'Consulting & professional services',
+    'retail': 'Retail & product sales',
+    'electronics': 'Electronics & ICT',
+    'agriculture': 'Agrovet / Farm Supplies',
+    'fashion': 'Tailoring / Fashion',
+    'events': 'Event Planning',
+    'photography': 'Photography',
+    'salon': 'Salon / Barbershop',
+  }
+
+  const category = SLUG_MAP[rawSlug] ?? rawSlug.replace(/-/g, ' ')
 
   const [suppliers, setSuppliers] = useState<SupplierCard[]>([])
   const [loading, setLoading] = useState(true)
@@ -56,10 +76,10 @@ export default function MarketplaceCategoryPage() {
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
 
   // Readable display name from slug
-  const displayName = rawCategory
-    .split('-')
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(' ')
+  const displayName = Object.entries(SLUG_MAP).find(([, v]) => v === category)?.[0]
+    ?.replace(/-/g, ' ')
+    .replace(/\b\w/g, c => c.toUpperCase())
+    ?? category
 
   return (
     <div className="profile-page">

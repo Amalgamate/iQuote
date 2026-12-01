@@ -12,6 +12,7 @@ import MarketplaceCategoryPage from './MarketplaceCategoryPage'
 import BookshopLanding from './BookshopLanding'
 import BooklistEnquiryForm from './BooklistEnquiryForm'
 import SupplierPublicProfile from './SupplierPublicProfile'
+import AcceptInvite from './AcceptInvite'
 
 type User = {
   id: string
@@ -29,6 +30,7 @@ function App() {
 
   const publicMatch = pathname.match(/^\/quote\/([^/]+)\/?$/)
   const publicJobMatch = pathname.match(/^\/job-progress\/([^/]+)\/?$/)
+  const acceptInviteMatch = pathname === '/accept-invite'
 
   // Public routes that render regardless of auth state
   const mpBooklistRequest = pathname === '/marketplace/bookshops/request'
@@ -112,6 +114,7 @@ function App() {
   }
 
   // Always-public routes — render before auth check
+  if (acceptInviteMatch) return <AcceptInvite />
   if (mpBooklistRequest) return <BooklistEnquiryForm />
   if (mpBookshops) return <BookshopLanding />
   if (supplierProfile) return <SupplierPublicProfile />

@@ -145,9 +145,17 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
   }
 
   const handleStartSourcing = () => {
-    if (!inputText.trim() && !selectedFile) { textareaRef.current?.focus(); return }
-    setSourcingState('searching')
-    setTimeout(() => setSourcingState('result'), 2000)
+    if (!inputText.trim() && !selectedFile) {
+      textareaRef.current?.focus()
+      return
+    }
+    if (selectedFile) {
+      setSourcingState('searching')
+      setTimeout(() => setSourcingState('result'), 2000)
+      return
+    }
+    const params = new URLSearchParams({ description: inputText.trim() })
+    window.location.href = '/marketplace/bookshops/request?' + params.toString()
   }
 
   const handlePasteList = () => {
@@ -206,7 +214,7 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
 
         {onNavigateToAuth
           ? <button className="mh-nav-signin" onClick={onNavigateToAuth} type="button">Sign in</button>
-          : <a href="/business" className="mh-nav-signin">Sign in</a>}
+          : <a href="/business?screen=login" className="mh-nav-signin">Sign in</a>}
 
         <button className="mh-hamburger" type="button" aria-label="Open menu" onClick={() => setMobileMenuOpen(o => !o)}>
           <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
@@ -225,7 +233,7 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
               <input type="search" placeholder="Search..." value={navSearchQuery} onChange={e => setNavSearchQuery(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Enter' && navSearchQuery.trim()) window.location.href = '/marketplace/search?q=' + encodeURIComponent(navSearchQuery.trim()) }} />
             </div>
-            {['Explore|/marketplace','Categories|/marketplace/bookshops','Suppliers|/marketplace','For businesses|/business','Sign in|/business'].map(item => {
+            {['Explore|/marketplace','Categories|/marketplace/bookshops','Suppliers|/marketplace','For businesses|/business','Sign in|/business?screen=login'].map(item => {
               const [label, href] = item.split('|')
               return <a key={label} href={href} className="mh-mobile-link" onClick={() => setMobileMenuOpen(false)}>{label}</a>
             })}
@@ -458,7 +466,7 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
           <nav className="mh-footer-links">
             <a href="/marketplace">How it works</a>
             <a href="/business">For suppliers</a>
-            <a href="/business">Sign in</a>
+            <a href="/business?screen=login">Sign in</a>
           </nav>
           <p className="mh-footer-copy">© {new Date().getFullYear()} iQuote Market</p>
         </div>
