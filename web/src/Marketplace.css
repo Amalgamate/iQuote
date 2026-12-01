@@ -2422,8 +2422,7 @@
   max-width: 560px;
   border-radius: 20px;
   overflow: hidden;
-  background: linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 100%);
-  box-shadow: 0 8px 40px rgba(23, 107, 75, 0.1);
+  background: transparent;
 }
 
 .mh-hero2-img {

@@ -252,7 +252,7 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
         </div>
         <div className="mh-hero2-right">
           <div className="mh-hero2-img-wrap">
-            <img src="/hero.png" alt="Two professionals reviewing a sourcing request on a tablet, with a city skyline and container ship in the background" className="mh-hero2-img" />
+            <img src="/iq-bot.png" alt="iQ — AI-powered sourcing assistant" className="mh-hero2-img" />
           </div>
         </div>
       </section>
