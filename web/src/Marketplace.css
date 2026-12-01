@@ -1346,6 +1346,14 @@
   max-width: 720px;
   margin: 0 auto 20px;
   letter-spacing: -0.02em;
+}
+
+@media (max-width: 640px) {
+  .mh-hero-headline {
+    font-size: 2rem;
+    line-height: 1.2;
+  }
+}
 
 .mh-hero-sub {
   font-family: var(--mh-font);
