@@ -2686,25 +2686,3 @@
 
 /* Supplier info block */
 .mh-supplier-info { flex: 1; }
-
-/* ── iQ Bot tilt + float effect ──────────────────────────────────── */
-@keyframes mh-bot-float {
-  0%   { translate: 0 0px; }
-  50%  { translate: 0 -12px; }
-  100% { translate: 0 0px; }
-}
-
-.mh-hero2-img-wrap {
-  animation: mh-bot-float 4s ease-in-out infinite;
-  transform-style: preserve-3d;
-}
-
-/* Pause the float while mouse is over so the tilt takes over */
-.mh-hero2-img-wrap:hover {
-  animation-play-state: paused;
-}
-
-/* Soft glow on hover */
-.mh-hero2-img-wrap:hover .mh-hero2-img {
-  filter: drop-shadow(0 12px 32px rgba(23,107,75,0.18));
-}
