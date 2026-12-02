@@ -25,8 +25,8 @@ describe('extractTextFromDocument', () => {
     expect(result).toContain('Print and bind the agenda')
   })
 
-  it('rejects documents with fewer than twenty words', async () => {
-    await expect(extractTextFromDocument(Buffer.from('one two three four five'), 'text/csv', 'short.csv'))
+  it('rejects documents with fewer than three words', async () => {
+    await expect(extractTextFromDocument(Buffer.from('one two'), 'text/csv', 'short.csv'))
       .rejects.toMatchObject<DocumentIntakeError>({ code: 'NOT_ENOUGH_TEXT', message: 'Could not extract enough text from document' })
   })
 
