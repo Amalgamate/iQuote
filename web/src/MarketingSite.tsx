@@ -139,6 +139,8 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
   const [loginPassword, setLoginPassword] = useState('')
   const [googleClientId, setGoogleClientId] = useState('')
   const googleButtonRef = useRef<HTMLDivElement>(null)
+  const googleSignupButtonRef = useRef<HTMLDivElement>(null)
+  const [googleSignupCredential, setGoogleSignupCredential] = useState('')
   const [loginMfaRequired, setLoginMfaRequired] = useState(false)
   const [loginMfaSetupRequired, setLoginMfaSetupRequired] = useState(false)
   const [loginMfaSecret, setLoginMfaSecret] = useState('')
@@ -216,6 +218,7 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
     setName('')
     setEmail('')
     setPassword('')
+    setGoogleSignupCredential('')
     setBusinessName('')
     setBusinessType('')
     setCountry('Kenya')
@@ -263,10 +266,15 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
     setBusy(true)
     setError('')
     try {
-      const response = await apiRequest<{ welcomeEmailSent: boolean }>('/api/auth/register', {
-        method: 'POST',
-        body: JSON.stringify({ name, email, password, businessName, businessType, country, phone, plan }),
-      })
+      const signupDetails = { name, email, password, businessName, businessType, country, phone, plan }
+      const response = googleSignupCredential
+        ? await apiRequest<{ welcomeEmailSent: boolean }>('/api/auth/google/signup', {
+            method: 'POST', body: JSON.stringify({ credential: googleSignupCredential, businessName, businessType, country, phone, plan }),
+          })
+        : await apiRequest<{ welcomeEmailSent: boolean }>('/api/auth/register', {
+            method: 'POST', body: JSON.stringify(signupDetails),
+          })
+      setGoogleSignupCredential('')
       setStep(5)
       setNotice(response.welcomeEmailSent ? 'Your welcome and getting started email has been sent.' : 'Your workspace was created in local simulation mode. Email delivery is ready to activate with Resend.')
     } catch (requestError) {
@@ -291,6 +299,24 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
       setError(requestError instanceof Error ? requestError.message : 'Unable to sign in.')
       setBusy(false)
     }
+  }
+
+  const completeGoogleSignup = async (credential: string) => {
+    setBusy(true)
+    setError('')
+    try {
+      const identity = await apiRequest<{ name: string; email: string }>('/api/auth/google/signup/start', {
+        method: 'POST', body: JSON.stringify({ credential }),
+      })
+      setGoogleSignupCredential(credential)
+      setName(identity.name)
+      setEmail(identity.email)
+      setPassword('')
+      setNotice('Google verified your email. Add your business details to finish setting up your workspace.')
+      setStep(3)
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Unable to continue with Google.')
+    } finally { setBusy(false) }
   }
 
   const completeGoogleLogin = async (credential: string) => {
@@ -320,17 +346,25 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
   }, [])
 
   useEffect(() => {
-    if (!googleClientId || screen !== 'login' || loginMfaRequired || loginMfaSetupRequired || !googleButtonRef.current) return
+    const signupMode = screen === 'signup' && step === 1
+    const loginMode = screen === 'login' && !loginMfaRequired && !loginMfaSetupRequired
+    const buttonRef = signupMode ? googleSignupButtonRef : googleButtonRef
+    if (!googleClientId || (!signupMode && !loginMode) || !buttonRef.current) return
     const renderButton = () => {
-      if (!window.google || !googleButtonRef.current) return
+      if (!window.google || !buttonRef.current) return
       window.google.accounts.id.initialize({
         client_id: googleClientId,
-        callback: (response) => { if (response.credential) void completeGoogleLogin(response.credential) },
+        callback: (response) => {
+          if (!response.credential) return
+          if (signupMode) void completeGoogleSignup(response.credential)
+          else void completeGoogleLogin(response.credential)
+        },
       })
-      googleButtonRef.current.replaceChildren()
-      window.google.accounts.id.renderButton(googleButtonRef.current, {
-        type: 'standard', theme: 'outline', size: 'large', text: 'continue_with', shape: 'rectangular',
-        width: Math.min(360, googleButtonRef.current.clientWidth), logo_alignment: 'left',
+      buttonRef.current.replaceChildren()
+      window.google.accounts.id.renderButton(buttonRef.current, {
+        type: 'standard', theme: 'outline', size: 'large',
+        text: signupMode ? 'signup_with' : 'continue_with', shape: 'rectangular',
+        width: Math.min(360, buttonRef.current.clientWidth), logo_alignment: 'left',
       })
     }
     const existing = document.querySelector<HTMLScriptElement>('script[data-google-identity]')
@@ -345,8 +379,8 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
       script.addEventListener('load', renderButton, { once: true })
       document.head.appendChild(script)
     }
-    return () => { googleButtonRef.current?.replaceChildren() }
-  }, [googleClientId, screen, loginMfaRequired, loginMfaSetupRequired])
+    return () => { buttonRef.current?.replaceChildren() }
+  }, [googleClientId, screen, step, loginMfaRequired, loginMfaSetupRequired])
 
   const verifyLoginMfa = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -617,10 +651,19 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
   if (screen === 'login') return <div className="onboarding-page onboarding-page-no-header"><div className="onboarding-layout login-layout"><section className="onboarding-form-side"><div className="onboarding-form-wrap"><div className="login-brand-row"><button className="site-brand" onClick={() => setScreen('landing')}><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></button></div><p className="site-kicker">YOUR WORKSPACE IS WAITING</p><h1>Welcome back.</h1><p className="onboarding-copy">Sign in to pick up where your business left off.</p><form onSubmit={login} className="onboarding-form"><label>Email address<input type="email" required autoComplete="email" value={loginEmail} onChange={event => setLoginEmail(event.target.value)} placeholder="you@yourbusiness.com" /></label><label>Password<input type="password" required autoComplete="current-password" value={loginPassword} onChange={event => setLoginPassword(event.target.value)} placeholder="Your password" /></label>{error && <p className="onboarding-error">{error}</p>}<button className="site-cta onboarding-submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'} <span>↗</span></button></form>{googleClientId && <div className="google-login-area"><div className="google-login-divider"><span>or sign in with</span></div><div className="google-login-button" ref={googleButtonRef} /></div>}<p className="login-footer-link">New to iQuote? <button className="inline-action" onClick={startSignup}>Create an account</button></p></div></section><OnboardingAside /></div></div>
 
   const labels = ['Account', 'Verify email', 'Business', 'Plan']
-  const back = () => { setError(''); setNotice(''); setStep((current) => Math.max(1, current - 1) as Step) }
+  const back = () => {
+    setError('')
+    setNotice('')
+    if (step === 3 && googleSignupCredential) {
+      setGoogleSignupCredential('')
+      setStep(1)
+      return
+    }
+    setStep((current) => Math.max(1, current - 1) as Step)
+  }
   return <div className="onboarding-page"><header className="onboarding-header"><button className="site-brand" onClick={() => setScreen('landing')}><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></button><span>Already have an account? <button className="inline-action" onClick={() => { setScreen('login'); setError('') }}>Sign in</button></span></header><div className="onboarding-layout"><section className="onboarding-form-side">
     {step < 4 ? <div className="onboarding-form-wrap"><div className="step-progress" aria-label={`Step ${step} of 4`}>{labels.map((label, index) => <div key={label} className={step === index + 1 ? 'progress-item current' : step > index + 1 ? 'progress-item complete' : 'progress-item'}><span>{step > index + 1 ? '✓' : `0${index + 1}`}</span><small>{label}</small></div>)}</div>
-      {step === 1 && <><p className="site-kicker">STEP 01 · YOUR ACCOUNT</p><h1>Let’s get your<br />workspace started.</h1><p className="onboarding-copy">Create your sign-in. We’ll verify your email before setting up your business.</p><form onSubmit={requestCode} className="onboarding-form"><label>Full name<input required autoComplete="name" value={name} onChange={event => setName(event.target.value)} placeholder="e.g. Asha Njeri" /></label><label>Work email<input required type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} placeholder="you@yourbusiness.com" /></label><label>Password<input required type="password" autoComplete="new-password" minLength={8} value={password} onChange={event => setPassword(event.target.value)} placeholder="At least 8 characters" /></label>{error && <p className="onboarding-error">{error}</p>}<button className="site-cta onboarding-submit" disabled={busy}>{busy ? 'Sending code…' : 'Continue with email'} <span>↗</span></button><small className="terms-note">By continuing, you agree to iQuote’s <a href="/terms" target="_blank" rel="noopener noreferrer">terms of service</a> and <a href="/privacy" target="_blank" rel="noopener noreferrer">privacy policy</a>.</small></form></>}
+      {step === 1 && <><p className="site-kicker">STEP 01 · YOUR ACCOUNT</p><h1>Let’s get your<br />workspace started.</h1><p className="onboarding-copy">Create your sign-in and verify your email, or continue with Google to skip email verification.</p><form onSubmit={requestCode} className="onboarding-form"><label>Full name<input required autoComplete="name" value={name} onChange={event => setName(event.target.value)} placeholder="e.g. Asha Njeri" /></label><label>Work email<input required type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} placeholder="you@yourbusiness.com" /></label><label>Password<input required type="password" autoComplete="new-password" minLength={8} value={password} onChange={event => setPassword(event.target.value)} placeholder="At least 8 characters" /></label>{error && <p className="onboarding-error">{error}</p>}<button className="site-cta onboarding-submit" disabled={busy}>{busy ? 'Sending code…' : 'Continue with email'} <span>↗</span></button><small className="terms-note">By continuing, you agree to iQuote’s <a href="/terms" target="_blank" rel="noopener noreferrer">terms of service</a> and <a href="/privacy" target="_blank" rel="noopener noreferrer">privacy policy</a>.</small></form>{googleClientId && <div className="google-login-area"><div className="google-login-divider"><span>or sign up with</span></div><div className="google-login-button" ref={googleSignupButtonRef} /></div>}</>}
       {step === 2 && <><p className="site-kicker">STEP 02 · EMAIL VERIFICATION</p><h1>Check your<br />inbox.</h1><p className="onboarding-copy">We sent a six-digit code to <b>{email}</b>. Enter it below to keep going.</p>{notice && <p className="onboarding-notice">{notice}</p>}{localCode && <div className="simulation-code"><span>LOCAL PREVIEW CODE</span><b>{localCode}</b></div>}<form onSubmit={verifyCode} className="onboarding-form"><label>Six-digit code<input className="code-input" required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" value={code} onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" /></label>{error && <p className="onboarding-error">{error}</p>}<button className="site-cta onboarding-submit" disabled={busy}>{busy ? 'Verifying…' : 'Verify and continue'} <span>↗</span></button><button type="button" className="resend-code" disabled={busy} onClick={() => { setError(''); void requestCode(new Event('submit') as unknown as FormEvent<HTMLFormElement>) }}>Resend code</button></form><button className="back-link" onClick={back}>← Change email address</button></>}
       {step === 3 && <><p className="site-kicker">STEP 03 · YOUR BUSINESS</p><h1>Tell us about<br />your business.</h1><p className="onboarding-copy">Choose what you do. We’ll start your workspace with relevant service categories and quote templates. You can change everything later.</p><form onSubmit={event => { event.preventDefault(); setStep(4); setError('') }} className="onboarding-form"><label>Business name<input required autoComplete="organization" value={businessName} onChange={event => setBusinessName(event.target.value)} placeholder="e.g. North Studio" /></label><label>Business type<select required value={businessType} onChange={event => setBusinessType(event.target.value)}><option value="" disabled>Choose a business type</option>{industryTypes.map((option) => <option key={option.slug} value={option.name}>{option.name}</option>)}</select></label><div className="onboarding-two"><label>Country<select value={country} onChange={event => setCountry(event.target.value)}>{africanMarkets.map((market) => <option key={market.country}>{market.country}</option>)}<option>United Kingdom</option><option>United States</option><option>Other</option></select></label><label>Phone number <span className="optional-label">optional</span><input type="tel" autoComplete="tel" value={phone} onChange={event => setPhone(event.target.value)} placeholder="+254 700 000 000" /></label></div>{notice && <p className="onboarding-notice">{notice}</p>}<button className="site-cta onboarding-submit">Continue to plans <span>↗</span></button></form><button className="back-link" onClick={back}>← Back</button></>}
     </div> : <div className="onboarding-form-wrap completion-wrap"><div className="completion-check">✓</div><p className="site-kicker">YOUR TRIAL WORKSPACE IS READY</p><h1>Welcome to<br />{businessName}.</h1><p className="onboarding-copy">Your 14-day free trial is active, with Growth features included. You chose <b>{planCards.find(item => item.id === plan)?.name}</b> for after the trial. No payment details were collected.</p>{notice && <p className="onboarding-notice">{notice}</p>}<div className="completion-summary"><span>Business</span><b>{businessName}</b><span>Plan</span><b>{planCards.find(item => item.id === plan)?.name} · 14-day trial</b><span>Account</span><b>{email}</b></div><button className="site-cta onboarding-submit" onClick={() => window.location.reload()}>Open your workspace <span>↗</span></button></div>}

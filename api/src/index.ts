@@ -33,6 +33,15 @@ import { runPublicAssistant, runWorkspaceAssistant } from './assistant-engine.js
 
 const prisma = new PrismaClient()
 const googleOAuthClient = new OAuth2Client()
+
+async function verifyGoogleIdentityToken(idToken: string, clientId: string) {
+  const ticket = await googleOAuthClient.verifyIdToken({ idToken, audience: clientId })
+  const identity = ticket.getPayload()
+  if (!identity?.sub || !identity.email || identity.email_verified !== true) {
+    throw new Error('Use a Google account with a verified email address.')
+  }
+  return identity
+}
 setIndustryPackResolver(async (businessType) => {
   const value = (businessType ?? '').trim().toLowerCase()
   if (!value) return null
@@ -1453,17 +1462,12 @@ app.post('/api/auth/google', publicRateLimit, async (req, res) => {
 
   let identity
   try {
-    const ticket = await googleOAuthClient.verifyIdToken({ idToken, audience: clientId })
-    identity = ticket.getPayload()
+    identity = await verifyGoogleIdentityToken(idToken, clientId)
   } catch {
     return res.status(401).json({ message: 'Google could not verify this sign-in. Please try again.' })
   }
 
-  if (!identity?.sub || !identity.email || identity.email_verified !== true) {
-    return res.status(401).json({ message: 'Use a Google account with a verified email address.' })
-  }
-
-  const email = identity.email.trim().toLowerCase()
+  const email = identity.email!.trim().toLowerCase()
   const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown'
   const rateLimitKey = `${email}:${ip}`
   const rateCheck = await checkLoginRateLimit(rateLimitKey)
@@ -1507,6 +1511,109 @@ app.post('/api/auth/google', publicRateLimit, async (req, res) => {
     mfaRequired: user.role === 'SUPERADMIN' && user.mfaEnabled,
     mfaSetupRequired: user.role === 'SUPERADMIN' && !user.mfaEnabled,
   })
+})
+
+app.post('/api/auth/google/signup/start', publicRateLimit, async (req, res) => {
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim()
+  if (!clientId) return res.status(503).json({ message: 'Google sign-up is not configured yet.' })
+  const idToken = String(req.body?.credential ?? '')
+  if (!idToken || idToken.length > 10_000) return res.status(400).json({ message: 'Google sign-up could not be completed. Please try again.' })
+
+  let identity
+  try {
+    identity = await verifyGoogleIdentityToken(idToken, clientId)
+  } catch {
+    return res.status(401).json({ message: 'Google could not verify this sign-up. Please try again.' })
+  }
+  const email = identity.email!.trim().toLowerCase()
+  if (await prisma.user.findUnique({ where: { email }, select: { id: true } })) {
+    return res.status(409).json({ code: 'ACCOUNT_EXISTS', message: 'An iQuote account already uses this Google email. Sign in instead.' })
+  }
+  res.json({ name: identity.name?.trim() || email.split('@')[0], email })
+})
+
+app.post('/api/auth/google/signup', publicRateLimit, async (req, res) => {
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim()
+  if (!clientId) return res.status(503).json({ message: 'Google sign-up is not configured yet.' })
+  const idToken = String(req.body?.credential ?? '')
+  if (!idToken || idToken.length > 10_000) return res.status(400).json({ message: 'Google sign-up could not be completed. Please try again.' })
+
+  let identity
+  try {
+    identity = await verifyGoogleIdentityToken(idToken, clientId)
+  } catch {
+    return res.status(401).json({ message: 'Google could not verify this sign-up. Please try again.' })
+  }
+
+  const name = identity.name?.trim() || identity.email!.split('@')[0]
+  const email = identity.email!.trim().toLowerCase()
+  const businessName = String(req.body?.businessName ?? '').trim()
+  const businessType = String(req.body?.businessType ?? '').trim() || null
+  const country = String(req.body?.country ?? '').trim()
+  const phone = String(req.body?.phone ?? '').trim() || null
+  const plan = String(req.body?.plan ?? 'STARTER').toUpperCase()
+  if (!businessName || !country) return res.status(400).json({ message: 'Business name and country are required.' })
+  if (!['STARTER', 'GROWTH', 'TEAM'].includes(plan)) return res.status(400).json({ message: 'Choose an available plan.' })
+  if (await prisma.user.findUnique({ where: { email }, select: { id: true } })) {
+    return res.status(409).json({ code: 'ACCOUNT_EXISTS', message: 'An iQuote account already uses this Google email. Sign in instead.' })
+  }
+
+  const trialEndsAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000)
+  const industryPack = await getIndustryPack(businessType)
+  let user
+  try {
+    user = await prisma.$transaction(async (transaction) => {
+      const created = await transaction.user.create({
+        data: {
+          name, email, googleSubject: identity.sub,
+          passwordHash: await bcrypt.hash(randomBytes(32).toString('base64url'), 10),
+          emailVerifiedAt: new Date(),
+        },
+        select: { id: true, name: true, email: true, role: true },
+      })
+      const subdomain = await allocateSubdomain(transaction, businessName)
+      const organisation = await transaction.organisation.create({
+        data: {
+          name: businessName, subdomain, email, phone, country, businessType,
+          defaultTaxRate: country === 'Kenya' ? 16 : 0, ownerId: created.id,
+          currency: ({
+            Kenya: 'KES', Uganda: 'UGX', Tanzania: 'TZS', Rwanda: 'RWF', Nigeria: 'NGN', Ghana: 'GHS',
+            'South Africa': 'ZAR', Egypt: 'EGP', Morocco: 'MAD', Ethiopia: 'ETB', Algeria: 'DZD', Angola: 'AOA',
+            Botswana: 'BWP', Zambia: 'ZMW', Malawi: 'MWK', Mozambique: 'MZN', Namibia: 'NAD', Mauritius: 'MUR',
+            Madagascar: 'MGA', Senegal: 'XOF', 'Côte d’Ivoire': 'XOF', Cameroon: 'XAF', 'DR Congo': 'CDF',
+            Tunisia: 'TND', Zimbabwe: 'ZWG', Eswatini: 'SZL', 'United Kingdom': 'GBP', 'United States': 'USD',
+          } as Record<string, string>)[country] ?? 'USD',
+          quotePrefix: 'QT',
+          serviceItems: { create: industryPack.services.map((item) => ({ ...item, isStarter: true })) },
+          quoteTemplates: { create: industryPack.templates.map((template) => ({ ...template, isStarter: true })) },
+          activeUsers: { connect: { id: created.id } },
+          subscription: { create: { plan, status: 'TRIALING', trialEndsAt, simulated: true } },
+        },
+      })
+      await transaction.user.update({ where: { id: created.id }, data: { activeOrganisationId: organisation.id } })
+      return { ...created, activeOrganisationId: organisation.id, subdomain }
+    })
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      return res.status(409).json({ code: 'ACCOUNT_EXISTS', message: 'An iQuote account already uses this Google email. Sign in instead.' })
+    }
+    throw error
+  }
+
+  const platformUrl = process.env.PLATFORM_URL ?? 'http://localhost:5174'
+  const baseDomain = (process.env.TENANT_BASE_DOMAIN ?? 'trendscore.co.ke').replace(/^\.+|\.+$/g, '')
+  const workspaceUrl = process.env.NODE_ENV === 'production' ? `https://${user.subdomain}.${baseDomain}` : platformUrl
+  const welcomeEmailSent = await sendEmail(
+    email,
+    emailSubjects.welcome(businessName),
+    welcomeEmailHtml({ name, businessName, businessType, country, plan, trialEndsAt, phone, loginUrl: workspaceUrl }),
+    `welcome/${createdEmailKey(email)}`,
+    user.activeOrganisationId,
+  ).catch(() => false)
+
+  const token = await issueSession(user.id, false, req)
+  sendSessionCookie(res, token)
+  res.status(201).json({ user: toPublicUser(user), welcomeEmailSent, subdomain: user.subdomain })
 })
 
 app.post('/api/auth/register', async (req, res) => {
