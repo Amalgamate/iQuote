@@ -53,7 +53,9 @@ export async function extractTextFromDocument(buffer: Buffer, mimeType: string, 
   }
 
   const normalized = extracted.replace(/\r/g, '').replace(/[\t ]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
-  if (countWords(normalized) < 20) throw new DocumentIntakeError('Could not extract enough text from document', 'NOT_ENOUGH_TEXT')
+  // Short lists (for example a small booklist or a few quote lines) are still
+  // useful to the quote assistant. Let the model ask for missing detail.
+  if (countWords(normalized) < 3) throw new DocumentIntakeError('Could not extract enough text from document', 'NOT_ENOUGH_TEXT')
   return normalized
 }
 

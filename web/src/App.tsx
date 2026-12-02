@@ -33,7 +33,8 @@ function App() {
   const acceptInviteMatch = pathname === '/accept-invite'
 
   // Public routes that render regardless of auth state
-  const mpBooklistRequest = pathname === '/marketplace/bookshops/request'
+  const bookshopRequestMatch = pathname.match(/^\/suppliers\/([^/]+)\/request\/?$/)
+  const mpBooklistRequest = pathname === '/marketplace/bookshops/request' || Boolean(bookshopRequestMatch)
   const mpBookshops       = pathname === '/marketplace/bookshops'
   const supplierProfile   = /^\/suppliers\/([^/]+)\/?$/.test(pathname)
 
@@ -116,7 +117,7 @@ function App() {
 
   // Always-public routes — render before auth check
   if (acceptInviteMatch) return <AcceptInvite />
-  if (mpBooklistRequest) return <BooklistEnquiryForm />
+  if (mpBooklistRequest) return <BooklistEnquiryForm businessId={bookshopRequestMatch ? decodeURIComponent(bookshopRequestMatch[1]) : undefined} />
   if (mpBookshops) return <BookshopLanding />
   if (supplierProfile) return <SupplierPublicProfile />
   if (mpCategory) return <MarketplaceCategoryPage />

@@ -135,6 +135,7 @@ export default function SupplierPublicProfile() {
 
   const grouped = groupByCategory(profile.items ?? [])
   const showBooklistButton = isBookshopCategory(profile.serviceCategories)
+  const enquirySource = new URLSearchParams(window.location.search).get('utm_source') || 'marketplace-profile'
 
   return (
     <div className="profile-page">
@@ -195,7 +196,7 @@ export default function SupplierPublicProfile() {
             {showBooklistButton && (
               <a
                 className="mp-btn mp-btn-primary"
-                href={'/marketplace/bookshops/request?shop=' + profile.orgId}
+                href={'/suppliers/' + encodeURIComponent(profile.orgId) + '/request?source=' + encodeURIComponent(enquirySource)}
               >
                 Submit your booklist
               </a>

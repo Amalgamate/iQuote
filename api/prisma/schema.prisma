@@ -194,6 +194,9 @@ model Organisation {
   subscription            Subscription?
   billingPayments         BillingPayment[]
   emailSettings           TenantEmailSettings?
+  whatsappConnection      WhatsAppConnection?
+  whatsappDeliveries      WhatsAppDelivery[]
+  whatsappAssistantThreads WhatsAppAssistantThread[]
   paymentSettings         TenantPaymentSettings?
   paymentAttempts         InvoicePaymentAttempt[]
   jobs                    Job[]
@@ -353,6 +356,50 @@ model TenantEmailSettings {
   verifiedAt             DateTime?
   createdAt              DateTime     @default(now())
   updatedAt              DateTime     @updatedAt
+}
+
+model WhatsAppConnection {
+  id                  String       @id @default(cuid())
+  organisationId      String       @unique
+  organisation        Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  authStateCiphertext String?
+  status              String       @default("DISCONNECTED")
+  assistantEnabled    Boolean      @default(false)
+  phoneNumber         String?
+  lastError           String?
+  connectedAt         DateTime?
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+}
+
+model WhatsAppDelivery {
+  id             String   @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  quoteId        String
+  quote          Quote    @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  recipientPhone String
+  status         String   @default("PENDING")
+  providerId     String?
+  errorMessage   String?
+  sentAt         DateTime?
+  createdAt      DateTime @default(now())
+
+  @@index([organisationId, createdAt])
+  @@index([quoteId, createdAt])
+}
+
+model WhatsAppAssistantThread {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  phone          String
+  messages       Json         @default("[]")
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([organisationId, phone])
+  @@index([organisationId, updatedAt])
 }
 
 model TenantPaymentSettings {
@@ -799,6 +846,7 @@ model Quote {
   updatedAt          DateTime        @updatedAt
   lines              QuoteLine[]
   deliveries         QuoteDelivery[]
+  whatsappDeliveries WhatsAppDelivery[]
   jobs               Job[]
   invoice            Invoice?
   messages           QuoteMessage[]
@@ -1583,6 +1631,7 @@ model BookshopEnquiry {
   location       String
   instructions   String?
   attachmentUrl  String?
+  source         String   @default("DIRECT")
   status         String   @default("NEW")
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt

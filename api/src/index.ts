@@ -7,6 +7,7 @@ import cookieParser from 'cookie-parser'
 import cors from 'cors'
 import express, { type NextFunction, type Request, type Response } from 'express'
 import multer from 'multer'
+import QRCode from 'qrcode'
 import { generateSecret, generateURI, verifySync } from 'otplib'
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import { mkdir, unlink, writeFile } from 'node:fs/promises'
@@ -26,6 +27,8 @@ import { freezePdfSnapshot, freezeReceiptBalance, loadPdfLogo, pdfFilename, quot
 import { pdfRenderClient } from './pdf-worker-client.js'
 import { preparePdfEmailAttachment } from './pdf-email-attachment.js'
 import type { PdfBusiness, PdfData, PdfLine } from './document-pdf.js'
+import { createWhatsAppService } from './whatsapp-service.js'
+import { runPublicAssistant, runWorkspaceAssistant } from './assistant-engine.js'
 
 const prisma = new PrismaClient()
 setIndustryPackResolver(async (businessType) => {
@@ -161,6 +164,26 @@ if (isProduction && (!appSecret || appSecret.length < 32)) {
 const sessionCookieName = 'iquote_session'
 const emailEncryptionKey = process.env.EMAIL_SETTINGS_ENCRYPTION_KEY
 
+// WhatsApp sessions use a key derived from the required app secret, so shops
+// can pair without separately configuring email credentials.
+const whatsappEncryptionKey = appSecret ? createHmac('sha256', 'iquote-whatsapp-sessions').update(appSecret).digest() : null
+function encryptWhatsAppSession(value: string) {
+  if (!whatsappEncryptionKey) throw new Error('WhatsApp session encryption is not configured on the server.')
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', whatsappEncryptionKey, iv)
+  const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()])
+  return `${iv.toString('base64')}.${cipher.getAuthTag().toString('base64')}.${encrypted.toString('base64')}`
+}
+
+function decryptWhatsAppSession(value: string) {
+  if (!whatsappEncryptionKey) throw new Error('WhatsApp session encryption is not configured on the server.')
+  const [ivText, tagText, encryptedText] = value.split('.')
+  if (!ivText || !tagText || !encryptedText) throw new Error('Stored WhatsApp session is invalid.')
+  const decipher = createDecipheriv('aes-256-gcm', whatsappEncryptionKey, Buffer.from(ivText, 'base64'))
+  decipher.setAuthTag(Buffer.from(tagText, 'base64'))
+  return Buffer.concat([decipher.update(Buffer.from(encryptedText, 'base64')), decipher.final()]).toString('utf8')
+}
+
 function encryptEmailSecret(value: string) {
   if (!emailEncryptionKey || emailEncryptionKey.length < 32) throw new Error('Email settings encryption is not configured on the server.')
   const iv = randomBytes(12)
@@ -177,6 +200,83 @@ function decryptEmailSecret(value: string) {
   decipher.setAuthTag(Buffer.from(tagText, 'base64'))
   return Buffer.concat([decipher.update(Buffer.from(encryptedText, 'base64')), decipher.final()]).toString('utf8')
 }
+
+const whatsapp = createWhatsAppService(prisma as never, { encrypt: encryptWhatsAppSession, decrypt: decryptWhatsAppSession }, async (organisationId, inbound, history) => {
+  const phone = normalizeCustomerPhone(inbound.phone)
+  if (!phone) return 'Thanks for contacting the shop. Please send a Kenyan mobile number so the team can follow up.'
+  const organisation = await prisma.organisation.findUnique({ where: { id: organisationId }, select: { id: true, ownerId: true, name: true, businessType: true, currency: true, defaultTaxRate: true, quotePrefix: true } })
+  if (!organisation) return null
+  const entitlements = await getEntitlements(organisationId)
+  if (!featureAllowed(entitlements, 'aiDraft')) return `Thanks for messaging ${organisation.name}. The team has received your message and will respond shortly.`
+  const customerText = inbound.text.slice(0, 2000)
+
+  let attachmentText = ''
+  if (inbound.attachment) {
+    try {
+      attachmentText = (await extractTextFromDocument(inbound.attachment.buffer, inbound.attachment.mimeType, inbound.attachment.filename)).slice(0, 4000)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      return message || 'I could not read that file. Please resend a clear photo or PDF, or type the items and quantities here.'
+    }
+  }
+
+  const [serviceItems, existingCustomer, usedDrafts] = await Promise.all([
+    prisma.serviceItem.findMany({ where: { organisationId, active: true }, select: { id: true, name: true, unit: true, defaultPrice: true, defaultTaxRate: true }, orderBy: [{ category: 'asc' }, { name: 'asc' }], take: 500 }),
+    prisma.customer.findFirst({ where: { organisationId, phone, archivedAt: null }, select: { id: true, name: true } }),
+    prisma.aiDraftLog.count({ where: { organisationId, createdAt: { gte: startOfMonthEAT() } } }),
+  ])
+  if (usedDrafts >= 100) return `Thanks for your message. ${organisation.name}'s AI assistant has reached its monthly limit, but the shop team will follow up with you.`
+  const catalogue = serviceItems.map((item) => ({ id: item.id, name: item.name, unit: item.unit, defaultPrice: Number(item.defaultPrice), defaultTaxRate: item.defaultTaxRate === null ? null : Number(item.defaultTaxRate) }))
+  const extracted = attachmentText ? `\n\n[Attached file ${inbound.attachment?.filename}]\n${attachmentText}` : ''
+  const requestText = `${customerText}${extracted}`.slice(0, 6000)
+  try {
+    const result = await runWorkspaceAssistant({
+      audience: 'customer',
+      text: customerText || 'Please review the file I attached and help me with a quote.',
+      attachmentText,
+      conversation: history,
+      catalogue,
+      defaultTaxRate: Number(organisation.defaultTaxRate ?? 0),
+      businessContext: JSON.stringify({ businessName: organisation.name, businessType: organisation.businessType, currency: organisation.currency, publicCatalogue: catalogue.map(({ name, unit, defaultPrice }) => ({ name, unit, price: defaultPrice })) }),
+    })
+
+    let createdQuote: { id: string; documentNumber: string } | null = null
+    if (result.proposal) {
+      const amounts = normalizeQuoteLines(result.proposal.lines, Number(organisation.defaultTaxRate ?? 0))
+      const planLimits = await getEntitlements(organisationId)
+      const withinPlan = quotaState(await countQuotesThisMonth(organisationId), planLimits.quotesPerMonth).allowed
+      if (amounts && withinPlan) {
+        createdQuote = await prisma.$transaction(async (tx) => {
+          await reserveTrialSlot(tx, organisationId, 'quotes')
+          const customer = existingCustomer ? { id: existingCustomer.id } : await tx.customer.create({
+            data: { organisationId, ownerId: organisation.ownerId, name: inbound.displayName?.trim().slice(0, 200) || `WhatsApp customer +${phone}`, phone },
+            select: { id: true },
+          })
+          const year = new Date().getFullYear()
+          const sequence = await tx.quoteSequence.upsert({ where: { organisationId_year: { organisationId, year } }, update: { nextNumber: { increment: 1 } }, create: { organisationId, year, nextNumber: 1 } })
+          const documentNumber = `${organisation.quotePrefix || 'QT'}-${year}-${String(sequence.nextNumber).padStart(4, '0')}`
+          const quote = await tx.quote.create({
+            data: {
+              organisationId, ownerId: organisation.ownerId, customerId: customer.id, documentNumber, currency: organisation.currency,
+              notes: result.proposal?.notes || null, subtotal: amounts.subtotal, taxTotal: amounts.taxTotal, total: amounts.total,
+              lines: { create: amounts.lines },
+            },
+            select: { id: true, documentNumber: true },
+          })
+          await tx.notification.create({ data: { recipientUserId: organisation.ownerId, organisationId, quoteId: quote.id, type: 'WHATSAPP_AI_DRAFT', title: 'WhatsApp quote draft ready', body: `A quote draft was prepared for ${inbound.displayName || `+${phone}`}. Review it before sending.`, sourceKey: `whatsapp-ai-draft:${quote.id}` } })
+          return quote
+        })
+      }
+    }
+
+    await prisma.aiDraftLog.create({ data: { organisationId, userId: organisation.ownerId, userText: requestText, rawResponse: { channel: 'WHATSAPP', reply: result.reply, proposal: result.proposal } as PrismaTypes.InputJsonValue, validatedOk: true, tokensUsed: result.tokensUsed } }).catch(() => undefined)
+    if (createdQuote) return `${result.reply}\n\nI’ve sent a draft request to ${organisation.name}. The shop team will review the details and send you a confirmed quote here.`
+    return result.reply
+  } catch (error) {
+    console.error('[whatsapp-assistant] assistant run failed', error instanceof Error ? error.message : error)
+    return `Thanks for contacting ${organisation.name}. I couldn't finish that request just now, but the shop team will follow up shortly.`
+  }
+})
 
 function encryptPlatformNcbaSecret(value: string) {
   if (!emailEncryptionKey || emailEncryptionKey.length < 32) throw new Error('Platform credential encryption is not configured on the server.')
@@ -1475,6 +1575,52 @@ app.get('/api/settings/email', requireAuth, async (req, res) => {
   })
 })
 
+app.get('/api/settings/whatsapp', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  const organisationId = user ? await getOrganisationId(user.id) : null
+  if (!organisationId) return res.status(404).json({ message: 'Business workspace not found.' })
+  const state = await whatsapp.status(organisationId)
+  const canManage = ['OWNER', 'ADMIN'].includes(user?.teamRole ?? '')
+  return res.json({ status: state.status, phoneNumber: state.phoneNumber, connectedAt: state.connectedAt, lastError: state.lastError, qrImage: canManage && state.qr ? await QRCode.toDataURL(state.qr, { width: 240, margin: 1 }) : null, encryptionReady: Boolean(whatsappEncryptionKey), assistantEnabled: state.assistantEnabled })
+})
+
+app.post('/api/settings/whatsapp/connect', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  const organisationId = user ? await getOrganisationId(user.id) : null
+  if (!user || !organisationId) return res.status(404).json({ message: 'Business workspace not found.' })
+  if (!['OWNER', 'ADMIN'].includes(user.teamRole ?? '')) return res.status(403).json({ message: 'Only a workspace owner or admin can connect WhatsApp.' })
+  if (!whatsappEncryptionKey) return res.status(503).json({ message: 'WhatsApp session encryption is not configured on the server.' })
+  try {
+    await whatsapp.begin(organisationId)
+    const state = await whatsapp.status(organisationId)
+    return res.status(202).json({ ...state, qrImage: state.qr ? await QRCode.toDataURL(state.qr, { width: 240, margin: 1 }) : null, encryptionReady: true })
+  } catch (error) {
+    return res.status(409).json({ message: error instanceof Error ? error.message : 'Could not start WhatsApp pairing.' })
+  }
+})
+
+app.delete('/api/settings/whatsapp', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  const organisationId = user ? await getOrganisationId(user.id) : null
+  if (!user || !organisationId) return res.status(404).json({ message: 'Business workspace not found.' })
+  if (!['OWNER', 'ADMIN'].includes(user.teamRole ?? '')) return res.status(403).json({ message: 'Only a workspace owner or admin can disconnect WhatsApp.' })
+  await whatsapp.disconnect(organisationId)
+  return res.json({ status: 'DISCONNECTED' })
+})
+
+app.post('/api/settings/whatsapp/assistant', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  const organisationId = user ? await getOrganisationId(user.id) : null
+  if (!user || !organisationId) return res.status(404).json({ message: 'Business workspace not found.' })
+  if (!['OWNER', 'ADMIN'].includes(user.teamRole ?? '')) return res.status(403).json({ message: 'Only a workspace owner or admin can manage the WhatsApp assistant.' })
+  if (typeof req.body?.enabled !== 'boolean') return res.status(400).json({ message: 'Choose whether the WhatsApp assistant is enabled.' })
+  if (req.body.enabled && !featureAllowed(await getEntitlements(organisationId), 'aiDraft')) return res.status(403).json({ message: featureUnavailableMessage('aiDraft', 'The WhatsApp AI assistant'), code: PLAN_FEATURE_CODE })
+  const connection = await prisma.whatsAppConnection.findUnique({ where: { organisationId }, select: { status: true } })
+  if (!connection || connection.status !== 'CONNECTED') return res.status(409).json({ message: 'Connect this shop’s WhatsApp number before enabling its assistant.' })
+  const updated = await prisma.whatsAppConnection.update({ where: { organisationId }, data: { assistantEnabled: req.body.enabled }, select: { assistantEnabled: true } })
+  return res.json(updated)
+})
+
 app.post('/api/settings/email/domain', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
   const organisationId = user ? await getOrganisationId(user.id) : null
@@ -2539,7 +2685,9 @@ app.post('/api/public/bookshop-enquiry', publicRateLimit, async (req, res) => {
   const location = String(req.body?.location ?? '').trim()
   const bookshopOrgId = String(req.body?.bookshopOrgId ?? '').trim()
   const instructions = req.body?.instructions ? String(req.body.instructions).trim() : undefined
-  const attachmentUrl = req.body?.attachmentUrl ? String(req.body.attachmentUrl).trim() : undefined
+  const parsedAttachment = req.body?.attachment ? parseMarketplaceAttachment(req.body.attachment) : null
+  if (parsedAttachment && 'error' in parsedAttachment) return res.status(parsedAttachment.status).json({ message: parsedAttachment.error })
+  const source = String(req.body?.source ?? 'DIRECT').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40) || 'DIRECT'
 
   const missing: string[] = []
   if (!parentName) missing.push('parentName')
@@ -2589,8 +2737,11 @@ app.post('/api/public/bookshop-enquiry', publicRateLimit, async (req, res) => {
     return res.status(500).json({ message: 'Could not generate a unique reference. Please try again.' })
   }
 
-  await prisma.bookshopEnquiry.create({
-    data: {
+  let attachmentStorageKey: string | null = null
+  try {
+    if (parsedAttachment && 'value' in parsedAttachment) attachmentStorageKey = await saveMarketplaceAttachmentFile(parsedAttachment.value)
+    await prisma.bookshopEnquiry.create({
+      data: {
       bookshopOrgId,
       reference,
       parentName,
@@ -2599,9 +2750,14 @@ app.post('/api/public/bookshop-enquiry', publicRateLimit, async (req, res) => {
       grade,
       location,
       instructions: instructions ?? null,
-      attachmentUrl: attachmentUrl ?? null,
-    },
-  })
+      attachmentUrl: attachmentStorageKey,
+      source: source.toUpperCase(),
+      },
+    })
+  } catch {
+    if (attachmentStorageKey) await unlink(join(marketplacePrivateUploadsDir, attachmentStorageKey)).catch(() => {})
+    return res.status(500).json({ message: 'Could not save the booklist request and attachment.' })
+  }
 
   const ownerUserId = profile.organisation.ownerId
   await prisma.notification.create({
@@ -2619,6 +2775,36 @@ app.post('/api/public/bookshop-enquiry', publicRateLimit, async (req, res) => {
     reference,
     message: `Your request has been received. Reference: ${reference}. The bookshop will contact you within 24 hours.`,
   })
+})
+
+app.get('/api/bookshop-enquiries', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  const organisationId = user ? await getOrganisationId(user.id) : null
+  if (!organisationId) return res.status(404).json({ message: 'Business workspace not found.' })
+  const enquiries = await prisma.bookshopEnquiry.findMany({ where: { bookshopOrgId: organisationId }, orderBy: { createdAt: 'desc' }, take: 100 })
+  return res.json({ enquiries: enquiries.map((item) => ({ ...item, attachmentUrl: item.attachmentUrl ? `/api/bookshop-enquiries/${encodeURIComponent(item.id)}/attachment` : null })) })
+})
+
+app.get('/api/bookshop-enquiries/:id/attachment', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  const organisationId = user ? await getOrganisationId(user.id) : null
+  if (!organisationId) return res.status(404).json({ message: 'Business workspace not found.' })
+  const item = await prisma.bookshopEnquiry.findFirst({ where: { id: String(req.params.id ?? ''), bookshopOrgId: organisationId }, select: { attachmentUrl: true, reference: true } })
+  if (!item?.attachmentUrl) return res.status(404).json({ message: 'No attachment is available for this request.' })
+  const safeKey = basename(item.attachmentUrl)
+  if (safeKey !== item.attachmentUrl) return res.status(404).json({ message: 'Attachment is not available.' })
+  return res.download(join(marketplacePrivateUploadsDir, safeKey), `${item.reference}-booklist${extname(safeKey)}`)
+})
+
+app.patch('/api/bookshop-enquiries/:id', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  const organisationId = user ? await getOrganisationId(user.id) : null
+  if (!organisationId) return res.status(404).json({ message: 'Business workspace not found.' })
+  const status = String(req.body?.status ?? '').toUpperCase()
+  if (!['NEW', 'REVIEWING', 'QUOTED', 'CLOSED'].includes(status)) return res.status(400).json({ message: 'Choose a valid request status.' })
+  const updated = await prisma.bookshopEnquiry.updateMany({ where: { id: String(req.params.id ?? ''), bookshopOrgId: organisationId }, data: { status } })
+  if (!updated.count) return res.status(404).json({ message: 'Request not found.' })
+  return res.json({ success: true, status })
 })
 
 app.get('/api/app', requireAuth, (req, res) => {
@@ -3407,6 +3593,83 @@ const requireAiDraftEntitlement = async (req: Request, res: Response, next: Next
   }
   next()
 }
+
+app.post('/api/assistant/public-chat', publicRateLimit, async (req, res) => {
+  const text = typeof req.body?.text === 'string' ? req.body.text.trim() : ''
+  if (!text) return res.status(400).json({ message: 'Write a message for the assistant first.' })
+  if (text.length > 1000) return res.status(400).json({ message: 'Keep your message under 1,000 characters.' })
+  const conversation = Array.isArray(req.body?.conversation)
+    ? req.body.conversation.slice(-6).flatMap((entry: unknown) => {
+        if (!entry || typeof entry !== 'object') return []
+        const value = entry as Record<string, unknown>
+        return (value.role === 'user' || value.role === 'assistant') && typeof value.content === 'string'
+          ? [{ role: value.role, content: value.content.slice(0, 1000) }]
+          : []
+      })
+    : []
+  try {
+    return res.json({ ok: true, ...(await runPublicAssistant(text, conversation)) })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'The assistant could not answer. Please try again.'
+    const code = error instanceof OllamaClientError ? error.code : 'REQUEST_FAILED'
+    return res.status(code === 'OFFLINE' || code === 'MODEL_NOT_FOUND' ? 503 : 502).json({ message, code: `OLLAMA_${code}` })
+  }
+})
+
+app.post('/api/assistant/chat', requireAuth, requireAiDraftEntitlement, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace before using the assistant.' })
+  const text = typeof req.body?.text === 'string' ? req.body.text.trim() : ''
+  const attachmentText = typeof req.body?.attachmentText === 'string' ? req.body.attachmentText.slice(0, 4000) : ''
+  if (!text) return res.status(400).json({ message: 'Write a message for the assistant first.' })
+  if (text.length > 2000) return res.status(400).json({ message: 'Keep your message under 2,000 characters.' })
+
+  const conversation = Array.isArray(req.body?.conversation)
+    ? req.body.conversation.slice(-8).flatMap((entry: unknown) => {
+        if (!entry || typeof entry !== 'object') return []
+        const value = entry as Record<string, unknown>
+        return (value.role === 'user' || value.role === 'assistant') && typeof value.content === 'string'
+          ? [{ role: value.role, content: value.content.slice(0, 1200) }]
+          : []
+      })
+    : []
+
+  const [organisation, serviceItems, customerCount, quoteStats, invoiceStats] = await Promise.all([
+    prisma.organisation.findUnique({ where: { id: organisationId }, select: { name: true, businessType: true, currency: true, defaultTaxRate: true } }),
+    prisma.serviceItem.findMany({ where: { organisationId, active: true }, select: { id: true, name: true, unit: true, defaultPrice: true, defaultTaxRate: true }, orderBy: [{ category: 'asc' }, { name: 'asc' }], take: 500 }),
+    prisma.customer.count({ where: { organisationId, archivedAt: null } }),
+    prisma.quote.groupBy({ by: ['status'], where: { organisationId }, _count: { _all: true }, _sum: { total: true } }),
+    prisma.invoice.groupBy({ by: ['status'], where: { organisationId }, _count: { _all: true }, _sum: { balanceDue: true } }),
+  ])
+  if (!organisation) return res.status(404).json({ message: 'Business workspace not found.' })
+
+  try {
+    const result = await runWorkspaceAssistant({
+      text,
+      attachmentText,
+      conversation,
+      catalogue: serviceItems.map((item) => ({ id: item.id, name: item.name, unit: item.unit, defaultPrice: Number(item.defaultPrice), defaultTaxRate: item.defaultTaxRate === null ? null : Number(item.defaultTaxRate) })),
+      defaultTaxRate: Number(organisation.defaultTaxRate ?? 0),
+      businessContext: JSON.stringify({
+        businessName: organisation.name,
+        businessType: organisation.businessType,
+        currency: organisation.currency,
+        defaultTaxRate: Number(organisation.defaultTaxRate ?? 0),
+        activeCustomerCount: customerCount,
+        quotesByStatus: quoteStats.map((row) => ({ status: row.status, count: row._count._all, value: Number(row._sum.total ?? 0) })),
+        invoicesByStatus: invoiceStats.map((row) => ({ status: row.status, count: row._count._all, outstandingBalance: Number(row._sum.balanceDue ?? 0) })),
+        catalogueItemCount: serviceItems.length,
+      }),
+    })
+    return res.json({ ok: true, ...result })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'The assistant could not complete that request.'
+    const code = error instanceof OllamaClientError ? error.code : 'REQUEST_FAILED'
+    return res.status(code === 'OFFLINE' || code === 'MODEL_NOT_FOUND' ? 503 : 502).json({ message, code: `OLLAMA_${code}` })
+  }
+})
 
 const acceptedDocumentTypes: Record<string, string[]> = {
   '.jpg': ['image/jpeg', 'application/octet-stream'],
@@ -4460,6 +4723,39 @@ app.get('/api/quotes/:id/deliveries', requireAuth, async (req, res) => {
   })
 })
 
+app.post('/api/quotes/:id/send-whatsapp', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  const phone = normalizeCustomerPhone(req.body?.phone)
+  if (!phone) return res.status(400).json({ message: 'Enter a valid Kenyan WhatsApp number, such as 0712345678.' })
+  const quote = await prisma.quote.findFirst({ where: { id: String(req.params.id ?? ''), organisationId: organisationId ?? '__none__' }, select: { id: true, documentNumber: true, status: true, publicToken: true, parentQuoteId: true, tokenRevokedAt: true, validUntil: true, customer: { select: { name: true } }, organisation: { select: { name: true } } } })
+  if (!quote) return res.status(404).json({ message: 'Quote not found.' })
+  if (quote.status === 'DRAFT') return res.status(409).json({ message: 'Send or publish the quote before sharing it with a customer.' })
+  if (quote.status === 'EXPIRED' || (quote.validUntil && quote.validUntil < new Date())) return res.status(409).json({ message: 'This quote has expired. Revise it before sending a new link.' })
+  let root = quote
+  while (root.parentQuoteId) {
+    const parent = await prisma.quote.findFirst({ where: { id: root.parentQuoteId, organisationId: organisationId ?? '__none__' }, select: { id: true, publicToken: true, parentQuoteId: true, tokenRevokedAt: true } })
+    if (!parent) return res.status(404).json({ message: 'Quote link is not available.' })
+    root = { ...root, ...parent }
+  }
+  if (!root.publicToken || root.tokenRevokedAt) return res.status(409).json({ message: 'Create or restore a public quote link before sharing it.' })
+  const recent = await prisma.whatsAppDelivery.findFirst({ where: { quoteId: quote.id, recipientPhone: phone, createdAt: { gte: new Date(Date.now() - 30_000) } }, select: { id: true } })
+  if (recent) return res.status(429).json({ message: 'A WhatsApp message was just sent to this number. Wait a moment before sending again.' })
+  const delivery = await prisma.whatsAppDelivery.create({ data: { organisationId: organisationId!, quoteId: quote.id, recipientPhone: phone, status: 'PENDING' } })
+  const quoteUrl = `${(process.env.PLATFORM_URL ?? 'http://localhost:5174').replace(/\/$/, '')}/quote/${encodeURIComponent(root.publicToken)}`
+  const message = `Hi ${quote.customer.name}, ${quote.organisation.name || 'Your bookshop'} has prepared quotation ${quote.documentNumber} for you. Review it here: ${quoteUrl}`
+  try {
+    const providerId = await whatsapp.send(organisationId!, phone, message)
+    const updated = await prisma.whatsAppDelivery.update({ where: { id: delivery.id }, data: { status: 'SENT', providerId, sentAt: new Date() } })
+    return res.status(201).json({ delivery: updated, message: `Quote link sent to ${phone}.` })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'WhatsApp could not send this quote link.'
+    await prisma.whatsAppDelivery.update({ where: { id: delivery.id }, data: { status: 'FAILED', errorMessage: message } })
+    return res.status(502).json({ message })
+  }
+})
+
 app.post('/api/quotes/:id/revoke-link', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
@@ -5265,6 +5561,30 @@ app.get('/api/marketplace/profile', requireAuth, async (req, res) => {
 
   const profile = await prisma.marketplaceProfile.findUnique({ where: { organisationId } })
   res.json({ profile })
+})
+
+app.get('/api/marketplace/profile/catalogue-qr', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'No workspace found.' })
+  const profile = await prisma.marketplaceProfile.findUnique({
+    where: { organisationId },
+    select: { role: true, verificationStatus: true },
+  })
+  if (!profile || !['SUPPLIER', 'BOTH'].includes(profile.role)) return res.status(409).json({ message: 'Set up a supplier marketplace profile to create a public catalogue QR.' })
+  if (profile.verificationStatus !== 'VERIFIED') return res.status(409).json({ message: 'Your public catalogue QR will be available once your supplier profile is verified.' })
+
+  const baseUrl = (process.env.PLATFORM_URL ?? 'http://localhost:5174').replace(/\/$/, '')
+  const catalogueUrl = `${baseUrl}/suppliers/${encodeURIComponent(organisationId)}?utm_source=shop-qr`
+  const svg = await QRCode.toString(catalogueUrl, {
+    type: 'svg',
+    errorCorrectionLevel: 'H',
+    margin: 4,
+    width: 800,
+    color: { dark: '#0F765D', light: '#FFFFFF' },
+  })
+  return res.json({ catalogueUrl, svg })
 })
 
 app.post('/api/marketplace/profile', requireAuth, async (req, res) => {
@@ -11990,6 +12310,7 @@ if (isMainModule) {
   void hydratePlatformNcbaConfig().catch((error: unknown) => console.error('[billing] Could not load saved NCBA configuration:', error instanceof Error ? error.message : 'unknown error')).finally(() => {
     const server = app.listen(port, () => {
       console.log(`iQuote API listening on http://localhost:${port}`)
+      void whatsapp.startSavedConnections().catch((error) => console.error('[whatsapp] connection restore failed', error))
     })
     // A process that cannot bind its port is useless, but the container would
     // still look alive (dumb-init keeps running) while the health check quietly

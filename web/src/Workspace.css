@@ -850,6 +850,18 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
 .marketplace-chip-list { display: flex; flex-wrap: wrap; gap: 8px; }
 .marketplace-chip { padding: 6px 10px; border-radius: 999px; background: #ebf3ff; color: #003ecc; font-size: 11px; font-weight: 600; }
 .marketplace-profile-summary .marketplace-buyer-ready { color: #047857; font-weight: 600; }
+.catalogue-qr-panel { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 22px; }
+.catalogue-qr-copy { display: grid; justify-items: start; gap: 8px; min-width: 0; }
+.catalogue-qr-copy .workspace-eyebrow { margin: 0; }
+.catalogue-qr-copy h3 { margin: 0; color: #0a1128; font-size: 18px; }
+.catalogue-qr-copy > p:not(.workspace-eyebrow) { max-width: 62ch; margin: 0; color: #53647a; font-size: 13px; line-height: 1.6; }
+.catalogue-qr-copy small { color: #68788b; font-size: 12px; }
+.catalogue-qr-link { max-width: 100%; overflow-wrap: anywhere; color: #08795d; font-size: 13px; }
+.catalogue-qr-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 4px; }
+.catalogue-qr-preview { display: grid; flex: 0 0 176px; justify-items: center; gap: 7px; padding: 10px; border: 1px solid #e0e8e5; border-radius: 12px; background: #fff; }
+.catalogue-qr-preview img { display: block; width: 150px; height: 150px; }
+.catalogue-qr-preview span { color: #08795d; font-size: 11px; font-weight: 700; }
+.catalogue-qr-error { color: #b42318 !important; }
 .marketplace-confirmation { display: grid; justify-items: center; gap: 9px; padding: 16px 8px; text-align: center; }
 .marketplace-confirmation-mark { display: grid; width: 42px; height: 42px; place-items: center; border-radius: 50%; background: #e8f7ef; color: #047857; font-size: 22px; font-weight: 700; }
 .marketplace-confirmation h3 { margin: 0; color: #0a1128; font-size: 17px; }
@@ -857,6 +869,8 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
 
 @media (max-width: 600px) {
   .marketplace-join-panel { align-items: flex-start; flex-direction: column; }
+  .catalogue-qr-panel { align-items: flex-start; flex-direction: column; }
+  .catalogue-qr-preview { align-self: center; }
   .marketplace-setup-contact { grid-template-columns: 1fr; }
 }
 
@@ -1616,3 +1630,8 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
   .marketplace-admin-inline-form .field-label,.marketplace-admin-inline-form .button { width: 100%; }
   .enterprise-account-details { align-items: flex-start; flex-direction: column; }
 }
+.whatsapp-qr-pair{display:flex;align-items:center;gap:18px;margin:16px 0;padding:14px;border:1px solid var(--line,#e4eae5);border-radius:12px;background:#fbfdfb}.whatsapp-qr-pair img{width:180px;height:180px;image-rendering:pixelated;border-radius:8px;background:#fff}.whatsapp-qr-pair p{max-width:420px;color:var(--muted,#6e7d75);font-size:12px;line-height:1.6}.whatsapp-settings-panel .settings-footer{justify-content:flex-end}@media(max-width:600px){.whatsapp-qr-pair{align-items:flex-start;flex-direction:column}.whatsapp-qr-pair img{width:200px;height:200px;max-width:100%}}
+.whatsapp-assistant-toggle { align-items: flex-start; margin: 16px 0; padding: 14px; border: 1px solid var(--line,#e4eae5); border-radius: 10px; background: #fbfdfb; }
+.whatsapp-assistant-toggle strong,.whatsapp-assistant-toggle small { display: block; }
+.whatsapp-assistant-toggle small { margin-top: 4px; color: var(--muted,#6e7d75); font-size: 12px; line-height: 1.5; }
+.bookshop-enquiries-panel{margin-bottom:20px}.bookshop-enquiry-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}.bookshop-enquiry-card{border:1px solid #e7ece8;border-radius:12px;padding:15px;background:#fff}.bookshop-enquiry-top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.bookshop-enquiry-top strong,.bookshop-enquiry-top span{display:block}.bookshop-enquiry-top strong{font-size:13px;color:#263a30}.bookshop-enquiry-top div>span{font-size:11px;color:#77847c;margin-top:3px}.bookshop-enquiry-meta{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:11px;color:#8a968e;font-size:10px}.bookshop-enquiry-notes{white-space:pre-wrap;color:#52645a;background:#f7f9f7;border-radius:8px;padding:10px;font-size:11px}.bookshop-enquiry-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}.bookshop-enquiry-actions .button,.bookshop-enquiry-actions .quiet-button{font-size:10px;padding:7px 9px}

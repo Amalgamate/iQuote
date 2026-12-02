@@ -28,7 +28,7 @@ export async function callOllamaTool<T>(options: {
   tools: ToolDefinition[]
   toolName: string
 }): Promise<{ result: T; rawResponse: OllamaChatResponse; tokensUsed: number | null }> {
-  const baseUrl = (process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434').replace(/\/$/, '')
+  const baseUrl = (process.env.OLLAMA_BASE_URL?.trim() || 'http://localhost:11434').replace(/\/$/, '')
   // The shared trendscore AI gateway requires a per-app bearer key. A direct
   // Ollama instance does not, so the header is only sent when a key is set.
   const apiKey = process.env.OLLAMA_API_KEY?.trim()

@@ -14,6 +14,8 @@ interface EnquiryPayload {
   location: string
   bookshopOrgId: string
   instructions: string
+  source: string
+  attachment?: { filename: string; mimeType: string; contentBase64: string }
 }
 
 interface EnquiryResponse {
@@ -41,10 +43,11 @@ const GRADES = [
   'Form 4',
 ]
 
-export default function BooklistEnquiryForm() {
+export default function BooklistEnquiryForm({ businessId }: { businessId?: string }) {
   const params = new URLSearchParams(window.location.search)
-  const preselectedShop = params.get('shop') ?? ''
+  const preselectedShop = businessId ?? params.get('shop') ?? ''
   const descFromUrl = params.get('description') ?? ''
+  const source = params.get('utm_source') ?? params.get('source') ?? (businessId ? 'marketplace-profile' : 'bookshop-directory')
 
   const [bookshops, setBookshops] = useState<BookshopOption[]>([])
   const [bookshopsLoaded, setBookshopsLoaded] = useState(false)
@@ -56,6 +59,7 @@ export default function BooklistEnquiryForm() {
   const [location, setLocation] = useState('')
   const [bookshopOrgId, setBookshopOrgId] = useState(preselectedShop)
   const [instructions, setInstructions] = useState(descFromUrl)
+  const [attachment, setAttachment] = useState<File | null>(null)
 
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
@@ -99,9 +103,22 @@ export default function BooklistEnquiryForm() {
       location,
       bookshopOrgId,
       instructions,
+      source,
     }
 
     try {
+      if (attachment) {
+        const supported = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp']
+        if (!supported.includes(attachment.type)) throw new Error('Attach a PDF, PNG, JPEG, or WebP image.')
+        if (attachment.size > 6 * 1024 * 1024) throw new Error('Booklist attachments must be no larger than 6 MB.')
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Could not read this attachment.'))
+          reader.onerror = () => reject(new Error('Could not read this attachment.'))
+          reader.readAsDataURL(attachment)
+        })
+        payload.attachment = { filename: attachment.name, mimeType: attachment.type, contentBase64: dataUrl.split(',')[1] ?? '' }
+      }
       const response = await fetch('/api/public/bookshop-enquiry', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -261,7 +278,7 @@ export default function BooklistEnquiryForm() {
             required
             value={bookshopOrgId}
             onChange={(e) => setBookshopOrgId(e.target.value)}
-            disabled={!bookshopsLoaded}
+            disabled={!bookshopsLoaded || Boolean(preselectedShop)}
           >
             <option value="">
               {bookshopsLoaded ? 'Select a bookshop…' : 'Loading bookshops…'}
@@ -280,6 +297,15 @@ export default function BooklistEnquiryForm() {
             onChange={(e) => setInstructions(e.target.value)}
             placeholder="e.g. Prefer second-hand books where available, need delivery to Westlands…"
           />
+        </div>
+
+        <div className="form-field">
+          <label htmlFor="booklistFile">Attach a booklist or photo (optional)</label>
+          <input id="booklistFile" type="file" accept="application/pdf,image/png,image/jpeg,image/webp" onChange={(event) => setAttachment(event.target.files?.[0] ?? null)} />
+          <label htmlFor="booklistCamera" className="mp-btn mp-btn-outline" style={{ display: 'inline-flex', marginTop: 8 }}>Use camera to scan a page</label>
+          <input id="booklistCamera" type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={(event) => setAttachment(event.target.files?.[0] ?? null)} />
+          {attachment && <p className="field-hint">Attached: {attachment.name} <button type="button" className="link-button" onClick={() => setAttachment(null)}>Remove</button></p>}
+          <small>PDF, PNG, JPEG, or WebP · up to 6 MB. The attachment is visible only to the selected bookshop.</small>
         </div>
 
         <button

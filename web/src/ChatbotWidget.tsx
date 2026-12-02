@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, type FormEvent } from 'react'
+import { apiRequest } from './api'
 import './ChatbotWidget.css'
 
 interface Message {
@@ -15,40 +16,6 @@ interface ChatbotWidgetProps {
   onStartTrial?: () => void
 }
 
-const FAQ_DATABASE: Array<{ keywords: string[]; answer: string; actionLabel?: string }> = [
-  {
-    keywords: ['how', 'work', 'create', 'quote', 'quotation', 'make'],
-    answer: "Creating a quote in iQuote takes under 2 minutes: add your client details, list your services or products with line items, configure taxes/VAT, and hit preview. You get a clean A4 presentation ready to share via one secure link.",
-    actionLabel: 'Try the interactive quote preview'
-  },
-  {
-    keywords: ['approve', 'client', 'customer', 'sign', 'accept', 'link', 'share'],
-    answer: "Send your customer a secure web link they can open on any device without an account. They can review the scope and total, then approve or decline. You can also attach a branded PDF copy to quote emails.",
-  },
-  {
-    keywords: ['price', 'pricing', 'cost', 'plan', 'plans', 'starter', 'growth', 'team', 'free', 'trial'],
-    answer: "We offer three plans: Starter (for independent freelancers), Growth (for active sales desks), and Team (for collaborative quoting). Every new workspace includes a 14-day local preview with full features and no credit card required.",
-    actionLabel: 'Start your 14-day trial'
-  },
-  {
-    keywords: ['track', 'tracking', 'view', 'opened', 'notify', 'notification', 'radar'],
-    answer: "iQuote features real-time client radar: you can see the exact moment a client opens your link, how many times they viewed it, and when they approved or signed off.",
-  },
-  {
-    keywords: ['currency', 'vat', 'tax', 'ksh', 'usd', 'eur', 'shilling', 'money'],
-    answer: "iQuote supports international currencies including KSh (Kenyan Shilling), USD, EUR, GBP, UGX, TZS, and RWF. You can set default tax and VAT percentages per quotation with auto-calculated totals.",
-  },
-  {
-    keywords: ['brand', 'logo', 'custom', 'customization', 'pdf'],
-    answer: "Yes! You can add your business name, company logo, address, contact phone, and payment instructions. You can also export high-resolution A4 PDFs for traditional printing.",
-    actionLabel: 'Set up your business profile'
-  },
-  {
-    keywords: ['whatsapp', 'message', 'phone', 'mobile'],
-    answer: "iQuote is designed mobile-first like WhatsApp. You can copy the quote link and paste it directly into WhatsApp, SMS, or email so clients can open it immediately on their phones.",
-  }
-]
-
 export default function ChatbotWidget({ onStartTrial }: ChatbotWidgetProps) {
   const [isOpen, setIsOpen] = useState(false)
   const [hasUnread, setHasUnread] = useState(true)
@@ -58,7 +25,7 @@ export default function ChatbotWidget({ onStartTrial }: ChatbotWidgetProps) {
     {
       id: 'welcome-1',
       sender: 'ai',
-      text: "👋 Hi! I'm iQ Assistant, your quoting specialist. Ask me anything about creating quotes, 1-click approvals, or our 14-day trial!"
+      text: "👋 Hi! I'm iQ Assistant. Ask me how iQuote handles quotes, customer requests, and business workflows."
     }
   ])
 
@@ -75,23 +42,9 @@ export default function ChatbotWidget({ onStartTrial }: ChatbotWidgetProps) {
     }
   }, [isOpen, messages, isTyping])
 
-  const findAnswer = (query: string): { answer: string; actionLabel?: string } => {
-    const q = query.toLowerCase()
-    for (const item of FAQ_DATABASE) {
-      const match = item.keywords.some(k => q.includes(k))
-      if (match) {
-        return { answer: item.answer, actionLabel: item.actionLabel }
-      }
-    }
-    return {
-      answer: "Good work deserves a clear quote! iQuote helps studios, trades, consultants, and growing businesses create beautiful quotes, share them with a link, and get approved fast. Would you like to explore a workspace?",
-      actionLabel: 'Create your workspace'
-    }
-  }
-
-  const handleSend = (textToSend?: string) => {
+  const handleSend = async (textToSend?: string) => {
     const query = (textToSend ?? input).trim()
-    if (!query) return
+    if (!query || isTyping) return
 
     const userMsg: Message = {
       id: 'user-' + Date.now(),
@@ -99,30 +52,27 @@ export default function ChatbotWidget({ onStartTrial }: ChatbotWidgetProps) {
       text: query
     }
 
+    const priorMessages = messages.filter((message) => message.sender !== 'ai' || message.id !== 'welcome-1').slice(-6)
     setMessages(prev => [...prev, userMsg])
     if (!textToSend) setInput('')
     setIsTyping(true)
 
-    // Simulate intelligent AI thinking delay
-    setTimeout(() => {
-      const { answer, actionLabel } = findAnswer(query)
-      const aiMsg: Message = {
-        id: 'ai-' + Date.now(),
-        sender: 'ai',
-        text: answer,
-        action: actionLabel && onStartTrial ? {
-          label: actionLabel,
-          onClick: onStartTrial
-        } : undefined
-      }
-      setMessages(prev => [...prev, aiMsg])
+    try {
+      const result = await apiRequest<{ reply: string }>('/api/assistant/public-chat', {
+        method: 'POST',
+        body: JSON.stringify({ text: query, conversation: priorMessages.map((message) => ({ role: message.sender === 'ai' ? 'assistant' : 'user', content: message.text })) }),
+      })
+      setMessages(prev => [...prev, { id: 'ai-' + Date.now(), sender: 'ai', text: result.reply }])
+    } catch (requestError) {
+      setMessages(prev => [...prev, { id: 'ai-error-' + Date.now(), sender: 'ai', text: requestError instanceof Error ? requestError.message : 'The assistant is unavailable right now. Please try again shortly.' }])
+    } finally {
       setIsTyping(false)
-    }, 700)
+    }
   }
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
-    handleSend()
+    void handleSend()
   }
 
   const quickPrompts = [
@@ -181,6 +131,7 @@ export default function ChatbotWidget({ onStartTrial }: ChatbotWidgetProps) {
                 <small><span className="status-live-dot" /> AI Quoting Specialist · Online</small>
               </div>
             </div>
+            {onStartTrial && <button type="button" className="iq-chat-start-btn" onClick={() => { onStartTrial(); setIsOpen(false) }}>Get started</button>}
             <button 
               type="button" 
               className="iq-chat-close-btn" 
@@ -237,7 +188,7 @@ export default function ChatbotWidget({ onStartTrial }: ChatbotWidgetProps) {
                 key={prompt} 
                 type="button" 
                 className="iq-prompt-chip"
-                onClick={() => handleSend(prompt)}
+                onClick={() => void handleSend(prompt)}
               >
                 {prompt}
               </button>
@@ -250,13 +201,14 @@ export default function ChatbotWidget({ onStartTrial }: ChatbotWidgetProps) {
               type="text" 
               value={input} 
               onChange={e => setInput(e.target.value)}
-              placeholder="Ask about quotes, sharing, pricing..."
+              placeholder="Ask about iQuote..."
               aria-label="Message input"
+              disabled={isTyping}
             />
             <button 
               type="submit" 
               className="iq-chat-send-btn" 
-              disabled={!input.trim()}
+              disabled={!input.trim() || isTyping}
               aria-label="Send message"
             >
               <span>↑</span>

@@ -20,8 +20,10 @@ import SupplierInbox from './SupplierInbox'
 import PurchaseOrdersPanel from './PurchaseOrdersPanel'
 import ProcurementPanel from './ProcurementPanel'
 import PriceListsPanel from './PriceListsPanel'
-import DeveloperPanel from './DeveloperPanel'
 import RestockingPanel from './RestockingPanel'
+import BookshopEnquiriesPanel, { type BookshopEnquiry } from './BookshopEnquiriesPanel'
+import CatalogueQrPanel from './CatalogueQrPanel'
+import WorkspaceAssistant, { type DraftProposal } from './WorkspaceAssistant'
 import './Workspace.css'
 import googlePlayBadge from './assets/google-play-badge.svg'
 
@@ -108,11 +110,12 @@ type AiDraftResponse = {
   questions: string[]
   warnings: string[]
 }
-type Page = 'dashboard' | 'quotes' | 'customers' | 'services' | 'jobs' | 'invoices' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation' | 'suppliers' | 'marketplace' | 'procurement' | 'price-lists' | 'developer' | 'restocking'
+type Page = 'dashboard' | 'quotes' | 'customers' | 'services' | 'jobs' | 'invoices' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation' | 'suppliers' | 'marketplace' | 'procurement' | 'price-lists' | 'restocking'
 type ChartRange = '7D' | '30D' | '90D' | '1Y'
 type CustomerForm = { id: string; name: string; phone: string; email: string }
 type EmailSettings = { provider: 'PLATFORM' | 'CUSTOM'; senderName: string; senderEmail: string; customDomain: string; domainStatus: string; domainRecords: unknown[] | null; apiKeySet: boolean; encryptionReady: boolean; platformSenderAvailable: boolean }
 type EmailSettingsForm = { provider: 'PLATFORM' | 'CUSTOM'; senderName: string; senderEmail: string; customDomain: string; apiKey: string }
+type WhatsAppSettings = { status: 'DISCONNECTED' | 'CONNECTING' | 'CONNECTED' | 'RECONNECTING'; phoneNumber: string | null; connectedAt: string | null; lastError: string | null; qrImage: string | null; encryptionReady: boolean; assistantEnabled: boolean }
 type PaymentSettings = { merchantType: 'TILL' | 'PAYBILL'; tillNumber: string; paybillNumber: string; enabled: boolean; stkCredentialsSet: boolean; notificationCredentialsSet: boolean; encryptionReady: boolean }
 type PaymentSettingsForm = { merchantType: 'TILL' | 'PAYBILL'; tillNumber: string; paybillNumber: string; stkUsername: string; stkSecret: string; notificationUsername: string; notificationPassword: string; notificationSecret: string; enabled: boolean }
 type DeliveryStatus = 'PENDING' | 'SENT' | 'DELIVERED' | 'BOUNCED' | 'SUPPRESSED' | 'FAILED'
@@ -564,6 +567,9 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const [emailSettingsForm, setEmailSettingsForm] = useState<EmailSettingsForm>({ provider: 'PLATFORM', senderName: '', senderEmail: '', customDomain: '', apiKey: '' })
   const [emailSettingsSaving, setEmailSettingsSaving] = useState(false)
   const [emailSettingsMessage, setEmailSettingsMessage] = useState('')
+  const [whatsAppSettings, setWhatsAppSettings] = useState<WhatsAppSettings | null>(null)
+  const [whatsAppBusy, setWhatsAppBusy] = useState(false)
+  const [whatsAppMessage, setWhatsAppMessage] = useState('')
   const [paymentSettings, setPaymentSettings] = useState<PaymentSettings | null>(null)
   const [paymentSettingsForm, setPaymentSettingsForm] = useState<PaymentSettingsForm>({ merchantType: 'TILL', tillNumber: '', paybillNumber: '', stkUsername: '', stkSecret: '', notificationUsername: '', notificationPassword: '', notificationSecret: '', enabled: false })
   const [paymentSettingsSaving, setPaymentSettingsSaving] = useState(false)
@@ -571,6 +577,8 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const [chartRange, setChartRange] = useState<ChartRange>('30D')
   const [showSendModal, setShowSendModal] = useState(false)
   const [sendEmail, setSendEmail] = useState('')
+  const [sendPhone, setSendPhone] = useState('')
+  const [activeBookshopEnquiryId, setActiveBookshopEnquiryId] = useState<string | null>(null)
   const [sendCc, setSendCc] = useState('')
   const [sendCustomMessage, setSendCustomMessage] = useState('')
   const [syncCustomerEmail, setSyncCustomerEmail] = useState(false)
@@ -608,6 +616,15 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   }, [])
 
   useEffect(() => { editorRef.current = editor }, [editor])
+
+  useEffect(() => {
+    if (!whatsAppSettings || !['CONNECTING', 'RECONNECTING'].includes(whatsAppSettings.status)) return
+    let cancelled = false
+    const timer = window.setInterval(() => {
+      void apiRequest<WhatsAppSettings>('/api/settings/whatsapp').then((state) => { if (!cancelled) setWhatsAppSettings(state) }).catch(() => undefined)
+    }, 1800)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [whatsAppSettings?.status])
 
   useEffect(() => {
     const handleOfflineQueueMessage = (event: MessageEvent<{
@@ -667,6 +684,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       setEmailSettings(emailResponse)
       setEmailSettingsForm({ provider: emailResponse.provider, senderName: emailResponse.senderName, senderEmail: emailResponse.senderEmail, customDomain: emailResponse.customDomain, apiKey: '' })
     } catch { /* workspace remains usable when the email settings table is not migrated yet */ }
+    try { setWhatsAppSettings(await apiRequest<WhatsAppSettings>('/api/settings/whatsapp')) } catch { /* WhatsApp setup is optional until its migration is applied */ }
     try {
       const response = await apiRequest<PaymentSettings>('/api/settings/payments')
       setPaymentSettings(response)
@@ -943,7 +961,73 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     setEditorDirty(false)
     setSaveState('')
     setSharedUrl('')
+    setActiveBookshopEnquiryId(null)
     setPage('editor')
+  }
+
+  const startQuoteFromAssistant = (proposal: DraftProposal) => {
+    if (!business) return
+    if (!customers.length) {
+      setPage('customers')
+      setError('Add a customer first. Your assistant draft is ready, but a quote needs a customer record.')
+      return
+    }
+    const matchedCustomer = proposal.customerName
+      ? customers.find((item) => item.name.trim().toLowerCase() === proposal.customerName?.trim().toLowerCase())
+      : undefined
+    const validUntil = proposal.validDays
+      ? new Date(Date.now() + proposal.validDays * 86_400_000).toISOString().slice(0, 10)
+      : ''
+    setEditor({
+      customerId: matchedCustomer?.id ?? customers[0].id,
+      validUntil,
+      notes: proposal.notes ?? '',
+      terms: business.terms ?? '',
+      priceListId: null,
+      lines: proposal.lines.map(({ description, quantity, unit, unitPrice, taxRate }) => ({ id: crypto.randomUUID(), description, quantity, unit, unitPrice, taxRate })),
+    })
+    offlineDraftKeyRef.current = crypto.randomUUID()
+    setEditorQuoteId(null)
+    setEditorRevisionSource(null)
+    setEditorNumber(`${business.quotePrefix || 'QT'}-${new Date().getFullYear()}-Draft`)
+    setEditorDirty(true)
+    setSaveState('Review AI draft before sending')
+    setSharedUrl('')
+    setActiveBookshopEnquiryId(null)
+    setPage('editor')
+    const needsPrice = proposal.lines.some((line) => line.needsPrice)
+    setError(needsPrice ? 'The assistant left unconfirmed prices at zero. Review and enter prices before sending.' : '')
+  }
+
+  const startQuoteFromBookshopEnquiry = async (enquiry: BookshopEnquiry) => {
+    if (!business) return
+    if (trialUsage?.status === 'TRIALING' && trialUsage.trialUsage && trialUsage.trialLimits && trialUsage.trialUsage.quotes >= trialUsage.trialLimits.quotes) {
+      setError(`Your free trial includes up to ${trialUsage.trialLimits.quotes} quotes, and you have used them all. Choose a plan to keep creating quotes.`)
+      return
+    }
+    try {
+      const digits = (value: string) => value.replace(/\D/g, '').replace(/^0/, '254')
+      let customer = customers.find((item) => item.phone && digits(item.phone) === digits(enquiry.phone))
+      if (!customer) {
+        const response = await apiRequest<{ customer: Customer }>('/api/customers', { method: 'POST', body: JSON.stringify({ name: enquiry.parentName, phone: enquiry.phone }) })
+        customer = response.customer
+        setCustomers((current) => [response.customer, ...current])
+      }
+      const notes = [`Booklist request ${enquiry.reference}`, `${enquiry.schoolName} · ${enquiry.grade}`, `Delivery / collection location: ${enquiry.location}`, enquiry.instructions ? `Customer notes: ${enquiry.instructions}` : ''].filter(Boolean).join('\n')
+      setEditor({ customerId: customer.id, validUntil: '', notes, terms: business.terms ?? '', priceListId: null, lines: [{ description: '', quantity: 1, unit: 'unit', unitPrice: 0, taxRate: Number(business.defaultTaxRate ?? 0) }] })
+      offlineDraftKeyRef.current = crypto.randomUUID()
+      setEditorQuoteId(null)
+      setEditorRevisionSource(null)
+      setEditorNumber(`${business.quotePrefix || 'QT'}-${new Date().getFullYear()}-Draft`)
+      setEditorDirty(false)
+      setSaveState('')
+      setSharedUrl('')
+      setActiveBookshopEnquiryId(enquiry.id)
+      setPage('editor')
+      await apiRequest(`/api/bookshop-enquiries/${encodeURIComponent(enquiry.id)}`, { method: 'PATCH', body: JSON.stringify({ status: 'REVIEWING' }) }).catch(() => undefined)
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Could not start a quote for this request.')
+    }
   }
 
   const openQuote = async (quote: Quote) => {
@@ -1290,6 +1374,42 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     }
   }
 
+  const connectWhatsApp = async () => {
+    setWhatsAppBusy(true)
+    setWhatsAppMessage('')
+    try {
+      const state = await apiRequest<WhatsAppSettings>('/api/settings/whatsapp/connect', { method: 'POST' })
+      setWhatsAppSettings(state)
+      setWhatsAppMessage('Scan this QR from WhatsApp → Linked devices → Link a device.')
+    } catch (requestError) {
+      setWhatsAppMessage(requestError instanceof Error ? requestError.message : 'Could not start WhatsApp pairing.')
+    } finally { setWhatsAppBusy(false) }
+  }
+
+  const disconnectWhatsApp = async () => {
+    setWhatsAppBusy(true)
+    setWhatsAppMessage('')
+    try {
+      await apiRequest('/api/settings/whatsapp', { method: 'DELETE' })
+      setWhatsAppSettings((current) => current ? { ...current, status: 'DISCONNECTED', phoneNumber: null, qrImage: null, connectedAt: null } : current)
+      setWhatsAppMessage('WhatsApp has been disconnected.')
+    } catch (requestError) {
+      setWhatsAppMessage(requestError instanceof Error ? requestError.message : 'Could not disconnect WhatsApp.')
+    } finally { setWhatsAppBusy(false) }
+  }
+
+  const setWhatsAppAssistantEnabled = async (enabled: boolean) => {
+    setWhatsAppBusy(true)
+    setWhatsAppMessage('')
+    try {
+      const result = await apiRequest<{ assistantEnabled: boolean }>('/api/settings/whatsapp/assistant', { method: 'POST', body: JSON.stringify({ enabled }) })
+      setWhatsAppSettings((current) => current ? { ...current, assistantEnabled: result.assistantEnabled } : current)
+      setWhatsAppMessage(result.assistantEnabled ? 'WhatsApp AI assistant is on. New customer messages will get a reply.' : 'WhatsApp AI assistant is off.')
+    } catch (requestError) {
+      setWhatsAppMessage(requestError instanceof Error ? requestError.message : 'Could not update the WhatsApp assistant.')
+    } finally { setWhatsAppBusy(false) }
+  }
+
   const savePaymentSettings = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setPaymentSettingsSaving(true)
@@ -1368,6 +1488,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const openSendModal = () => {
     const activeCustomer = customers.find((c) => c.id === editor?.customerId)
     const emailOnRecord = activeCustomer?.email || ''
+    setSendPhone(activeCustomer?.phone || '')
     setSendEmail(emailOnRecord)
     setSendCc('')
     setSendCustomMessage(editorRevisionSource ? `We’ve updated your quotation. Please review the latest version. It replaces the earlier copy.` : '')
@@ -1414,6 +1535,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       }
       setSendStatus('success')
       setShowSendModal(false)
+      if (activeBookshopEnquiryId) await apiRequest(`/api/bookshop-enquiries/${encodeURIComponent(activeBookshopEnquiryId)}`, { method: 'PATCH', body: JSON.stringify({ status: 'QUOTED' }) }).catch(() => undefined)
 
       if (syncCustomerEmail && editor?.customerId) {
         const updatedEmail = sendEmail.trim().toLowerCase()
@@ -1430,6 +1552,30 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     } finally {
       setSending(false)
     }
+  }
+
+  const sendQuoteWhatsApp = async () => {
+    if (!editorQuoteId || !editor || !sendPhone.trim()) return
+    setSending(true)
+    setSendMessage('')
+    setSendStatus(null)
+    try {
+      const saved = await saveDraft(editor, editorQuoteId)
+      if (!saved) throw new Error('Draft queued offline. Reconnect and sync it before sending.')
+      if (saved.status === 'DRAFT') {
+        if (editorRevisionSource) throw new Error('Send the updated quote first so the customer link shows the latest version.')
+        const shared = await apiRequest<{ quote: { id: string; publicToken: string } }>(`/api/quotes/${saved.id}/share`, { method: 'POST' })
+        setSharedUrl(`${window.location.origin}/quote/${encodeURIComponent(shared.quote.publicToken)}`)
+        setQuotes((current) => current.map((quote) => quote.id === saved.id ? { ...quote, status: 'SENT', publicToken: shared.quote.publicToken } : quote))
+      }
+      const response = await apiRequest<{ message: string }>(`/api/quotes/${saved.id}/send-whatsapp`, { method: 'POST', body: JSON.stringify({ phone: sendPhone.trim() }) })
+      setSendMessage(response.message)
+      setSendStatus('success')
+      if (activeBookshopEnquiryId) await apiRequest(`/api/bookshop-enquiries/${encodeURIComponent(activeBookshopEnquiryId)}`, { method: 'PATCH', body: JSON.stringify({ status: 'QUOTED' }) }).catch(() => undefined)
+    } catch (requestError) {
+      setSendMessage(requestError instanceof Error ? requestError.message : 'Unable to send the quote link over WhatsApp.')
+      setSendStatus('error')
+    } finally { setSending(false) }
   }
 
   const resendQuoteEmail = async () => {
@@ -1500,7 +1646,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     changePage('quotes')
     setQuoteStatusFilter('APPROVED')
   }
-  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'customers' ? 'Customers' : page === 'services' ? 'Services & products' : page === 'jobs' ? 'Jobs' : page === 'invoices' ? 'Finance' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'marketplace' ? 'Marketplace' : page === 'procurement' ? 'Procurement' : page === 'price-lists' ? 'Price lists' : page === 'developer' ? 'Developer' : page === 'restocking' ? 'Restocking' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
+  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'customers' ? 'Customers' : page === 'services' ? 'Services & products' : page === 'jobs' ? 'Jobs' : page === 'invoices' ? 'Finance' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'marketplace' ? 'Marketplace' : page === 'procurement' ? 'Procurement' : page === 'price-lists' ? 'Price lists' : page === 'restocking' ? 'Restocking' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
 
   if (loading) return <main className="workspace-loading">Loading your workspace…</main>
 
@@ -1540,7 +1686,6 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
             <span className="sidebar-section-label">Account</span>
             <button type="button" className={'app-nav-item ' + (page === 'team' ? 'active' : '')} onClick={() => changePage('team')}><span className="nav-icon nav-glyph" aria-hidden="true">♟</span><span>Team</span></button>
             <button type="button" className={'app-nav-item ' + (page === 'settings' ? 'active' : '')} onClick={() => changePage('settings')}><span className="nav-icon nav-glyph" aria-hidden="true">⚙</span><span>Settings</span></button>
-            {growthFeaturesEnabled && <button type="button" className={'app-nav-item ' + (page === 'developer' ? 'active' : '')} onClick={() => changePage('developer')}><span className="nav-icon nav-glyph" aria-hidden="true">⌨</span><span>Developer</span></button>}
           </div>
           <button type="button" className={`app-nav-item ${page === 'dashboard' ? 'active' : ''}`} onClick={() => changePage('dashboard')}>
             <span className="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></svg></span>
@@ -1597,7 +1742,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
         {error && <div className="workspace-alert" role="alert"><span>{error}</span>{error.toLowerCase().includes('trial includes up to') && <button type="button" className="workspace-alert-action" onClick={() => onOpenBilling('trial-cap')}>View packages</button>}<button type="button" onClick={() => setError('')} aria-label="Dismiss">×</button></div>}
 
-        {page === 'dashboard' && business && <CustomerDashboard user={user} business={business} quotes={quotes} customers={customers} chartRange={chartRange} chartData={chartData} onRangeChange={setChartRange} onNewQuote={startNewQuote} onViewQuotes={() => changePage('quotes')} onViewCustomers={() => changePage('customers')} onOpenQuote={openQuote} />}
+        {page === 'dashboard' && business && <CustomerDashboard user={user} business={business} quotes={quotes} customers={customers} chartRange={chartRange} chartData={chartData} onRangeChange={setChartRange} onNewQuote={startNewQuote} onViewQuotes={() => changePage('quotes')} onViewCustomers={() => changePage('customers')} onOpenQuote={openQuote} onCreateBookshopQuote={startQuoteFromBookshopEnquiry} />}
 
         {page === 'marketplace' && (
           <section className="workspace-content marketplace-page">
@@ -1628,6 +1773,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                   {marketplaceProfile.coverageAreas.length > 0 && <div><h3>Coverage areas</h3><div className="marketplace-chip-list">{marketplaceProfile.coverageAreas.map((area) => <span className="marketplace-chip" key={area}>{area}</span>)}</div></div>}
                   {marketplaceProfile.role === 'BUYER' && <p className="marketplace-buyer-ready">Your buyer profile is active. You can now post RFQs.</p>}
                 </section>
+                {(marketplaceProfile.role === 'SUPPLIER' || marketplaceProfile.role === 'BOTH') && <CatalogueQrPanel verified={marketplaceProfile.verificationStatus === 'VERIFIED'} />}
                 {enterpriseSummary?.account && (
                   <section className={`workspace-panel enterprise-account-banner ${enterpriseSummary.active ? 'active' : 'inactive'}`} aria-label="Enterprise account">
                     <div className="enterprise-account-heading">
@@ -1757,6 +1903,15 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                 <div className="settings-footer email-settings-footer"><button className="button button-secondary" type="button" onClick={() => void setupEmailDomain()} disabled={emailSettingsSaving || emailSettingsForm.provider !== 'CUSTOM' || !emailSettingsForm.customDomain}>Set up domain</button><button className="button button-secondary" type="button" onClick={() => void checkEmailDomain()} disabled={emailSettingsSaving || !emailSettings?.customDomain}>Check status</button><button className="button button-primary" type="submit" disabled={emailSettingsSaving}>{emailSettingsSaving ? 'Saving…' : 'Save email settings'}</button></div>
               </div>
             </form>
+            <section className="workspace-panel settings-form whatsapp-settings-panel"><div className="settings-section"><h3>Connect {business?.name || 'this shop'}’s WhatsApp</h3><p>Each shop connects its own WhatsApp number here. Scan the QR code with that shop’s phone; quote links will then be sent from that number. The connection is saved securely for this shop only.</p>
+              <div className="email-settings-status"><span>Status: {(whatsAppSettings?.status ?? 'DISCONNECTED').toLowerCase()}</span>{whatsAppSettings?.phoneNumber && <span>Connected number: +{whatsAppSettings.phoneNumber}</span>}<span>{whatsAppSettings?.encryptionReady ? 'Encrypted session storage ready' : 'Server encryption needs setup'}</span></div>
+              {whatsAppSettings?.lastError && <p className="form-error" role="status">{whatsAppSettings.lastError}</p>}
+              {whatsAppSettings?.status === 'CONNECTING' && !whatsAppSettings.qrImage && <p className="save-feedback" role="status">Preparing a secure QR code…</p>}
+              {whatsAppSettings?.qrImage && <div className="whatsapp-qr-pair"><img src={whatsAppSettings.qrImage} alt="WhatsApp device linking QR code" /><p>Using the number for <strong>{business?.name || 'this shop'}</strong>, open WhatsApp → <strong>Linked devices</strong> → <strong>Link a device</strong>, then scan this code. It expires quickly and refreshes automatically.</p></div>}
+              {(user.teamRole === 'OWNER' || user.teamRole === 'ADMIN') && whatsAppSettings?.status === 'CONNECTED' && <label className="checkbox-field-label whatsapp-assistant-toggle"><input type="checkbox" checked={whatsAppSettings.assistantEnabled} disabled={whatsAppBusy} onChange={(event) => void setWhatsAppAssistantEnabled(event.target.checked)} /><span><strong>Enable WhatsApp AI assistant</strong><small>Reply to incoming customer messages, read supported photos and documents, and prepare quote drafts for your team to review. It will not send an unapproved quote.</small></span></label>}
+              {whatsAppMessage && <p className="save-feedback" role="status">{whatsAppMessage}</p>}
+              {(user.teamRole === 'OWNER' || user.teamRole === 'ADMIN') && <div className="settings-footer"><span className="save-feedback" />{whatsAppSettings?.status === 'CONNECTED' ? <button className="button button-secondary" type="button" onClick={() => void disconnectWhatsApp()} disabled={whatsAppBusy}>Disconnect this shop’s WhatsApp</button> : <button className="button button-primary" type="button" onClick={() => void connectWhatsApp()} disabled={whatsAppBusy || !whatsAppSettings?.encryptionReady || whatsAppSettings?.status === 'CONNECTING'}>{whatsAppBusy ? 'Starting…' : whatsAppSettings?.status === 'CONNECTING' ? 'Waiting for scan…' : 'Connect this shop’s WhatsApp'}</button>}</div>}
+            </div></section>
             {user.teamRole === 'OWNER' && <form className="workspace-panel settings-form" onSubmit={(event) => void savePaymentSettings(event)}>
               <div className="settings-section"><h3>Customer M-Pesa payments</h3><p>Send an STK Push from your NCBA enabled Till or Paybill to collect an invoice balance. Your merchant credentials remain encrypted in this workspace.</p>
                 <div className="settings-grid">
@@ -1789,14 +1944,13 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
         {page === 'procurement' && <ProcurementPanel user={user} />}
         {page === 'price-lists' && <PriceListsPanel currency={business?.currency ?? 'KES'} enabled={growthFeaturesEnabled} />}
-        {page === 'developer' && <DeveloperPanel enabled={growthFeaturesEnabled} />}
         {page === 'restocking' && <RestockingPanel currency={business?.currency ?? 'KES'} enabled={growthFeaturesEnabled} />}
 
         {page === 'editor' && editor && business && (
           <section className="editor-content">
-            <div className="editor-toolbar"><button className="link-button" type="button" onClick={() => changePage('quotes')}>← All quotes</button><div className="editor-toolbar-actions"><span className="save-feedback" role="status">{saveState || (editorDirty ? 'Unsaved changes' : 'Draft')}</span><button className="button button-secondary" type="button" onClick={() => { setTemplateName(''); setTemplateDescription(''); setTemplateModal(true) }}>Save as template</button><button className="button button-secondary mobile-preview-toggle" type="button" onClick={() => setShowMobilePreview(true)}>Preview</button>{editorQuoteId && <button className="button button-secondary" type="button" onClick={() => void deleteDraft()}>Delete draft</button>}<QuotePdfDownloadLink className="button button-secondary" quoteId={editorQuoteId ?? undefined} useServer={!editorDirty} quote={documentFromDraft(editor, editorNumber, business, customers.find((customer) => customer.id === editor.customerId))} /><button className="button button-secondary" type="button" onClick={() => window.print()}>Print</button>{editorQuoteId && <button className="button button-primary" type="button" onClick={openSendModal} disabled={!editor.customerId}>{editorRevisionSource ? 'Send updated quote' : 'Send email'}</button>}{!editorRevisionSource && <button className="button button-secondary" type="button" onClick={() => void shareQuote()} disabled={!editor.customerId}>Create share link</button>}</div></div>
+            <div className="editor-toolbar"><button className="link-button" type="button" onClick={() => changePage('quotes')}>← All quotes</button><div className="editor-toolbar-actions"><span className="save-feedback" role="status">{saveState || (editorDirty ? 'Unsaved changes' : 'Draft')}</span><button className="button button-secondary" type="button" onClick={() => { setTemplateName(''); setTemplateDescription(''); setTemplateModal(true) }}>Save as template</button><button className="button button-secondary mobile-preview-toggle" type="button" onClick={() => setShowMobilePreview(true)}>Preview</button>{editorQuoteId && <button className="button button-secondary" type="button" onClick={() => void deleteDraft()}>Delete draft</button>}<QuotePdfDownloadLink className="button button-secondary" quoteId={editorQuoteId ?? undefined} useServer={!editorDirty} quote={documentFromDraft(editor, editorNumber, business, customers.find((customer) => customer.id === editor.customerId))} /><button className="button button-secondary" type="button" onClick={() => window.print()}>Print</button>{editorQuoteId && <button className="button button-primary" type="button" onClick={openSendModal} disabled={!editor.customerId}>{editorRevisionSource ? 'Send updated quote' : 'Send quote'}</button>}{!editorRevisionSource && <button className="button button-secondary" type="button" onClick={() => void shareQuote()} disabled={!editor.customerId}>Create share link</button>}</div></div>
             {editorRevisionSource && <div className="workspace-alert" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}><span><strong>Updated quotation · Version {editorRevisionSource.version}</strong><br />Based on {editorRevisionSource.documentNumber}. {(() => { const changes = quoteRevisionChanges(editorRevisionSource.lines, editor.lines); return `${changes.added} added · ${changes.removed} removed · ${changes.changed} changed · ${formatMoney(editorRevisionSource.total, editorRevisionSource.lines.length ? business.currency : business.currency)} → ${formatMoney(quoteTotals(editor.lines).total, business.currency)}.` })()} Saving does not notify the customer; use “Send updated quote” to email the update.</span>{editorRevisionSource.publicToken && <a href={`/quote/${encodeURIComponent(editorRevisionSource.publicToken)}`} target="_blank" rel="noreferrer">View current customer copy</a>}</div>}
-            {sharedUrl && <div className="share-callout"><div><strong>Quote link is ready</strong><span>{sharedUrl}</span></div><div className="share-actions"><button className="button button-secondary" type="button" onClick={() => { void navigator.clipboard.writeText(sharedUrl).then(() => setCopied(true)).catch(() => setError('Copy the quote link from the address shown.')) }}>{copied ? 'Copied' : 'Copy link'}</button><a className="button button-secondary" href={`https://wa.me/?text=${encodeURIComponent(`Here is your quotation: ${sharedUrl}`)}`} target="_blank" rel="noreferrer">WhatsApp</a><button className="quiet-button danger-button" type="button" onClick={() => void revokeQuoteLink()} disabled={revoking}>{revoking ? 'Revoking…' : 'Revoke link'}</button></div></div>}
+            {sharedUrl && <div className="share-callout"><div><strong>Quote link is ready</strong><span>{sharedUrl}</span></div><div className="share-actions"><button className="button button-secondary" type="button" onClick={() => { void navigator.clipboard.writeText(sharedUrl).then(() => setCopied(true)).catch(() => setError('Copy the quote link from the address shown.')) }}>{copied ? 'Copied' : 'Copy link'}</button><button className="button button-secondary" type="button" onClick={openSendModal}>Send on WhatsApp</button><button className="quiet-button danger-button" type="button" onClick={() => void revokeQuoteLink()} disabled={revoking}>{revoking ? 'Revoking…' : 'Revoke link'}</button></div></div>}
             {sendMessage && <div className={sendStatus === 'success' ? 'workspace-alert workspace-alert-success' : 'workspace-alert'} role="status"><span>{sendMessage}</span><button type="button" onClick={() => { setSendMessage(''); setSendStatus(null) }} aria-label="Dismiss">×</button></div>}
             {deliveries.length > 0 && (
               <section className="workspace-panel delivery-panel">
@@ -2061,8 +2215,8 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
           <div className="customer-modal send-quote-modal">
             <div className="modal-heading">
               <div>
-                <p className="workspace-eyebrow">Email delivery</p>
-                <h2>{editorRevisionSource ? 'Send updated quote' : 'Send quote by email'}</h2>
+                <p className="workspace-eyebrow">Quote delivery</p>
+                <h2>{editorRevisionSource ? 'Send updated quote' : 'Send quote'}</h2>
                 {(() => {
                   const activeCustomer = customers.find((c) => c.id === editor?.customerId)
                   return activeCustomer ? (
@@ -2095,11 +2249,15 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                 <input
                   className="input-control"
                   type="email"
-                  required
                   value={sendEmail}
                   onChange={(event) => setSendEmail(event.target.value)}
                   placeholder="client@example.com"
                 />
+              </label>
+
+              <label className="field-label">
+                <div className="field-label-row"><span>WhatsApp number</span><span className="field-hint-inline">{whatsAppSettings?.status === 'CONNECTED' ? `Sent from +${whatsAppSettings.phoneNumber}` : 'Connect WhatsApp in Settings first'}</span></div>
+                <input className="input-control" type="tel" value={sendPhone} onChange={(event) => setSendPhone(event.target.value)} placeholder="0712 345 678" />
               </label>
 
               <label className="field-label">
@@ -2150,7 +2308,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
             <label className="checkbox-field-label"><input type="checkbox" checked={attachQuotePdf} onChange={(event) => setAttachQuotePdf(event.target.checked)} /><span>Attach a PDF copy. The secure review link is included either way.</span></label>
 
-            {sendMessage && <p className="form-error" role="alert">{sendMessage}</p>}
+            {sendMessage && <p className={sendStatus === 'success' ? 'save-feedback' : 'form-error'} role={sendStatus === 'success' ? 'status' : 'alert'}>{sendMessage}</p>}
 
             {deliveries.length > 0 && (
               <div className="delivery-history">
@@ -2182,10 +2340,14 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
               >
                 {sending ? 'Sending…' : editorRevisionSource ? 'Send update' : 'Send quote'}
               </button>
+              <button type="button" className="button button-secondary" onClick={() => void sendQuoteWhatsApp()} disabled={sending || !sendPhone.trim() || whatsAppSettings?.status !== 'CONNECTED' || Boolean(editorRevisionSource)}>
+                {sending ? 'Sending…' : 'Send link on WhatsApp'}
+              </button>
             </div>
           </div>
         </div>
       )}
+      <WorkspaceAssistant onUseDraft={startQuoteFromAssistant} />
     </div>
   )
 }
@@ -2242,7 +2404,7 @@ function DashboardQuoteTable({ quotes, currency, onOpen }: { quotes: Quote[]; cu
   )
 }
 
-function CustomerDashboard({ user, business, quotes, customers, chartRange, chartData, onRangeChange, onNewQuote, onViewQuotes, onViewCustomers, onOpenQuote }: {
+function CustomerDashboard({ user, business, quotes, customers, chartRange, chartData, onRangeChange, onNewQuote, onViewQuotes, onViewCustomers, onOpenQuote, onCreateBookshopQuote }: {
   user: User
   business: Business
   quotes: Quote[]
@@ -2254,6 +2416,7 @@ function CustomerDashboard({ user, business, quotes, customers, chartRange, char
   onViewQuotes: () => void
   onViewCustomers: () => void
   onOpenQuote: (quote: Quote) => void
+  onCreateBookshopQuote: (enquiry: BookshopEnquiry) => void
 }) {
   const now = new Date()
   const monthQuotes = quotes.filter((quote) => {
@@ -2309,6 +2472,8 @@ function CustomerDashboard({ user, business, quotes, customers, chartRange, char
         <article className="customer-dashboard-metric"><div>Approved work <span className="dashboard-metric-icon">✓</span></div><strong>{money(approvedValue)}</strong><small>{approvedQuotes.length} approved {approvedQuotes.length === 1 ? 'quote' : 'quotes'}</small></article>
         <article className="customer-dashboard-metric"><div>Active customers <span className="dashboard-metric-icon dashboard-metric-blue">♙</span></div><strong>{customers.length}</strong><small>In your customer list</small></article>
       </div>
+
+      {business.businessType?.toLowerCase().match(/bookshop|book store|stationery/) && <BookshopEnquiriesPanel onCreateQuote={onCreateBookshopQuote} />}
 
       <div className="customer-dashboard-grid">
         <div className="customer-dashboard-main-column">
