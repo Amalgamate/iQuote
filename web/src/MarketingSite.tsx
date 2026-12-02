@@ -1,4 +1,4 @@
-﻿import { useEffect, useState, type FormEvent } from 'react'
+﻿import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { apiRequest } from './api'
 import './MarketingSite.css'
 import ChatbotWidget from './ChatbotWidget'
@@ -8,6 +8,15 @@ import featLink from './assets/feat-link.jpg'
 import featTracking from './assets/feat-tracking.jpg'
 import personaStudio from './assets/persona-studio.jpg'
 import personaTrades from './assets/persona-trades.jpg'
+
+declare global {
+  interface Window {
+    google?: { accounts: { id: {
+      initialize(options: { client_id: string; callback: (response: { credential: string }) => void }): void
+      renderButton(parent: HTMLElement, options: Record<string, unknown>): void
+    } } }
+  }
+}
 
 // Real face photos via Unsplash CDN (royalty-free)
 const FACES = {
@@ -128,6 +137,8 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
   const [notice, setNotice] = useState('')
   const [loginEmail, setLoginEmail] = useState('')
   const [loginPassword, setLoginPassword] = useState('')
+  const [googleClientId, setGoogleClientId] = useState('')
+  const googleButtonRef = useRef<HTMLDivElement>(null)
   const [loginMfaRequired, setLoginMfaRequired] = useState(false)
   const [loginMfaSetupRequired, setLoginMfaSetupRequired] = useState(false)
   const [loginMfaSecret, setLoginMfaSecret] = useState('')
@@ -281,6 +292,61 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
       setBusy(false)
     }
   }
+
+  const completeGoogleLogin = async (credential: string) => {
+    setBusy(true)
+    setError('')
+    try {
+      const result = await apiRequest<{ mfaRequired?: boolean; mfaSetupRequired?: boolean }>('/api/auth/google', {
+        method: 'POST', body: JSON.stringify({ credential }),
+      })
+      if (result.mfaRequired) { setLoginMfaRequired(true); setBusy(false) }
+      else if (result.mfaSetupRequired) {
+        const setup = await apiRequest<{ secret: string; otpauth: string }>('/api/superadmin/mfa/setup')
+        setLoginMfaSecret(setup.secret)
+        setLoginMfaSetupRequired(true)
+        setBusy(false)
+      } else window.location.reload()
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Unable to sign in with Google.')
+      setBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    apiRequest<{ enabled: boolean; clientId: string }>('/api/auth/google/config')
+      .then((config) => { if (config.enabled) setGoogleClientId(config.clientId) })
+      .catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    if (!googleClientId || screen !== 'login' || loginMfaRequired || loginMfaSetupRequired || !googleButtonRef.current) return
+    const renderButton = () => {
+      if (!window.google || !googleButtonRef.current) return
+      window.google.accounts.id.initialize({
+        client_id: googleClientId,
+        callback: (response) => { if (response.credential) void completeGoogleLogin(response.credential) },
+      })
+      googleButtonRef.current.replaceChildren()
+      window.google.accounts.id.renderButton(googleButtonRef.current, {
+        type: 'standard', theme: 'outline', size: 'large', text: 'continue_with', shape: 'rectangular',
+        width: Math.min(360, googleButtonRef.current.clientWidth), logo_alignment: 'left',
+      })
+    }
+    const existing = document.querySelector<HTMLScriptElement>('script[data-google-identity]')
+    if (window.google) renderButton()
+    else if (existing) existing.addEventListener('load', renderButton, { once: true })
+    else {
+      const script = document.createElement('script')
+      script.src = 'https://accounts.google.com/gsi/client'
+      script.async = true
+      script.defer = true
+      script.dataset.googleIdentity = 'true'
+      script.addEventListener('load', renderButton, { once: true })
+      document.head.appendChild(script)
+    }
+    return () => { googleButtonRef.current?.replaceChildren() }
+  }, [googleClientId, screen, loginMfaRequired, loginMfaSetupRequired])
 
   const verifyLoginMfa = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -548,7 +614,7 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
   }
 
   if (screen === 'login' && (loginMfaRequired || loginMfaSetupRequired)) return <div className="onboarding-page onboarding-page-no-header"><div className="onboarding-layout login-layout mfa-enrollment-layout"><section className="onboarding-form-side"><div className="onboarding-form-wrap"><div className="login-brand-row"><span className="site-brand"><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></span></div><p className="site-kicker">SUPERADMIN SECURITY</p><h1>{loginMfaSetupRequired ? 'Set up Google Authenticator.' : 'Enter your authenticator code.'}</h1><p className="onboarding-copy">{loginMfaSetupRequired ? 'Add iQuote to Google Authenticator with this key, then enter the six-digit code it shows. You’ll only set this up once.' : 'Enter the current six-digit code from Google Authenticator.'}</p>{loginMfaSetupRequired && <div className="mfa-setup-card"><span>SETUP KEY · iQuote ({loginEmail})</span><code>{loginMfaSecret}</code><small>In Google Authenticator, tap +, choose Enter a setup key, and use time-based.</small></div>}<form onSubmit={verifyLoginMfa} className="onboarding-form"><label>6-digit code<input className="code-input" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" required value={loginMfaCode} onChange={event => setLoginMfaCode(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" /></label>{error && <p className="onboarding-error">{error}</p>}<button className="site-cta onboarding-submit" disabled={busy}>{busy ? 'Verifying…' : loginMfaSetupRequired ? 'Finish setup' : 'Verify and continue'} <span>↗</span></button><button type="button" className="back-link" onClick={async () => { await apiRequest('/api/auth/logout', { method: 'POST' }).catch(() => {}); setLoginMfaRequired(false); setLoginMfaSetupRequired(false); setLoginMfaCode(''); setLoginMfaSecret('') }}>← Back to sign in</button></form></div></section><OnboardingAside /></div></div>
-  if (screen === 'login') return <div className="onboarding-page onboarding-page-no-header"><div className="onboarding-layout login-layout"><section className="onboarding-form-side"><div className="onboarding-form-wrap"><div className="login-brand-row"><button className="site-brand" onClick={() => setScreen('landing')}><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></button></div><p className="site-kicker">YOUR WORKSPACE IS WAITING</p><h1>Welcome back.</h1><p className="onboarding-copy">Sign in to pick up where your business left off.</p><form onSubmit={login} className="onboarding-form"><label>Email address<input type="email" required autoComplete="email" value={loginEmail} onChange={event => setLoginEmail(event.target.value)} placeholder="you@yourbusiness.com" /></label><label>Password<input type="password" required autoComplete="current-password" value={loginPassword} onChange={event => setLoginPassword(event.target.value)} placeholder="Your password" /></label>{error && <p className="onboarding-error">{error}</p>}<button className="site-cta onboarding-submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'} <span>↗</span></button></form><p className="login-footer-link">New to iQuote? <button className="inline-action" onClick={startSignup}>Create an account</button></p></div></section><OnboardingAside /></div></div>
+  if (screen === 'login') return <div className="onboarding-page onboarding-page-no-header"><div className="onboarding-layout login-layout"><section className="onboarding-form-side"><div className="onboarding-form-wrap"><div className="login-brand-row"><button className="site-brand" onClick={() => setScreen('landing')}><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></button></div><p className="site-kicker">YOUR WORKSPACE IS WAITING</p><h1>Welcome back.</h1><p className="onboarding-copy">Sign in to pick up where your business left off.</p><form onSubmit={login} className="onboarding-form"><label>Email address<input type="email" required autoComplete="email" value={loginEmail} onChange={event => setLoginEmail(event.target.value)} placeholder="you@yourbusiness.com" /></label><label>Password<input type="password" required autoComplete="current-password" value={loginPassword} onChange={event => setLoginPassword(event.target.value)} placeholder="Your password" /></label>{error && <p className="onboarding-error">{error}</p>}<button className="site-cta onboarding-submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'} <span>↗</span></button></form>{googleClientId && <div className="google-login-area"><div className="google-login-divider"><span>or sign in with</span></div><div className="google-login-button" ref={googleButtonRef} /></div>}<p className="login-footer-link">New to iQuote? <button className="inline-action" onClick={startSignup}>Create an account</button></p></div></section><OnboardingAside /></div></div>
 
   const labels = ['Account', 'Verify email', 'Business', 'Plan']
   const back = () => { setError(''); setNotice(''); setStep((current) => Math.max(1, current - 1) as Step) }

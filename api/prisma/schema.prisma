@@ -98,6 +98,7 @@ model User {
   id                    String                   @id @default(cuid())
   name                  String
   email                 String                   @unique
+  googleSubject         String?                  @unique
   passwordHash          String
   role                  String                   @default("USER")
   teamRole              TeamRole                 @default(OWNER)

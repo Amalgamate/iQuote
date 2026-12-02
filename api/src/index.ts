@@ -6,6 +6,7 @@ import bcrypt from 'bcryptjs'
 import cookieParser from 'cookie-parser'
 import cors from 'cors'
 import express, { type NextFunction, type Request, type Response } from 'express'
+import { OAuth2Client } from 'google-auth-library'
 import multer from 'multer'
 import QRCode from 'qrcode'
 import { generateSecret, generateURI, verifySync } from 'otplib'
@@ -31,6 +32,7 @@ import { createWhatsAppService } from './whatsapp-service.js'
 import { runPublicAssistant, runWorkspaceAssistant } from './assistant-engine.js'
 
 const prisma = new PrismaClient()
+const googleOAuthClient = new OAuth2Client()
 setIndustryPackResolver(async (businessType) => {
   const value = (businessType ?? '').trim().toLowerCase()
   if (!value) return null
@@ -1436,6 +1438,75 @@ app.get('/api/email-preview/:template', requireSuperadmin, (req, res) => {
     }))
   }
   res.status(404).json({ message: 'Unknown template. Use: verification, welcome, quote-approved, quote-declined' })
+})
+
+app.get('/api/auth/google/config', (_req, res) => {
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim() ?? ''
+  res.set('Cache-Control', 'no-store').json({ enabled: Boolean(clientId), clientId })
+})
+
+app.post('/api/auth/google', publicRateLimit, async (req, res) => {
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim()
+  if (!clientId) return res.status(503).json({ message: 'Google sign-in is not configured yet.' })
+  const idToken = String(req.body?.credential ?? '')
+  if (!idToken || idToken.length > 10_000) return res.status(400).json({ message: 'Google sign-in could not be completed. Please try again.' })
+
+  let identity
+  try {
+    const ticket = await googleOAuthClient.verifyIdToken({ idToken, audience: clientId })
+    identity = ticket.getPayload()
+  } catch {
+    return res.status(401).json({ message: 'Google could not verify this sign-in. Please try again.' })
+  }
+
+  if (!identity?.sub || !identity.email || identity.email_verified !== true) {
+    return res.status(401).json({ message: 'Use a Google account with a verified email address.' })
+  }
+
+  const email = identity.email.trim().toLowerCase()
+  const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown'
+  const rateLimitKey = `${email}:${ip}`
+  const rateCheck = await checkLoginRateLimit(rateLimitKey)
+  if (!rateCheck.allowed) {
+    const minutes = Math.ceil(rateCheck.retryAfterMs / 60000)
+    return res.status(429).json({ message: `Too many sign-in attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.` })
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { email },
+    select: { id: true, name: true, email: true, role: true, googleSubject: true, mfaEnabled: true },
+  })
+  if (!user) {
+    await recordFailedLogin(rateLimitKey)
+    return res.status(404).json({ code: 'ACCOUNT_NOT_FOUND', message: 'No iQuote account uses this Google email yet. Create an account with this email first.' })
+  }
+  if (user.googleSubject && user.googleSubject !== identity.sub) {
+    await recordFailedLogin(rateLimitKey)
+    return res.status(403).json({ message: 'This Google account is not linked to the iQuote account.' })
+  }
+
+  if (user.role !== 'SUPERADMIN') {
+    const workspace = await getWorkspaceSuspension(user.id)
+    if (workspace && workspace.status !== 'ACTIVE') return res.status(403).json(workspaceAccessError(workspace.status, workspace.suspensionReason))
+  }
+
+  try {
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { googleSubject: identity.sub, ...(!user.googleSubject ? { emailVerifiedAt: new Date() } : {}) },
+    })
+  } catch {
+    return res.status(409).json({ message: 'This Google account is already linked to another iQuote account.' })
+  }
+
+  await clearLoginAttempts(rateLimitKey)
+  const token = await issueSession(user.id, user.role !== 'SUPERADMIN', req)
+  sendSessionCookie(res, token)
+  res.json({
+    user: toPublicUser(user),
+    mfaRequired: user.role === 'SUPERADMIN' && user.mfaEnabled,
+    mfaSetupRequired: user.role === 'SUPERADMIN' && !user.mfaEnabled,
+  })
 })
 
 app.post('/api/auth/register', async (req, res) => {
