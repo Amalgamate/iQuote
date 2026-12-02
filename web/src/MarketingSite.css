@@ -1495,6 +1495,7 @@
   font-size: 12px;
   color: var(--blue-muted);
 }
+.recovery-link-row { display: flex; justify-content: flex-end; margin-top: -10px; margin-bottom: 2px; }
 
 .onboarding-header {
   height: 72px;

@@ -231,6 +231,16 @@ export function verificationEmailHtml(params: {
   })
 }
 
+export function passwordResetEmailHtml(params: { resetUrl: string }): string {
+  const content = `
+    <h1 style="margin:0 0 8px;font-family:'Poppins','Montserrat',Arial,sans-serif;font-size:28px;font-weight:800;color:#0A1128">Reset your password</h1>
+    <p style="margin:0 0 24px;font-family:'Poppins','Montserrat',Arial,sans-serif;font-size:15px;line-height:1.6;color:#53647A">We received a request to reset your iQuote password. This link expires in <strong style="color:#0A1128">30 minutes</strong> and can only be used once.</p>
+    ${button('Choose a new password', params.resetUrl)}
+    <p style="margin:20px 0 0;font-family:'Poppins','Montserrat',Arial,sans-serif;font-size:14px;line-height:1.6;color:#53647A">If you didn't request this, you can safely ignore this email. Your password won't change.</p>
+  `
+  return emailShell(content, { previewText: `Reset your ${PLATFORM_NAME} password` })
+}
+
 // ---- Welcome / onboarding email ----
 
 export function welcomeEmailHtml(params: {
@@ -686,6 +696,7 @@ function formatCurrency(value: number, currency: string): string {
 
 export const emailSubjects = {
   verification: `Your ${PLATFORM_NAME} verification code`,
+  passwordReset: `Reset your ${PLATFORM_NAME} password`,
   welcome: (businessName: string) => `Your ${businessName.slice(0, 60)} workspace is ready`,
   quoteApproved: (docNumber: string) => `✓ ${docNumber} approved`,
   quoteDeclined: (docNumber: string) => `${docNumber} declined`,

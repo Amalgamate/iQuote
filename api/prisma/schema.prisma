@@ -113,6 +113,7 @@ model User {
   ownedOrganisation     Organisation?            @relation("OrganisationOwner")
   memberships           OrganisationMembership[] @relation("UserMemberships")
   sessions              Session[]
+  passwordResetTokens   PasswordResetToken[]
   customers             Customer[]
   quotes                Quote[]
   jobs                  Job[]
@@ -429,6 +430,18 @@ model SignupVerification {
   attempts   Int       @default(0)
   lastSentAt DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, expiresAt])
 }
 
 model Subscription {

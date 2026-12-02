@@ -116,8 +116,8 @@ function planFeatures(id: Plan, quotes: number, users: number): string[] {
 
 export default function MarketingSite({ initialScreen }: { initialScreen?: 'login' } = {}) {
   const initialScreenFromUrl = new URLSearchParams(window.location.search).get('screen')
-  const [screen, setScreen] = useState<'landing' | 'signup' | 'login' | 'market'>(
-    (initialScreenFromUrl === 'login' ? 'login' : (initialScreen ?? (window.location.pathname === '/market' ? 'market' : 'landing'))) as 'landing' | 'signup' | 'login' | 'market'
+  const [screen, setScreen] = useState<'landing' | 'signup' | 'login' | 'market' | 'forgot-password' | 'reset-password'>(
+    (initialScreenFromUrl === 'reset-password' ? 'reset-password' : initialScreenFromUrl === 'login' ? 'login' : (initialScreen ?? (window.location.pathname === '/market' ? 'market' : 'landing'))) as 'landing' | 'signup' | 'login' | 'market' | 'forgot-password' | 'reset-password'
   )
   const [step, setStep] = useState<Step>(1)
   const [resendWait, setResendWait] = useState(0)
@@ -137,6 +137,9 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
   const [notice, setNotice] = useState('')
   const [loginEmail, setLoginEmail] = useState('')
   const [loginPassword, setLoginPassword] = useState('')
+  const [recoveryEmail, setRecoveryEmail] = useState('')
+  const [recoveryPassword, setRecoveryPassword] = useState('')
+  const [recoveryConfirmPassword, setRecoveryConfirmPassword] = useState('')
   const [googleClientId, setGoogleClientId] = useState('')
   const googleButtonRef = useRef<HTMLDivElement>(null)
   const googleSignupButtonRef = useRef<HTMLDivElement>(null)
@@ -299,6 +302,35 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
       setError(requestError instanceof Error ? requestError.message : 'Unable to sign in.')
       setBusy(false)
     }
+  }
+
+  const requestPasswordReset = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const result = await apiRequest<{ message: string }>('/api/auth/password/forgot', { method: 'POST', body: JSON.stringify({ email: recoveryEmail }) })
+      setNotice(result.message)
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Unable to request a reset link.')
+    } finally { setBusy(false) }
+  }
+
+  const resetPassword = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setError('')
+    if (recoveryPassword !== recoveryConfirmPassword) { setError('The passwords do not match.'); return }
+    setBusy(true)
+    try {
+      const token = new URLSearchParams(window.location.search).get('token') ?? ''
+      const result = await apiRequest<{ message: string }>('/api/auth/password/reset', { method: 'POST', body: JSON.stringify({ token, password: recoveryPassword }) })
+      setNotice(result.message)
+      setLoginPassword('')
+      window.history.replaceState({}, '', `${window.location.pathname}?screen=login`)
+      setScreen('login')
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Unable to reset your password.')
+    } finally { setBusy(false) }
   }
 
   const completeGoogleSignup = async (credential: string) => {
@@ -648,7 +680,8 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
   }
 
   if (screen === 'login' && (loginMfaRequired || loginMfaSetupRequired)) return <div className="onboarding-page onboarding-page-no-header"><div className="onboarding-layout login-layout mfa-enrollment-layout"><section className="onboarding-form-side"><div className="onboarding-form-wrap"><div className="login-brand-row"><span className="site-brand"><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></span></div><p className="site-kicker">SUPERADMIN SECURITY</p><h1>{loginMfaSetupRequired ? 'Set up Google Authenticator.' : 'Enter your authenticator code.'}</h1><p className="onboarding-copy">{loginMfaSetupRequired ? 'Add iQuote to Google Authenticator with this key, then enter the six-digit code it shows. You’ll only set this up once.' : 'Enter the current six-digit code from Google Authenticator.'}</p>{loginMfaSetupRequired && <div className="mfa-setup-card"><span>SETUP KEY · iQuote ({loginEmail})</span><code>{loginMfaSecret}</code><small>In Google Authenticator, tap +, choose Enter a setup key, and use time-based.</small></div>}<form onSubmit={verifyLoginMfa} className="onboarding-form"><label>6-digit code<input className="code-input" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" required value={loginMfaCode} onChange={event => setLoginMfaCode(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" /></label>{error && <p className="onboarding-error">{error}</p>}<button className="site-cta onboarding-submit" disabled={busy}>{busy ? 'Verifying…' : loginMfaSetupRequired ? 'Finish setup' : 'Verify and continue'} <span>↗</span></button><button type="button" className="back-link" onClick={async () => { await apiRequest('/api/auth/logout', { method: 'POST' }).catch(() => {}); setLoginMfaRequired(false); setLoginMfaSetupRequired(false); setLoginMfaCode(''); setLoginMfaSecret('') }}>← Back to sign in</button></form></div></section><OnboardingAside /></div></div>
-  if (screen === 'login') return <div className="onboarding-page onboarding-page-no-header"><div className="onboarding-layout login-layout"><section className="onboarding-form-side"><div className="onboarding-form-wrap"><div className="login-brand-row"><button className="site-brand" onClick={() => setScreen('landing')}><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></button></div><p className="site-kicker">YOUR WORKSPACE IS WAITING</p><h1>Welcome back.</h1><p className="onboarding-copy">Sign in to pick up where your business left off.</p><form onSubmit={login} className="onboarding-form"><label>Email address<input type="email" required autoComplete="email" value={loginEmail} onChange={event => setLoginEmail(event.target.value)} placeholder="you@yourbusiness.com" /></label><label>Password<input type="password" required autoComplete="current-password" value={loginPassword} onChange={event => setLoginPassword(event.target.value)} placeholder="Your password" /></label>{error && <p className="onboarding-error">{error}</p>}<button className="site-cta onboarding-submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'} <span>↗</span></button></form>{googleClientId && <div className="google-login-area"><div className="google-login-divider"><span>or sign in with</span></div><div className="google-login-button" ref={googleButtonRef} /></div>}<p className="login-footer-link">New to iQuote? <button className="inline-action" onClick={startSignup}>Create an account</button></p></div></section><OnboardingAside /></div></div>
+  if (screen === 'forgot-password' || screen === 'reset-password') return <div className="onboarding-page onboarding-page-no-header"><div className="onboarding-layout login-layout"><section className="onboarding-form-side"><div className="onboarding-form-wrap"><div className="login-brand-row"><button className="site-brand" onClick={() => setScreen('landing')}><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></button></div>{screen === 'forgot-password' ? <><p className="site-kicker">ACCOUNT RECOVERY</p><h1>Reset your password.</h1><p className="onboarding-copy">Enter the email on your workspace. If it matches an account, we’ll send a secure reset link.</p>{notice && <p className="onboarding-notice">{notice}</p>}<form onSubmit={requestPasswordReset} className="onboarding-form"><label>Email address<input type="email" required autoComplete="email" value={recoveryEmail} onChange={event => setRecoveryEmail(event.target.value)} placeholder="you@yourbusiness.com" /></label>{error && <p className="onboarding-error">{error}</p>}<button className="site-cta onboarding-submit" disabled={busy}>{busy ? 'Sending…' : 'Send reset link'} <span>↗</span></button></form></> : <><p className="site-kicker">ACCOUNT RECOVERY</p><h1>Choose a new password.</h1><p className="onboarding-copy">Use at least 8 characters. This reset link can only be used once and expires after 30 minutes.</p><form onSubmit={resetPassword} className="onboarding-form"><label>New password<input type="password" required minLength={8} autoComplete="new-password" value={recoveryPassword} onChange={event => setRecoveryPassword(event.target.value)} placeholder="At least 8 characters" /></label><label>Confirm password<input type="password" required minLength={8} autoComplete="new-password" value={recoveryConfirmPassword} onChange={event => setRecoveryConfirmPassword(event.target.value)} placeholder="Enter it again" /></label>{error && <p className="onboarding-error">{error}</p>}<button className="site-cta onboarding-submit" disabled={busy}>{busy ? 'Saving…' : 'Set new password'} <span>↗</span></button></form></>}<button type="button" className="back-link" onClick={() => { setScreen('login'); setError(''); setNotice('') }}>← Back to sign in</button></div></section><OnboardingAside /></div></div>
+  if (screen === 'login') return <div className="onboarding-page onboarding-page-no-header"><div className="onboarding-layout login-layout"><section className="onboarding-form-side"><div className="onboarding-form-wrap"><div className="login-brand-row"><button className="site-brand" onClick={() => setScreen('landing')}><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></button></div><p className="site-kicker">YOUR WORKSPACE IS WAITING</p><h1>Welcome back.</h1><p className="onboarding-copy">Sign in to pick up where your business left off.</p>{notice && <p className="onboarding-notice">{notice}</p>}<form onSubmit={login} className="onboarding-form"><label>Email address<input type="email" required autoComplete="email" value={loginEmail} onChange={event => setLoginEmail(event.target.value)} placeholder="you@yourbusiness.com" /></label><label>Password<input type="password" required autoComplete="current-password" value={loginPassword} onChange={event => setLoginPassword(event.target.value)} placeholder="Your password" /></label><div className="recovery-link-row"><button type="button" className="inline-action" onClick={() => { setRecoveryEmail(loginEmail); setScreen('forgot-password'); setError(''); setNotice('') }}>Forgot password?</button></div>{error && <p className="onboarding-error">{error}</p>}<button className="site-cta onboarding-submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'} <span>↗</span></button></form>{googleClientId && <div className="google-login-area"><div className="google-login-divider"><span>or sign in with</span></div><div className="google-login-button" ref={googleButtonRef} /></div>}<p className="login-footer-link">New to iQuote? <button className="inline-action" onClick={startSignup}>Create an account</button></p></div></section><OnboardingAside /></div></div>
 
   const labels = ['Account', 'Verify email', 'Business', 'Plan']
   const back = () => {

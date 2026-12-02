@@ -17,7 +17,7 @@ import sizeOf from 'image-size'
 import { getIndustryPack, setIndustryPackResolver } from './industry-packs.js'
 import { initiateNcbaStkPush, ncbaPlanPrice, ncbaStkConfigured, normalizeKenyanPhone, queryNcbaStkPush, setPlatformNcbaConfig } from './ncba-client.js'
 import { initiateMerchantStkPush, NcbaMerchantRequestError, normalizeCustomerPhone, normalizeMerchantCode, queryMerchantStkPush, verifyNotificationHash } from './customer-mpesa.js'
-import { verificationEmailHtml, welcomeEmailHtml, quoteDecisionEmailHtml, quoteDeliveryEmailHtml, invoiceDeliveryEmailHtml, receiptDeliveryEmailHtml, trialLimitEmailHtml, trialEndedEmailHtml, emailSubjects } from './email-templates.js'
+import { verificationEmailHtml, passwordResetEmailHtml, welcomeEmailHtml, quoteDecisionEmailHtml, quoteDeliveryEmailHtml, invoiceDeliveryEmailHtml, receiptDeliveryEmailHtml, trialLimitEmailHtml, trialEndedEmailHtml, emailSubjects } from './email-templates.js'
 import { entitlementsFor, featureAllowed, featureUnavailableMessage, limitReachedMessage, quotaState, startOfMonthEAT, supplierEntitlementsFor, SUPPLIER_PLAN_PRICES_KES, SUPPLIER_PLAN_NAMES, templateAllowed, trialLimitReachedMessage, PLAN_ENTITLEMENTS, PLAN_FEATURE_CODE, PLAN_LIMIT_CODE, TRIAL_LIMITS, type DocumentTemplateKey, type SupplierPlanName } from './plans.js'
 import { applyPlanLimits, defaultDesignFor, resolveDesign, validateDocumentDesign, TEMPLATE_KEYS, DEFAULT_TEMPLATE, type DocumentDesign } from './document-design.js'
 import { documentFlags } from './feature-flags.js'
@@ -1733,6 +1733,57 @@ app.post('/api/auth/verification/send', publicRateLimit, async (req, res) => {
   })
   const localSimulation = !apiKey && process.env.NODE_ENV !== 'production'
   res.json({ delivery: emailSent ? 'sent' : 'simulation', ...(localSimulation ? { devCode: code } : {}) })
+})
+
+app.post('/api/auth/password/forgot', publicRateLimit, async (req, res) => {
+  const genericMessage = 'If an account exists for that email, we’ll send a password reset link shortly.'
+  const email = String(req.body?.email ?? '').trim().toLowerCase()
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ message: 'Enter a valid email address.' })
+  const user = await prisma.user.findUnique({ where: { email }, select: { id: true } })
+  if (user) {
+    const recent = await prisma.passwordResetToken.findFirst({ where: { userId: user.id, createdAt: { gt: new Date(Date.now() - 60_000) } }, select: { id: true } })
+    if (!recent) {
+      const rawToken = randomBytes(32).toString('base64url')
+      const expiresAt = new Date(Date.now() + 30 * 60 * 1000)
+      await prisma.passwordResetToken.deleteMany({ where: { userId: user.id, usedAt: null } })
+      await prisma.passwordResetToken.create({ data: { userId: user.id, tokenHash: hashToken(rawToken), expiresAt } })
+      const platformUrl = (process.env.PLATFORM_URL ?? 'http://localhost:5174').replace(/\/$/, '')
+      const resetUrl = `${platformUrl}/business?screen=reset-password&token=${encodeURIComponent(rawToken)}`
+      try {
+        const sent = await sendEmail(email, emailSubjects.passwordReset, passwordResetEmailHtml({ resetUrl }), `password-reset/${user.id}/${hashToken(rawToken)}`)
+        if (!sent && process.env.NODE_ENV !== 'production') {
+          res.json({ message: genericMessage, ...(process.env.NODE_ENV === 'development' ? { devResetUrl: resetUrl } : {}) })
+          return
+        }
+      } catch (sendError) {
+        await prisma.passwordResetToken.deleteMany({ where: { tokenHash: hashToken(rawToken) } })
+        console.error('Password reset email could not be sent:', sendError)
+      }
+    }
+  }
+  res.json({ message: genericMessage })
+})
+
+app.post('/api/auth/password/reset', publicRateLimit, async (req, res) => {
+  const token = String(req.body?.token ?? '')
+  const password = String(req.body?.password ?? '')
+  if (password.length < 8 || password.length > 200) return res.status(400).json({ message: 'Choose a password between 8 and 200 characters.' })
+  if (token.length < 32 || token.length > 200) return res.status(400).json({ message: 'This reset link is invalid or has expired. Request a new one.' })
+  const now = new Date()
+  const reset = await prisma.passwordResetToken.findFirst({ where: { tokenHash: hashToken(token), usedAt: null, expiresAt: { gt: now } }, select: { id: true, userId: true } })
+  if (!reset) return res.status(400).json({ message: 'This reset link is invalid or has expired. Request a new one.' })
+  const passwordHash = await bcrypt.hash(password, 10)
+  const completed = await prisma.$transaction(async (transaction) => {
+    const claimed = await transaction.passwordResetToken.updateMany({ where: { id: reset.id, usedAt: null, expiresAt: { gt: now } }, data: { usedAt: now } })
+    if (claimed.count !== 1) return false
+    await transaction.user.update({ where: { id: reset.userId }, data: { passwordHash } })
+    await transaction.passwordResetToken.updateMany({ where: { userId: reset.userId, id: { not: reset.id }, usedAt: null }, data: { usedAt: now } })
+    await transaction.session.deleteMany({ where: { userId: reset.userId } })
+    return true
+  })
+  if (!completed) return res.status(400).json({ message: 'This reset link is invalid or has expired. Request a new one.' })
+  clearSessionCookie(res)
+  res.json({ message: 'Your password has been changed. Sign in with your new password.' })
 })
 
 app.get('/api/settings/email', requireAuth, async (req, res) => {
