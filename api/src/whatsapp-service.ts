@@ -24,6 +24,10 @@ type AssistantMessage = { id: string; phone: string; displayName: string | null;
 type IncomingAssistant = (organisationId: string, message: AssistantMessage, history: AssistantHistoryMessage[]) => Promise<string | { reply: string; historyContent?: string } | null>
 
 const sockets = new Map<string, ReturnType<typeof makeWASocket>>()
+/** Live connection state per shop, kept in memory so the UI never depends on a DB write landing. */
+type LinkStatus = 'DISCONNECTED' | 'CONNECTING' | 'CONNECTED' | 'RECONNECTING'
+type LinkState = { status: LinkStatus; phoneNumber: string | null; connectedAt: Date | null; lastError: string | null }
+const linkStates = new Map<string, LinkState>()
 const pairingQrs = new Map<string, { value: string; expiresAt: number }>()
 const saveChains = new Map<string, Promise<void>>()
 const reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -39,6 +43,24 @@ function deserialize(value: string): Session {
 }
 
 export function createWhatsAppService(db: Db, cipher: Cipher, onIncomingAssistant?: IncomingAssistant) {
+  /**
+   * Record the live link state, then mirror it to the database.
+   *
+   * The database write is deliberately fire-and-forget: it used to be an
+   * un-awaited call inside the socket's connection.update handler, and any
+   * rejection there was swallowed. That left the row stuck on CONNECTING even
+   * though the device was fully linked and sending messages, which showed the
+   * owner a permanently "scanning" QR. The in-memory map is now the source of
+   * truth for status and the row is only a restart-time cache.
+   */
+  const rememberLinkState = (organisationId: string, next: LinkState) => {
+    linkStates.set(organisationId, next)
+    const data: Record<string, unknown> = { status: next.status, phoneNumber: next.phoneNumber, connectedAt: next.connectedAt, lastError: next.lastError }
+    return db.whatsAppConnection.update({ where: { organisationId }, data }).catch((error) => {
+      console.error('[whatsapp] could not save connection status', organisationId, error instanceof Error ? error.message : error)
+    })
+  }
+
   const persist = (organisationId: string, session: Session) => {
     const previous = saveChains.get(organisationId) ?? Promise.resolve()
     const next = previous.catch(() => undefined).then(async () => {
@@ -53,7 +75,12 @@ export function createWhatsAppService(db: Db, cipher: Cipher, onIncomingAssistan
   }
 
   const connect = async (organisationId: string, firstSession?: Session) => {
-    if (sockets.has(organisationId)) return
+    // Only reuse a socket this process owns AND that has not been logged out.
+    // A socket left in the map by a failed pairing (no `user`) used to block
+    // every later attempt, so "Connect" silently did nothing.
+    const existing = sockets.get(organisationId)
+    if (existing?.user) return
+    if (existing) { sockets.delete(organisationId); try { existing.end(undefined) } catch { /* socket already gone */ } }
     const row = await db.whatsAppConnection.findUnique({ where: { organisationId } })
     const session = firstSession ?? (row?.authStateCiphertext ? deserialize(cipher.decrypt(row.authStateCiphertext)) : null)
     if (!session) throw new Error('Start a new WhatsApp connection first.')
@@ -153,18 +180,31 @@ export function createWhatsAppService(db: Db, cipher: Cipher, onIncomingAssistan
     })
     socket.ev.on('connection.update', (update) => {
       if (update.qr) pairingQrs.set(organisationId, { value: update.qr, expiresAt: Date.now() + 55_000 })
+      // Baileys re-emits `connection.update` with `qr: undefined` the moment the
+      // phone accepts the scan, just before the socket reports 'open'. Clearing
+      // here stops the panel from showing a code that can no longer be used.
+      if (update.isNewLogin) pairingQrs.delete(organisationId)
       if (update.connection === 'open') {
         pairingQrs.delete(organisationId)
-        void db.whatsAppConnection.update({ where: { organisationId }, data: { status: 'CONNECTED', phoneNumber: socket.user?.id?.split('@')[0] ?? null, connectedAt: new Date(), lastError: null } })
+        const previous = linkStates.get(organisationId)
+        void rememberLinkState(organisationId, {
+          status: 'CONNECTED',
+          phoneNumber: socket.user?.id?.split('@')[0] ?? previous?.phoneNumber ?? null,
+          connectedAt: previous?.status === 'CONNECTED' && previous.connectedAt ? previous.connectedAt : new Date(),
+          lastError: null,
+        })
+        console.log('[whatsapp] linked', organisationId, socket.user?.id ?? 'unknown device')
       }
       if (update.connection === 'close') {
         sockets.delete(organisationId)
         pairingQrs.delete(organisationId)
         const code = (update.lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode
         if (code === DisconnectReason.loggedOut) {
-          void db.whatsAppConnection.update({ where: { organisationId }, data: { status: 'DISCONNECTED', authStateCiphertext: null, phoneNumber: null, connectedAt: null, lastError: 'WhatsApp unlinked this device. Connect again with a new QR code.' } })
+          void rememberLinkState(organisationId, { status: 'DISCONNECTED', phoneNumber: null, connectedAt: null, lastError: 'WhatsApp unlinked this device. Connect again with a new QR code.' })
+          void db.whatsAppConnection.update({ where: { organisationId }, data: { authStateCiphertext: null } }).catch(() => undefined)
         } else {
-          void db.whatsAppConnection.update({ where: { organisationId }, data: { status: 'RECONNECTING' } })
+          const previous = linkStates.get(organisationId)
+          void rememberLinkState(organisationId, { status: 'RECONNECTING', phoneNumber: previous?.phoneNumber ?? null, connectedAt: previous?.connectedAt ?? null, lastError: previous?.lastError ?? null })
           if (!reconnectQueued) {
             reconnectQueued = true
             const timer = setTimeout(() => {
@@ -180,20 +220,27 @@ export function createWhatsAppService(db: Db, cipher: Cipher, onIncomingAssistan
 
   return {
     async startSavedConnections() {
-      const rows = await db.whatsAppConnection.findMany({ where: { authStateCiphertext: { not: null } }, select: { organisationId: true } })
-      await Promise.all(rows.map((row) => connect(row.organisationId).catch((error) => {
-        console.error('[whatsapp] could not restore connection', row.organisationId, error instanceof Error ? error.message : error)
-      })))
+      const rows = await db.whatsAppConnection.findMany({ where: { authStateCiphertext: { not: null } }, select: { organisationId: true, status: true } })
+      await Promise.all(rows.map(async (row) => {
+        linkStates.set(row.organisationId, { status: 'RECONNECTING', phoneNumber: null, connectedAt: null, lastError: null })
+        await connect(row.organisationId).catch((error) => {
+          console.error('[whatsapp] could not restore connection', row.organisationId, error instanceof Error ? error.message : error)
+        })
+      }))
     },
     async begin(organisationId: string) {
       const current = await db.whatsAppConnection.findUnique({ where: { organisationId } })
-      if (current?.status === 'CONNECTED') throw new Error('A WhatsApp number is already connected. Disconnect it before pairing another number.')
+      if (linkStates.get(organisationId)?.status === 'CONNECTED' || sockets.get(organisationId)?.user) throw new Error('A WhatsApp number is already connected. Disconnect it before pairing another number.')
+      // Drop any half-finished socket so this pairing always starts from clean creds.
+      const stale = sockets.get(organisationId)
+      if (stale) { sockets.delete(organisationId); try { stale.end(undefined) } catch { /* socket already gone */ } }
       const session: Session = { creds: initAuthCreds(), keys: {} }
       await db.whatsAppConnection.upsert({
         where: { organisationId },
         create: { organisationId, authStateCiphertext: cipher.encrypt(serialize(session)), status: 'CONNECTING' },
         update: { authStateCiphertext: cipher.encrypt(serialize(session)), status: 'CONNECTING', phoneNumber: null, connectedAt: null, lastError: null },
       })
+      linkStates.set(organisationId, { status: 'CONNECTING', phoneNumber: null, connectedAt: null, lastError: null })
       pairingQrs.delete(organisationId)
       await connect(organisationId, session)
     },
@@ -201,11 +248,32 @@ export function createWhatsAppService(db: Db, cipher: Cipher, onIncomingAssistan
       const row = await db.whatsAppConnection.findUnique({ where: { organisationId }, select: { status: true, phoneNumber: true, connectedAt: true, lastError: true, assistantEnabled: true } })
       const qr = pairingQrs.get(organisationId)
       if (qr && qr.expiresAt <= Date.now()) pairingQrs.delete(organisationId)
-      return { status: row?.status ?? 'DISCONNECTED', phoneNumber: row?.phoneNumber ?? null, connectedAt: row?.connectedAt ?? null, lastError: row?.lastError ?? null, assistantEnabled: Boolean(row?.assistantEnabled), qr: pairingQrs.get(organisationId)?.value ?? null }
+
+      // The live socket is authoritative. Reading status straight from the row
+      // once showed "scanning" for a device that was already linked and sending.
+      const live = linkStates.get(organisationId)
+      const socket = sockets.get(organisationId)
+      let status = live?.status ?? (row?.status as LinkStatus | undefined) ?? 'DISCONNECTED'
+      let phoneNumber = live?.phoneNumber ?? row?.phoneNumber ?? null
+      let connectedAt: Date | null = live?.connectedAt ?? row?.connectedAt ?? null
+      let lastError = live?.lastError ?? row?.lastError ?? null
+      if (socket?.user) {
+        status = 'CONNECTED'
+        phoneNumber = socket.user.id?.split('@')[0] ?? phoneNumber
+        connectedAt = connectedAt ?? new Date()
+        lastError = null
+      } else if (status === 'CONNECTED') {
+        // Either the row survived a restart with no socket restored yet, or the
+        // socket closed and its reconnect has not landed. Never claim a healthy
+        // link, because quote links sent now would silently fail.
+        status = 'RECONNECTING'
+      }
+      return { status, phoneNumber, connectedAt, lastError, assistantEnabled: Boolean(row?.assistantEnabled), qr: pairingQrs.get(organisationId)?.value ?? null }
     },
     async disconnect(organisationId: string) {
       const socket = sockets.get(organisationId)
       sockets.delete(organisationId)
+      linkStates.delete(organisationId)
       pairingQrs.delete(organisationId)
       const timer = reconnectTimers.get(organisationId)
       if (timer) clearTimeout(timer)

@@ -1811,7 +1811,11 @@ app.get('/api/settings/whatsapp', requireAuth, async (req, res) => {
   if (!organisationId) return res.status(404).json({ message: 'Business workspace not found.' })
   const state = await whatsapp.status(organisationId)
   const canManage = ['OWNER', 'ADMIN'].includes(user?.teamRole ?? '')
-  return res.json({ status: state.status, phoneNumber: state.phoneNumber, connectedAt: state.connectedAt, lastError: state.lastError, qrImage: canManage && state.qr ? await QRCode.toDataURL(state.qr, { width: 240, margin: 1 }) : null, encryptionReady: Boolean(whatsappEncryptionKey), assistantEnabled: state.assistantEnabled })
+  // The QR is only meaningful while pairing. Once the device is linked the
+  // status endpoint reports CONNECTED plus the linked number, so the panel
+  // stops showing a "scanning" code for a number that already sends messages.
+  const pairing = state.status === 'CONNECTING' || state.status === 'RECONNECTING'
+  return res.json({ status: state.status, phoneNumber: state.phoneNumber, connectedAt: state.connectedAt, lastError: state.lastError, qrImage: canManage && pairing && state.qr ? await QRCode.toDataURL(state.qr, { width: 240, margin: 1 }) : null, encryptionReady: Boolean(whatsappEncryptionKey), assistantEnabled: state.assistantEnabled })
 })
 
 app.post('/api/settings/whatsapp/connect', requireAuth, async (req, res) => {

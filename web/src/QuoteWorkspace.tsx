@@ -621,11 +621,24 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
   useEffect(() => { editorRef.current = editor }, [editor])
 
+  // While pairing, poll until the phone reports the device is linked. The poll
+  // also runs for a short while after a scan so a slow server-side status
+  // update cannot leave the panel showing a QR code that no longer works.
   useEffect(() => {
     if (!whatsAppSettings || !['CONNECTING', 'RECONNECTING'].includes(whatsAppSettings.status)) return
     let cancelled = false
+    let attempts = 0
     const timer = window.setInterval(() => {
-      void apiRequest<WhatsAppSettings>('/api/settings/whatsapp').then((state) => { if (!cancelled) setWhatsAppSettings(state) }).catch(() => undefined)
+      attempts += 1
+      if (attempts > 50) { window.clearInterval(timer); return }
+      void apiRequest<WhatsAppSettings>('/api/settings/whatsapp').then((state) => {
+        if (cancelled) return
+        setWhatsAppSettings(state)
+        if (state.status === 'CONNECTED') {
+          window.clearInterval(timer)
+          setWhatsAppMessage(`Linked. This shop now sends WhatsApp messages from +${state.phoneNumber ?? 'its number'}.`)
+        }
+      }).catch(() => undefined)
     }, 1800)
     return () => { cancelled = true; window.clearInterval(timer) }
   }, [whatsAppSettings?.status])
@@ -1874,6 +1887,8 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
               <div className="email-settings-status"><span>Status: {(whatsAppSettings?.status ?? 'DISCONNECTED').toLowerCase()}</span>{whatsAppSettings?.phoneNumber && <span>Connected number: +{whatsAppSettings.phoneNumber}</span>}<span>{whatsAppSettings?.encryptionReady ? 'Encrypted session storage ready' : 'Server encryption needs setup'}</span></div>
               {whatsAppSettings?.lastError && <p className="form-error" role="status">{whatsAppSettings.lastError}</p>}
               {whatsAppSettings?.status === 'CONNECTING' && !whatsAppSettings.qrImage && <p className="save-feedback" role="status">Preparing a secure QR code…</p>}
+              {whatsAppSettings?.status === 'CONNECTING' && whatsAppSettings.qrImage && <p className="save-feedback" role="status">Waiting for the scan. If you already scanned, this will switch to “connected” within a few seconds.</p>}
+              {whatsAppSettings?.status === 'RECONNECTING' && <p className="save-feedback" role="status">Reconnecting to WhatsApp… messages will flow again automatically.</p>}
               {whatsAppSettings?.qrImage && <div className="whatsapp-qr-pair"><img src={whatsAppSettings.qrImage} alt="WhatsApp device linking QR code" /><p>Using the number for <strong>{business?.name || 'this shop'}</strong>, open WhatsApp → <strong>Linked devices</strong> → <strong>Link a device</strong>, then scan this code. It expires quickly and refreshes automatically.</p></div>}
               {(user.teamRole === 'OWNER' || user.teamRole === 'ADMIN') && whatsAppSettings?.status === 'CONNECTED' && <label className="checkbox-field-label whatsapp-assistant-toggle"><input type="checkbox" checked={whatsAppSettings.assistantEnabled} disabled={whatsAppBusy} onChange={(event) => void setWhatsAppAssistantEnabled(event.target.checked)} /><span><strong>Suggest WhatsApp replies with AI</strong><small>AI can read supported photos and documents and draft a response in Operations Desk. A shop owner or admin must review and send every reply; customers never receive an automatic AI reply.</small></span></label>}
               {whatsAppMessage && <p className="save-feedback" role="status">{whatsAppMessage}</p>}
