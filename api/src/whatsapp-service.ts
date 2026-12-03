@@ -42,6 +42,17 @@ function deserialize(value: string): Session {
   return JSON.parse(value, BufferJSON.reviver) as Session
 }
 
+/**
+ * A WhatsApp user id looks like `254712345678:89@s.whatsapp.net`. The part after
+ * the colon is the device slot, not part of the phone number, so strip both the
+ * server suffix and the device suffix before storing or dialling the number.
+ */
+export function phoneFromJid(jid: string | null | undefined) {
+  if (!jid) return null
+  const user = jid.split('@')[0]?.split(':')[0] ?? ''
+  return user || null
+}
+
 export function createWhatsAppService(db: Db, cipher: Cipher, onIncomingAssistant?: IncomingAssistant) {
   /**
    * Record the live link state, then mirror it to the database.
@@ -142,7 +153,7 @@ export function createWhatsAppService(db: Db, cipher: Cipher, onIncomingAssistan
               console.warn('[whatsapp-assistant] could not download incoming attachment', error instanceof Error ? error.message : error)
             }
           }
-          const phone = jid.split('@')[0] ?? ''
+          const phone = phoneFromJid(jid) ?? ''
           const text = String(body).trim() || (attachment ? 'Please read the file I attached and help me with it.' : '')
           if (!text) return
           const historyKey = `${organisationId}:${phone}`
@@ -189,7 +200,7 @@ export function createWhatsAppService(db: Db, cipher: Cipher, onIncomingAssistan
         const previous = linkStates.get(organisationId)
         void rememberLinkState(organisationId, {
           status: 'CONNECTED',
-          phoneNumber: socket.user?.id?.split('@')[0] ?? previous?.phoneNumber ?? null,
+          phoneNumber: phoneFromJid(socket.user?.id) ?? previous?.phoneNumber ?? null,
           connectedAt: previous?.status === 'CONNECTED' && previous.connectedAt ? previous.connectedAt : new Date(),
           lastError: null,
         })
@@ -259,7 +270,7 @@ export function createWhatsAppService(db: Db, cipher: Cipher, onIncomingAssistan
       let lastError = live?.lastError ?? row?.lastError ?? null
       if (socket?.user) {
         status = 'CONNECTED'
-        phoneNumber = socket.user.id?.split('@')[0] ?? phoneNumber
+        phoneNumber = phoneFromJid(socket.user.id) ?? phoneNumber
         connectedAt = connectedAt ?? new Date()
         lastError = null
       } else if (status === 'CONNECTED') {

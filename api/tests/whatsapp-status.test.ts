@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createWhatsAppService } from '../src/whatsapp-service.js'
+import { phoneFromJid } from '../src/whatsapp-service.js'
 
 // Regression: a shop scanned the QR, the device linked and sent messages, but the
 // settings panel kept showing "scanning" because the stored status row never left
@@ -45,5 +46,21 @@ describe('whatsapp status', () => {
     expect(state.status).toBe('RECONNECTING')
     expect(state.phoneNumber).toBe('254700000000')
     expect(state.assistantEnabled).toBe(true)
+  })
+})
+
+describe('phoneFromJid', () => {
+  it('strips the server and device suffix from a WhatsApp user id', () => {
+    // Regression: the linked number was stored as "254713612141:89" because only
+    // the "@s.whatsapp.net" part was removed.
+    expect(phoneFromJid('254713612141:89@s.whatsapp.net')).toBe('254713612141')
+    expect(phoneFromJid('254713612141@s.whatsapp.net')).toBe('254713612141')
+    expect(phoneFromJid('115909070999691:3@lid')).toBe('115909070999691')
+  })
+
+  it('returns null for missing ids', () => {
+    expect(phoneFromJid(null)).toBeNull()
+    expect(phoneFromJid(undefined)).toBeNull()
+    expect(phoneFromJid('@s.whatsapp.net')).toBeNull()
   })
 })
