@@ -48,6 +48,13 @@ const packMetadata: Array<{ slug: string; name: string; matchKeywords: string[] 
   { slug: 'printing', name: 'Printing Services', matchKeywords: ['print'] },
   { slug: 'events', name: 'Event Planning', matchKeywords: ['event', 'wedding'] },
   { slug: 'photography', name: 'Photography', matchKeywords: ['photo'] },
+  // Buyer-side institutions. These unlock the institutional procurement modules
+  // (requisitions, budgets, approvals) instead of supplier service packs.
+  { slug: 'government', name: 'Government / Public agency', matchKeywords: ['government', 'ministry', 'agency', 'county', 'public sector'] },
+  { slug: 'ngo', name: 'NGO / Non-profit', matchKeywords: ['ngo', 'non-profit', 'nonprofit', 'charity', 'foundation'] },
+  { slug: 'university', name: 'University / College', matchKeywords: ['university', 'college', 'tertiary', 'campus'] },
+  { slug: 'school', name: 'School / Academy', matchKeywords: ['school', 'academy', 'education institution'] },
+  { slug: 'hospital', name: 'Hospital / Health facility', matchKeywords: ['hospital', 'clinic', 'health facility', 'medical centre'] },
 ]
 
 const commonTerms = 'Pricing covers only the work listed. Any additional work will be quoted for approval before it begins.'
@@ -384,6 +391,76 @@ const packs: Record<string, IndustryPack> = {
     ],
     templates: [
       { name: 'Photography package', description: 'Quote photography session and products.', workflow: 'SERVICE_ENGAGEMENT', lineItems: [{ description: 'Photography session', unit: 'session' }, { description: 'Photo editing', unit: 'image' }, { description: 'Products', unit: 'item' }], defaultNotes: 'Confirm session date, location, and deliverables.', defaultTerms: commonTerms },
+    ],
+  },
+  // ---- Buyer-side institutions ----
+  // These organisations buy through requisitions and budgets rather than selling
+  // services, so the starter items describe common procurement categories instead
+  // of priced deliverables. Prices start at zero until the institution sets them.
+  government: {
+    services: [
+      { name: 'Stationery and office consumables', category: 'Office supplies', kind: 'PRODUCT', description: 'Paper, toner, pens and similar consumables.', unit: 'lot' },
+      { name: 'ICT equipment', category: 'ICT & equipment', kind: 'PRODUCT', description: 'Computers, networking and peripherals.', unit: 'unit' },
+      { name: 'Furniture and fittings', category: 'Furniture', kind: 'PRODUCT', description: 'Desks, chairs and office furniture.', unit: 'unit' },
+      { name: 'Cleaning and sanitation services', category: 'Facilities', kind: 'SERVICE', description: 'Routine cleaning and sanitation.', unit: 'month' },
+      { name: 'Vehicle maintenance and fuel', category: 'Transport', kind: 'SERVICE', description: 'Fleet servicing, repairs and fuel.', unit: 'month' },
+      { name: 'Professional consultancy', category: 'Professional services', kind: 'SERVICE', description: 'Technical or advisory consultancy.', unit: 'day' },
+    ],
+    templates: [
+      { name: 'Procurement requisition', description: 'Capture a requirement for internal approval before sourcing.', workflow: 'PROCUREMENT_REQUISITION', lineItems: [{ description: 'Stationery and office consumables', unit: 'lot' }, { description: 'ICT equipment', unit: 'unit' }], defaultNotes: 'All items require approval before an RFQ is issued to suppliers.', defaultTerms: commonTerms },
+      { name: 'Tender response evaluation', description: 'Compare supplier responses against a published requirement.', workflow: 'TENDER_EVALUATION', lineItems: [{ description: 'Professional consultancy', unit: 'day' }, { description: 'ICT equipment', unit: 'unit' }], defaultNotes: 'Award is subject to budget availability and approval sign-off.', defaultTerms: commonTerms },
+    ],
+  },
+  ngo: {
+    services: [
+      { name: 'Programme supplies', category: 'Programme delivery', kind: 'PRODUCT', description: 'Consumables and materials for programme delivery.', unit: 'lot' },
+      { name: 'Field transport and logistics', category: 'Logistics', kind: 'SERVICE', description: 'Vehicle hire, fuel and field logistics.', unit: 'month' },
+      { name: 'Training and workshops', category: 'Capacity building', kind: 'SERVICE', description: 'Facilitated training sessions and venues.', unit: 'session' },
+      { name: 'Monitoring and evaluation', category: 'Professional services', kind: 'SERVICE', description: 'Independent M&E support.', unit: 'assignment' },
+      { name: 'Visibility and communications', category: 'Communications', kind: 'SERVICE', description: 'Printing, branding and outreach materials.', unit: 'campaign' },
+    ],
+    templates: [
+      { name: 'Programme procurement requisition', description: 'Requisition donor-funded programme purchases.', workflow: 'PROCUREMENT_REQUISITION', lineItems: [{ description: 'Programme supplies', unit: 'lot' }, { description: 'Field transport and logistics', unit: 'month' }], defaultNotes: 'Purchases must be charged to an approved budget line.', defaultTerms: commonTerms },
+      { name: 'Service engagement', description: 'Engage a consultant or service provider.', workflow: 'SERVICE_ENGAGEMENT', lineItems: [{ description: 'Monitoring and evaluation', unit: 'assignment' }, { description: 'Training and workshops', unit: 'session' }], defaultNotes: 'Deliverables follow the terms of reference attached to this request.', defaultTerms: commonTerms },
+    ],
+  },
+  university: {
+    services: [
+      { name: 'Laboratory consumables', category: 'Laboratory', kind: 'PRODUCT', description: 'Reagents, glassware and lab consumables.', unit: 'lot' },
+      { name: 'Library books and journals', category: 'Library', kind: 'PRODUCT', description: 'Textbooks, journals and e-resources.', unit: 'item' },
+      { name: 'IT and teaching equipment', category: 'ICT & equipment', kind: 'PRODUCT', description: 'Computers, projectors and lab equipment.', unit: 'unit' },
+      { name: 'Research services', category: 'Research', kind: 'SERVICE', description: 'Fieldwork, analysis and research support.', unit: 'project' },
+      { name: 'Campus maintenance', category: 'Facilities', kind: 'SERVICE', description: 'Repairs and grounds maintenance.', unit: 'month' },
+    ],
+    templates: [
+      { name: 'Departmental requisition', description: 'Request supplies for a department or faculty.', workflow: 'PROCUREMENT_REQUISITION', lineItems: [{ description: 'Laboratory consumables', unit: 'lot' }, { description: 'Library books and journals', unit: 'item' }], defaultNotes: 'Requisitions are charged to the department budget line.', defaultTerms: commonTerms },
+      { name: 'Research procurement', description: 'Procure equipment and services for a research project.', workflow: 'PROJECT_SCOPE', lineItems: [{ description: 'IT and teaching equipment', unit: 'unit' }, { description: 'Research services', unit: 'project' }], defaultNotes: 'Spending must be within the approved grant allocation.', defaultTerms: commonTerms },
+    ],
+  },
+  school: {
+    services: [
+      { name: 'Books and learning materials', category: 'Learning materials', kind: 'PRODUCT', description: 'Textbooks, exercise books and teaching aids.', unit: 'item' },
+      { name: 'Stationery and exam supplies', category: 'Stationery', kind: 'PRODUCT', description: 'Paper, printing and examination consumables.', unit: 'lot' },
+      { name: 'Furniture and fittings', category: 'Furniture', kind: 'PRODUCT', description: 'Desks, chairs and classroom furniture.', unit: 'unit' },
+      { name: 'Catering and food supplies', category: 'Catering', kind: 'PRODUCT', description: 'Food and catering supplies.', unit: 'term' },
+      { name: 'Grounds and maintenance', category: 'Facilities', kind: 'SERVICE', description: 'Repairs, cleaning and grounds work.', unit: 'month' },
+    ],
+    templates: [
+      { name: 'School requisition', description: 'Request term supplies for a school.', workflow: 'PROCUREMENT_REQUISITION', lineItems: [{ description: 'Books and learning materials', unit: 'item' }, { description: 'Stationery and exam supplies', unit: 'lot' }], defaultNotes: 'Requests are consolidated per term before sourcing.', defaultTerms: commonTerms },
+      { name: 'Facilities request', description: 'Request repairs or maintenance work.', workflow: 'SERVICE_ENGAGEMENT', lineItems: [{ description: 'Grounds and maintenance', unit: 'month' }, { description: 'Furniture and fittings', unit: 'unit' }], defaultNotes: 'Work is scheduled subject to budget availability.', defaultTerms: commonTerms },
+    ],
+  },
+  hospital: {
+    services: [
+      { name: 'Pharmaceuticals and drugs', category: 'Pharmacy', kind: 'PRODUCT', description: 'Licensed medicines and pharmaceutical stock.', unit: 'lot' },
+      { name: 'Medical consumables', category: 'Medical supplies', kind: 'PRODUCT', description: 'Gloves, syringes, dressings and disposables.', unit: 'lot' },
+      { name: 'Laboratory reagents', category: 'Laboratory', kind: 'PRODUCT', description: 'Diagnostic reagents and lab consumables.', unit: 'lot' },
+      { name: 'Medical equipment maintenance', category: 'Biomedical', kind: 'SERVICE', description: 'Servicing and repair of medical devices.', unit: 'visit' },
+      { name: 'Waste management', category: 'Facilities', kind: 'SERVICE', description: 'Clinical waste collection and disposal.', unit: 'month' },
+    ],
+    templates: [
+      { name: 'Clinical requisition', description: 'Request medicines and consumables for a department.', workflow: 'PROCUREMENT_REQUISITION', lineItems: [{ description: 'Pharmaceuticals and drugs', unit: 'lot' }, { description: 'Medical consumables', unit: 'lot' }], defaultNotes: 'Requests require clinical and budget approval before sourcing.', defaultTerms: commonTerms },
+      { name: 'Equipment service request', description: 'Request servicing or repair of medical equipment.', workflow: 'SERVICE_ENGAGEMENT', lineItems: [{ description: 'Medical equipment maintenance', unit: 'visit' }, { description: 'Laboratory reagents', unit: 'lot' }], defaultNotes: 'Service is scheduled with the approved biomedical vendor.', defaultTerms: commonTerms },
     ],
   },
 }
