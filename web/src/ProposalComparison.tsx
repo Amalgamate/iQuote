@@ -12,6 +12,7 @@ type AwardedSupplier = {
 type AwardResult = {
   awarded: AwardedSupplier[]
 }
+type PurchaseOrderSummary = { id: string; poNumber: string }
 
 type ProposalRevision = {
   revisionNumber: number
@@ -34,15 +35,18 @@ type Props = {
   rfqId: string
   rfq: { id: string; status: string }
   onAwarded: (rfq: { id: string; status: string }) => void
+  onOpenPurchaseOrders: () => void
 }
 
-export default function ProposalComparison({ rfqId, rfq, onAwarded }: Props) {
+export default function ProposalComparison({ rfqId, rfq, onAwarded, onOpenPurchaseOrders }: Props) {
   const [proposals, setProposals] = useState<Proposal[]>([])
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [awarding, setAwarding] = useState(false)
   const [awardResult, setAwardResult] = useState<AwardResult | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
+  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrderSummary[]>([])
+  const [poBusy, setPoBusy] = useState(false)
 
   const loadProposals = useCallback(async () => {
     setLoading(true)
@@ -62,6 +66,16 @@ export default function ProposalComparison({ rfqId, rfq, onAwarded }: Props) {
   useEffect(() => {
     void loadProposals()
   }, [loadProposals])
+
+  const loadPurchaseOrders = useCallback(async () => {
+    if (rfq.status !== 'AWARDED') return
+    try {
+      const result = await apiRequest<{ purchaseOrders: PurchaseOrderSummary[] }>(`/api/marketplace/rfqs/${encodeURIComponent(rfqId)}/purchase-orders`)
+      setPurchaseOrders(result.purchaseOrders)
+    } catch { setPurchaseOrders([]) }
+  }, [rfq.id, rfq.status, rfqId])
+
+  useEffect(() => { void loadPurchaseOrders() }, [loadPurchaseOrders])
 
   const canInteract = rfq.status === 'OPEN' || rfq.status === 'CLOSED'
 
@@ -85,11 +99,22 @@ export default function ProposalComparison({ rfqId, rfq, onAwarded }: Props) {
       )
       setAwardResult({ awarded: response.awarded })
       onAwarded({ id: rfqId, status: 'AWARDED' })
+      const existing = await apiRequest<{ purchaseOrders: PurchaseOrderSummary[] }>(`/api/marketplace/rfqs/${encodeURIComponent(rfqId)}/purchase-orders`)
+      setPurchaseOrders(existing.purchaseOrders)
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Could not award proposals.')
     } finally {
       setAwarding(false)
     }
+  }
+
+  const generatePurchaseOrders = async () => {
+    setPoBusy(true); setError('')
+    try {
+      const result = await apiRequest<{ purchaseOrders: PurchaseOrderSummary[] }>(`/api/marketplace/rfqs/${encodeURIComponent(rfqId)}/purchase-orders`, { method: 'POST' })
+      setPurchaseOrders(result.purchaseOrders)
+    } catch (requestError) { setError(requestError instanceof Error ? requestError.message : 'Could not generate purchase orders.') }
+    finally { setPoBusy(false) }
   }
 
   return (
@@ -138,6 +163,7 @@ export default function ProposalComparison({ rfqId, rfq, onAwarded }: Props) {
           </div>
         </div>
       )}
+      {(awardResult || rfq.status === 'AWARDED') && <div className="proposal-po-actions">{purchaseOrders.length ? <><span>Purchase orders created: {purchaseOrders.map((order) => order.poNumber).join(', ')}</span><button type="button" className="button button-secondary" onClick={onOpenPurchaseOrders}>Open Purchase Orders</button></> : <button type="button" className="button button-primary" disabled={poBusy} onClick={() => void generatePurchaseOrders()}>{poBusy ? 'Generating…' : 'Generate purchase orders'}</button>}</div>}
       {loading ? (
         <div className="rfq-match-skeleton" aria-label="Loading proposals"><span /><span /><span /></div>
       ) : proposals.length ? (

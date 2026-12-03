@@ -25,6 +25,8 @@ import BookshopEnquiriesPanel, { type BookshopEnquiry } from './BookshopEnquirie
 import CatalogueQrPanel from './CatalogueQrPanel'
 import DataTransferPanel from './DataTransferPanel'
 import WorkspaceAssistant, { type DraftProposal } from './WorkspaceAssistant'
+import ContactsModule from './ContactsModule'
+import InboxModule from './InboxModule'
 import './Workspace.css'
 import googlePlayBadge from './assets/google-play-badge.svg'
 
@@ -60,6 +62,8 @@ type Business = {
   phone: string | null
   country: string | null
   businessType: string | null
+  institutionType?: string | null
+  modules?: string[]
   currency: string
   defaultTaxRate: number | string | null
   quotePrefix: string | null
@@ -111,7 +115,7 @@ type AiDraftResponse = {
   questions: string[]
   warnings: string[]
 }
-type Page = 'dashboard' | 'quotes' | 'customers' | 'services' | 'jobs' | 'invoices' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation' | 'suppliers' | 'marketplace' | 'procurement' | 'price-lists' | 'restocking'
+type Page = 'dashboard' | 'quotes' | 'customers' | 'contacts' | 'inbox' | 'services' | 'jobs' | 'invoices' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation' | 'suppliers' | 'marketplace' | 'procurement' | 'price-lists' | 'restocking'
 type ChartRange = '7D' | '30D' | '90D' | '1Y'
 type CustomerForm = { id: string; name: string; phone: string; email: string }
 type EmailSettings = { provider: 'PLATFORM' | 'CUSTOM'; senderName: string; senderEmail: string; customDomain: string; domainStatus: string; domainRecords: unknown[] | null; apiKeySet: boolean; encryptionReady: boolean; platformSenderAvailable: boolean }
@@ -515,6 +519,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const [catalogueKindFilter, setCatalogueKindFilter] = useState<'ALL' | 'PRODUCT' | 'SERVICE'>('ALL')
   const [documentDesignDirty, setDocumentDesignDirty] = useState(false)
   const [business, setBusiness] = useState<Business | null>(null)
+  const modules = business?.modules ?? ['dashboard', 'quotes', 'customers', 'contacts', 'inbox', 'services', 'jobs', 'invoices', 'reports', 'team', 'settings', 'marketplace', 'suppliers', 'restocking']
   const growthFeaturesEnabled = business?.subscription?.plan === 'GROWTH' || business?.subscription?.plan === 'TEAM' || business?.subscription?.status === 'TRIALING'
   const [marketplaceProfile, setMarketplaceProfile] = useState<MarketplaceProfile | null>(null)
   const [marketplaceLoading, setMarketplaceLoading] = useState(false)
@@ -663,12 +668,12 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
   const loadWorkspace = async () => {
     const [businessResponse, serviceResponse, templateResponse] = await Promise.all([
-      apiRequest<{ organisation: Business | null; documentDesign?: { design?: { email?: { attachPdf?: boolean } } } | null }>('/api/business/me'),
+      apiRequest<{ organisation: Business | null; documentDesign?: { design?: { email?: { attachPdf?: boolean } } } | null; institutionType?: string | null; modules?: string[] }>('/api/business/me'),
       apiRequest<{ items: ServiceItem[] }>('/api/service-items'),
       apiRequest<{ templates: QuoteTemplate[] }>('/api/quote-templates'),
     ])
     if (!businessResponse.organisation) throw new Error('Your business profile is missing. Sign out and complete setup again.')
-    const loadedBusiness = { ...businessResponse.organisation, documentDesign: businessResponse.documentDesign }
+    const loadedBusiness = { ...businessResponse.organisation, documentDesign: businessResponse.documentDesign, ...(businessResponse.institutionType !== undefined ? { institutionType: businessResponse.institutionType } : {}), ...(businessResponse.modules ? { modules: businessResponse.modules } : {}) }
     setBusiness(loadedBusiness)
     setBusinessForm({ ...emptyBusiness, ...loadedBusiness })
     setServiceItems(serviceResponse.items)
@@ -1645,6 +1650,17 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     setQuoteStatusFilter('ALL')
     setIncludeArchived(false)
   }
+  useEffect(() => {
+    if (business && page === 'procurement' && !modules.includes('procurement')) setPage('dashboard')
+  }, [business, page])
+  useEffect(() => {
+    const navigate = (event: Event) => {
+      const destination = (event as CustomEvent<Page>).detail
+      if (destination) changePage(destination)
+    }
+    window.addEventListener('iquote:navigate', navigate)
+    return () => window.removeEventListener('iquote:navigate', navigate)
+  }, [page, documentDesignDirty])
   const changeCatalogueView = (view: 'ALL' | 'PRODUCT' | 'SERVICE' | 'price-lists') => {
     if (view === 'price-lists') {
       changePage('price-lists')
@@ -1657,7 +1673,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     changePage('quotes')
     setQuoteStatusFilter('APPROVED')
   }
-  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'customers' ? 'Customers' : page === 'services' || page === 'price-lists' ? 'Catalogue & pricing' : page === 'jobs' ? 'Jobs' : page === 'invoices' ? 'Finance' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'marketplace' ? 'Marketplace' : page === 'procurement' ? 'Procurement' : page === 'restocking' ? 'Restocking' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
+  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'customers' ? 'Customers' : page === 'contacts' ? 'Contacts' : page === 'inbox' ? 'Inbox' : page === 'services' || page === 'price-lists' ? 'Catalogue & pricing' : page === 'jobs' ? 'Jobs' : page === 'invoices' ? 'Finance' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'marketplace' ? 'Marketplace' : page === 'procurement' ? 'Procurement' : page === 'restocking' ? 'Restocking' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
 
   if (loading) return <main className="workspace-loading">Loading your workspace…</main>
 
@@ -1668,35 +1684,26 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
           <span className="brand-mark">iQ</span><span className="brand-word">i<span className="brand-q">Q</span>uote<span className="brand-period">.</span></span>
         </a>
         <nav className="app-navigation" aria-label="Workspace navigation">
-          <div className="sidebar-nav-group">
-            <span className="sidebar-section-label">Workspace</span>
-            <button type="button" className={'app-nav-item ' + (page === 'dashboard' ? 'active' : '')} onClick={() => changePage('dashboard')}><span className="nav-icon nav-glyph" aria-hidden="true">▦</span><span>Overview</span></button>
-            <button type="button" className={'app-nav-item ' + (page === 'quotes' ? 'active' : '')} onClick={() => changePage('quotes')}><span className="nav-icon nav-glyph" aria-hidden="true">▤</span><span>Quotes</span>{quotes.length > 0 && <small>{quotes.length}</small>}</button>
-            <button type="button" className={'app-nav-item ' + (page === 'customers' ? 'active' : '')} onClick={() => changePage('customers')}><span className="nav-icon nav-glyph" aria-hidden="true">♙</span><span>Customers</span></button>
-            <button type="button" className={'app-nav-item ' + (page === 'services' || page === 'price-lists' ? 'active' : '')} onClick={() => changeCatalogueView(catalogueKindFilter)}><span className="nav-icon nav-glyph" aria-hidden="true">◇</span><span>Catalogue & pricing</span></button>
-            <button type="button" className={'app-nav-item ' + (page === 'suppliers' ? 'active' : '')} onClick={() => changePage('suppliers')}><span className="nav-icon nav-glyph" aria-hidden="true">⊞</span><span>Suppliers</span></button>
-            <button type="button" className={'app-nav-item ' + (page === 'procurement' ? 'active' : '')} onClick={() => changePage('procurement')}><span className="nav-icon nav-glyph" aria-hidden="true">▧</span><span>Procurement</span></button>
-            {growthFeaturesEnabled && <button type="button" className={'app-nav-item ' + (page === 'restocking' ? 'active' : '')} onClick={() => changePage('restocking')}><span className="nav-icon nav-glyph" aria-hidden="true">↻</span><span>Restocking</span></button>}
-          </div>
-          <div className="sidebar-nav-group">
-            <span className="sidebar-section-label">Find work</span>
-            <button type="button" className={'app-nav-item ' + (page === 'marketplace' ? 'active' : '')} onClick={() => changePage('marketplace')}><span className="nav-icon nav-glyph" aria-hidden="true">◎</span><span>Marketplace</span></button>
-            <button type="button" className="app-nav-item nav-item-upcoming" aria-disabled="true"><span className="nav-icon nav-glyph" aria-hidden="true">↗</span><span>Proposals</span></button>
-          </div>
-          <div className="sidebar-nav-group">
-            <span className="sidebar-section-label">Deliver work</span>
-            <button type="button" className={'app-nav-item ' + (page === 'jobs' ? 'active' : '')} onClick={() => changePage('jobs')}><span className="nav-icon nav-glyph" aria-hidden="true">▣</span><span>Jobs</span></button>
-          </div>
-          <div className="sidebar-nav-group">
-            <span className="sidebar-section-label">Money &amp; insights</span>
-            <button type="button" className={'app-nav-item ' + (page === 'invoices' ? 'active' : '')} onClick={() => changePage('invoices')}><span className="nav-icon nav-glyph" aria-hidden="true">＄</span><span>Finance</span></button>
-            <button type="button" className={'app-nav-item ' + (page === 'reports' ? 'active' : '')} onClick={() => changePage('reports')}><span className="nav-icon nav-glyph" aria-hidden="true">▥</span><span>Reports</span></button>
-          </div>
-          <div className="sidebar-nav-group sidebar-nav-account">
-            <span className="sidebar-section-label">Account</span>
-            <button type="button" className={'app-nav-item ' + (page === 'team' ? 'active' : '')} onClick={() => changePage('team')}><span className="nav-icon nav-glyph" aria-hidden="true">♟</span><span>Team</span></button>
-            <button type="button" className={'app-nav-item ' + (page === 'settings' ? 'active' : '')} onClick={() => changePage('settings')}><span className="nav-icon nav-glyph" aria-hidden="true">⚙</span><span>Settings</span></button>
-          </div>
+          {([
+            { title: 'Workspace', items: [
+              { key: 'dashboard', label: 'Overview', glyph: '▦' }, { key: 'quotes', label: 'Quotes', glyph: '▤' },
+              { key: 'customers', label: 'Customers', glyph: '♙' }, { key: 'contacts', label: 'Contacts', glyph: '♙' }, { key: 'inbox', label: 'Inbox', glyph: '✉' },
+              { key: 'services', label: 'Catalogue & pricing', glyph: '◇' },
+              { key: 'procurement', label: 'Procurement', glyph: '▧', module: 'procurement' },
+              { key: 'suppliers', label: 'Suppliers', glyph: '⊞', module: 'suppliers' },
+              { key: 'restocking', label: 'Restocking', glyph: '↻', module: 'restocking' },
+            ] },
+            { title: 'Find work', items: [{ key: 'marketplace', label: 'Marketplace', glyph: '◎', module: 'marketplace' }] },
+            { title: 'Deliver work', items: [{ key: 'jobs', label: 'Jobs', glyph: '▣' }] },
+            { title: 'Money & insights', items: [{ key: 'invoices', label: 'Finance', glyph: '＄' }, { key: 'reports', label: 'Reports', glyph: '▥' }] },
+            { title: 'Account', items: [{ key: 'team', label: 'Team', glyph: '♟' }, { key: 'settings', label: 'Settings', glyph: '⚙' }] },
+          ] as Array<{ title: string; items: Array<{ key: Page; label: string; glyph: string; module?: string }> }>).map((group) => {
+            const visibleItems = group.items.filter((item) => !item.module || modules.includes(item.module))
+            if (group.title === 'Workspace' && !growthFeaturesEnabled) {
+              return <div className="sidebar-nav-group" key={group.title}><span className="sidebar-section-label">{group.title}</span>{visibleItems.filter((item) => item.key !== 'restocking').map((item) => <button key={item.key} type="button" className={`app-nav-item ${page === item.key || (item.key === 'services' && page === 'price-lists') ? 'active' : ''}`} onClick={() => item.key === 'services' ? changeCatalogueView(catalogueKindFilter) : changePage(item.key)}><span className="nav-icon nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span>{item.key === 'quotes' && quotes.length > 0 && <small>{quotes.length}</small>}</button>)}</div>
+            }
+            return <div className={`sidebar-nav-group ${group.title === 'Account' ? 'sidebar-nav-account' : ''}`} key={group.title}><span className="sidebar-section-label">{group.title}</span>{visibleItems.filter((item) => item.key !== 'restocking' || growthFeaturesEnabled).map((item) => <button key={item.key} type="button" className={`app-nav-item ${page === item.key || (item.key === 'services' && page === 'price-lists') ? 'active' : ''}`} onClick={() => item.key === 'services' ? changeCatalogueView(catalogueKindFilter) : changePage(item.key)}><span className="nav-icon nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span>{item.key === 'quotes' && quotes.length > 0 && <small>{quotes.length}</small>}</button>)}</div>
+          })}
           <button type="button" className={`app-nav-item ${page === 'dashboard' ? 'active' : ''}`} onClick={() => changePage('dashboard')}>
             <span className="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></svg></span>
             <span>Dashboard</span>
@@ -1812,7 +1819,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                   )}
                 </div>
                 {marketplaceTab === 'rfqs' && (marketplaceProfile.role === 'BUYER' || marketplaceProfile.role === 'BOTH') && (
-                  <RFQPanel canCreate defaultCurrency={business?.currency ?? 'KES'} />
+                  <RFQPanel canCreate defaultCurrency={business?.currency ?? 'KES'} onOpenPurchaseOrders={() => setMarketplaceTab('purchase-orders')} />
                 )}
                 {marketplaceTab === 'inbox' && (marketplaceProfile.role === 'SUPPLIER' || marketplaceProfile.role === 'BOTH') && <SupplierInbox />}
                 {marketplaceTab === 'purchase-orders' && <PurchaseOrdersPanel role={marketplaceProfile.role} />}
@@ -1839,6 +1846,8 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
           </section>
         )}
 
+        {page === 'contacts' && <ContactsModule user={user} />}
+        {page === 'inbox' && <InboxModule user={user} onOpenQuote={(quoteId) => void openConversation(quoteId)} />}
         {page === 'customers' && (
           <section className="workspace-content">
             <div className="list-toolbar"><div><p className="workspace-eyebrow">Address book</p><h2>Customers</h2></div><div className="catalogue-toolbar-actions"><DataTransferPanel kind="customers" search={search} archived={includeArchived} enabled={user.teamRole === 'OWNER' || user.teamRole === 'ADMIN'} onImported={() => void loadCustomers(customerPage, search, includeArchived)} /><button className="button button-primary" type="button" onClick={() => { setCustomerForm(blankCustomer); setCustomerError(''); setCustomerModal(true) }}>Add customer</button></div></div>
@@ -1952,7 +1961,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
         {page === 'suppliers' && business && <SuppliersPanel business={business} canManageTransfer={user.teamRole === 'OWNER' || user.teamRole === 'ADMIN'} />}
 
-        {page === 'procurement' && <ProcurementPanel user={user} />}
+        {page === 'procurement' && modules.includes('procurement') && business && <ProcurementPanel user={user} currency={business.currency} />}
         {page === 'price-lists' && <><section className="workspace-content catalogue-price-list-header"><div className="list-toolbar"><div><p className="workspace-eyebrow">Catalogue & pricing</p><h2>Price lists</h2><p>Set reusable customer or channel discounts for your quote items.</p></div><label className="catalogue-view-control"><span>Inside this module</span><select className="input-control" value="price-lists" onChange={(event) => changeCatalogueView(event.target.value as 'ALL' | 'PRODUCT' | 'SERVICE' | 'price-lists')}><option value="ALL">All products &amp; services</option><option value="PRODUCT">Products</option><option value="SERVICE">Services</option><option value="price-lists">Price lists</option></select></label></div></section><PriceListsPanel currency={business?.currency ?? 'KES'} enabled={growthFeaturesEnabled} /> </>}
         {page === 'restocking' && <RestockingPanel currency={business?.currency ?? 'KES'} enabled={growthFeaturesEnabled} />}
 

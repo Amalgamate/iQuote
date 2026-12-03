@@ -19,6 +19,7 @@ import { initiateNcbaStkPush, ncbaPlanPrice, ncbaStkConfigured, normalizeKenyanP
 import { initiateMerchantStkPush, NcbaMerchantRequestError, normalizeCustomerPhone, normalizeMerchantCode, queryMerchantStkPush, verifyNotificationHash } from './customer-mpesa.js'
 import { verificationEmailHtml, passwordResetEmailHtml, welcomeEmailHtml, quoteDecisionEmailHtml, quoteDeliveryEmailHtml, invoiceDeliveryEmailHtml, receiptDeliveryEmailHtml, trialLimitEmailHtml, trialEndedEmailHtml, emailSubjects } from './email-templates.js'
 import { entitlementsFor, featureAllowed, featureUnavailableMessage, limitReachedMessage, quotaState, startOfMonthEAT, supplierEntitlementsFor, SUPPLIER_PLAN_PRICES_KES, SUPPLIER_PLAN_NAMES, templateAllowed, trialLimitReachedMessage, PLAN_ENTITLEMENTS, PLAN_FEATURE_CODE, PLAN_LIMIT_CODE, TRIAL_LIMITS, type DocumentTemplateKey, type SupplierPlanName } from './plans.js'
+import { canonicalInstitutionType, INSTITUTION_TYPES, modulesForInstitutionType } from './institution-types.js'
 import { applyPlanLimits, defaultDesignFor, resolveDesign, validateDocumentDesign, TEMPLATE_KEYS, DEFAULT_TEMPLATE, type DocumentDesign } from './document-design.js'
 import { documentFlags } from './feature-flags.js'
 import { MAX_INPUT_CHARS, PROPOSE_QUOTE_TOOL, validateProposal } from './ai-quote.js'
@@ -3041,6 +3042,78 @@ app.get('/api/app', requireAuth, (req, res) => {
   res.json({ ok: true, user })
 })
 
+// ---- Contacts directory ----
+app.get('/api/contacts', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const search = String(req.query.search ?? '').trim()
+  const categoryId = String(req.query.categoryId ?? '').trim()
+  const archived = req.query.archived === 'true'
+  const where: PrismaTypes.ContactWhereInput = { organisationId, ...(archived ? {} : { archivedAt: null }) }
+  if (search) where.OR = [{ name: { contains: search, mode: 'insensitive' } }, { company: { contains: search, mode: 'insensitive' } }, { email: { contains: search, mode: 'insensitive' } }, { phone: { contains: search, mode: 'insensitive' } }]
+  if (categoryId) where.categories = { some: { categoryId } }
+  const [contacts, categories] = await Promise.all([
+    prisma.contact.findMany({ where, orderBy: { updatedAt: 'desc' }, take: 500, include: { customer: { select: { id: true, archivedAt: true } }, supplier: { select: { id: true, archivedAt: true } }, categories: { include: { category: { select: { id: true, name: true, color: true } } } }, _count: { select: { conversations: true } } } }),
+    prisma.contactCategory.findMany({ where: { organisationId }, orderBy: { name: 'asc' } }),
+  ])
+  return res.json({ contacts: contacts.map((contact) => ({ ...contact, roles: [contact.customer && 'CUSTOMER', contact.supplier && 'SUPPLIER'].filter(Boolean), categories: contact.categories.map((entry) => entry.category), conversationCount: contact._count.conversations })), categories })
+})
+app.post('/api/contact-categories', requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const name = String(req.body?.name ?? '').trim()
+  const color = /^#[0-9a-f]{6}$/i.test(String(req.body?.color ?? '')) ? String(req.body.color) : '#21845f'
+  if (!name || name.length > 60) return res.status(400).json({ message: 'Category name is required and must be 60 characters or fewer.' })
+  try { const category = await prisma.contactCategory.create({ data: { organisationId, name, color } }); return res.status(201).json({ category }) }
+  catch (error) { if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return res.status(409).json({ message: 'That contact category already exists.' }); throw error }
+})
+app.post('/api/contacts', requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const name = String(req.body?.name ?? '').trim(), email = String(req.body?.email ?? '').trim().toLowerCase() || null
+  const phone = String(req.body?.phone ?? '').trim() || null, company = String(req.body?.company ?? '').trim() || null
+  const source = String(req.body?.source ?? '').trim() || null, notes = String(req.body?.notes ?? '').trim() || null
+  const categoryIds = Array.isArray(req.body?.categoryIds) ? req.body.categoryIds.map(String) : []
+  if (!name || name.length > 200) return res.status(400).json({ message: 'Contact name is required and must be 200 characters or fewer.' })
+  if (email && !isValidEmail(email)) return res.status(400).json({ message: 'Enter a valid email address.' })
+  const categories = await prisma.contactCategory.findMany({ where: { id: { in: categoryIds }, organisationId }, select: { id: true } })
+  if (categories.length !== new Set(categoryIds).size) return res.status(400).json({ message: 'Choose contact categories from this workspace.' })
+  const contact = await prisma.contact.create({ data: { organisationId, name, email, phone, company, source, notes, categories: { create: categories.map((category) => ({ categoryId: category.id })) } }, include: { categories: { include: { category: true } } } })
+  return res.status(201).json({ contact: { ...contact, categories: contact.categories.map((entry) => entry.category), roles: [] } })
+})
+app.put('/api/contacts/:id', requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const id = String(req.params.id), existing = await prisma.contact.findFirst({ where: { id, organisationId } })
+  if (!existing) return res.status(404).json({ message: 'Contact not found.' })
+  const name = String(req.body?.name ?? '').trim(), email = String(req.body?.email ?? '').trim().toLowerCase() || null
+  if (!name || name.length > 200) return res.status(400).json({ message: 'Contact name is required and must be 200 characters or fewer.' })
+  if (email && !isValidEmail(email)) return res.status(400).json({ message: 'Enter a valid email address.' })
+  const categoryIds: string[] = Array.isArray(req.body?.categoryIds) ? [...new Set((req.body.categoryIds as unknown[]).map((value) => String(value)))] : []
+  const categories = await prisma.contactCategory.findMany({ where: { id: { in: categoryIds }, organisationId }, select: { id: true } })
+  if (categories.length !== categoryIds.length) return res.status(400).json({ message: 'Choose contact categories from this workspace.' })
+  const contact = await prisma.$transaction(async (tx) => {
+    await tx.contactCategoryMembership.deleteMany({ where: { contactId: id } })
+    return tx.contact.update({ where: { id }, data: { name, email, phone: String(req.body?.phone ?? '').trim() || null, company: String(req.body?.company ?? '').trim() || null, source: String(req.body?.source ?? '').trim() || null, notes: String(req.body?.notes ?? '').trim() || null, categories: { create: categories.map((category) => ({ categoryId: category.id })) } }, include: { customer: { select: { id: true } }, supplier: { select: { id: true } }, categories: { include: { category: true } } } })
+  })
+  return res.json({ contact: { ...contact, roles: [contact.customer && 'CUSTOMER', contact.supplier && 'SUPPLIER'].filter(Boolean), categories: contact.categories.map((entry) => entry.category) } })
+})
+app.post('/api/contacts/:id/archive', requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  const result = await prisma.contact.updateMany({ where: { id: String(req.params.id), organisationId: organisationId ?? '__none__' }, data: { archivedAt: new Date() } })
+  return result.count ? res.json({ ok: true }) : res.status(404).json({ message: 'Contact not found.' })
+})
+
 app.get('/api/customers', requireAuth, async (req, res) => {
   const user = (req as Request & { user?: { id: string; name: string; email: string } }).user
   if (!user) {
@@ -4534,6 +4607,104 @@ app.get('/api/payments/:paymentId/receipt.pdf', requireAuth, async (req, res) =>
   catch (error) { return res.status(503).json({ message: error instanceof Error ? error.message : 'Could not render this receipt.' }) }
 })
 
+async function ensureQuoteInbox(organisationId: string) {
+  const rows = await prisma.quoteMessage.findMany({ where: { organisationId }, orderBy: { createdAt: 'asc' }, take: 2000, include: { quote: { select: { id: true, documentNumber: true, status: true, customerId: true, customer: { select: { name: true, contactId: true } } } } } })
+  const groups = new Map<string, typeof rows>()
+  for (const row of rows) groups.set(row.quoteId, [...(groups.get(row.quoteId) ?? []), row])
+  for (const [quoteId, messages] of groups) {
+    const first = messages[0]
+    if (!first) continue
+    const conversation = await prisma.inboxConversation.upsert({ where: { organisationId_channel_externalKey: { organisationId, channel: 'QUOTE', externalKey: quoteId } }, create: { organisationId, channel: 'QUOTE', externalKey: quoteId, quoteId, subject: first.quote.documentNumber, contactId: first.quote.customer.contactId, lastMessageAt: messages[messages.length - 1]?.createdAt ?? first.createdAt }, update: { lastMessageAt: messages[messages.length - 1]?.createdAt ?? first.createdAt } })
+    const existing = await prisma.inboxMessage.findMany({ where: { conversationId: conversation.id, externalId: { in: messages.map((message) => message.id) } }, select: { externalId: true } })
+    const known = new Set(existing.map((message) => message.externalId))
+    const fresh = messages.filter((message) => !known.has(message.id))
+    if (fresh.length) {
+      await prisma.inboxMessage.createMany({ data: fresh.map((message) => ({ conversationId: conversation.id, externalId: message.id, direction: message.authorType === 'CUSTOMER' ? 'INBOUND' : 'OUTBOUND', authorName: message.authorName, content: message.content, createdAt: message.createdAt, deliveryStatus: 'SENT' })), skipDuplicates: true })
+      const unread = fresh.filter((message) => message.authorType === 'CUSTOMER').length
+      if (unread) await prisma.inboxConversation.update({ where: { id: conversation.id }, data: { unreadCount: { increment: unread } } })
+    }
+  }
+}
+async function ensureWhatsAppInbox(organisationId: string) {
+  const threads = await prisma.whatsAppAssistantThread.findMany({ where: { organisationId }, orderBy: { updatedAt: 'desc' }, take: 500 })
+  for (const thread of threads) {
+    const contact = await prisma.contact.findFirst({ where: { organisationId, phone: thread.phone, archivedAt: null }, select: { id: true } })
+    const conversation = await prisma.inboxConversation.upsert({ where: { organisationId_channel_externalKey: { organisationId, channel: 'WHATSAPP', externalKey: thread.phone } }, create: { organisationId, channel: 'WHATSAPP', externalKey: thread.phone, subject: thread.phone, contactId: contact?.id ?? null, lastMessageAt: thread.updatedAt }, update: { lastMessageAt: thread.updatedAt, ...(contact ? { contactId: contact.id } : {}) } })
+    const history = Array.isArray(thread.messages) ? thread.messages.filter((entry: unknown): entry is { role: string; content: string } => Boolean(entry && typeof entry === 'object' && ['user', 'assistant'].includes(String((entry as { role?: unknown }).role)) && typeof (entry as { content?: unknown }).content === 'string')) : []
+    for (const [index, entry] of history.entries()) {
+      const externalId = `history-${createHash('sha1').update(`${index}:${entry.role}:${entry.content}`).digest('hex').slice(0, 20)}`
+      await prisma.inboxMessage.upsert({ where: { conversationId_externalId: { conversationId: conversation.id, externalId } }, create: { conversationId: conversation.id, externalId, direction: entry.role === 'user' ? 'INBOUND' : 'OUTBOUND', authorName: entry.role === 'user' ? contact ? 'Customer' : thread.phone : 'iQuote assistant', content: entry.content, createdAt: thread.updatedAt }, update: {} })
+    }
+  }
+}
+app.get('/api/inbox', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  await Promise.all([ensureQuoteInbox(organisationId), ensureWhatsAppInbox(organisationId)])
+  const channel = String(req.query.channel ?? 'ALL').toUpperCase()
+  const status = String(req.query.status ?? 'OPEN').toUpperCase()
+  const search = String(req.query.search ?? '').trim()
+  const conversations = await prisma.inboxConversation.findMany({ where: { organisationId, ...(channel !== 'ALL' ? { channel } : {}), ...(status !== 'ALL' ? { status } : {}), ...(search ? { OR: [{ subject: { contains: search, mode: 'insensitive' as const } }, { contact: { name: { contains: search, mode: 'insensitive' as const } } }, { contact: { phone: { contains: search, mode: 'insensitive' as const } } }] } : {}) }, include: { contact: { select: { id: true, name: true, company: true, phone: true, email: true } }, messages: { orderBy: { createdAt: 'desc' }, take: 1 } }, orderBy: { lastMessageAt: 'desc' }, take: 200 })
+  const counts = await prisma.inboxConversation.groupBy({ by: ['channel'], where: { organisationId, status: 'OPEN' }, _count: { _all: true }, _sum: { unreadCount: true } })
+  const members = await prisma.user.findMany({ where: { activeOrganisationId: organisationId }, orderBy: { name: 'asc' }, select: { id: true, name: true } })
+  const whatsapp = await prisma.whatsAppConnection.findUnique({ where: { organisationId }, select: { status: true, assistantEnabled: true, phoneNumber: true } })
+  return res.json({ conversations: conversations.map((conversation) => ({ ...conversation, latestMessage: conversation.messages[0] ?? null, messages: undefined })), counts: counts.map((row) => ({ channel: row.channel, total: row._count._all, unread: row._sum.unreadCount ?? 0 })), members, channels: { QUOTE: 'CONNECTED', WHATSAPP: whatsapp?.status ?? 'DISCONNECTED', FACEBOOK: 'NOT_CONNECTED', INSTAGRAM: 'NOT_CONNECTED' }, whatsappAssistantEnabled: Boolean(whatsapp?.assistantEnabled) })
+})
+app.get('/api/inbox/:id/messages', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  const conversation = await prisma.inboxConversation.findFirst({ where: { id: String(req.params.id), organisationId: organisationId ?? '__none__' }, select: { id: true } })
+  if (!conversation) return res.status(404).json({ message: 'Conversation not found.' })
+  await prisma.inboxConversation.update({ where: { id: conversation.id }, data: { unreadCount: 0 } })
+  return res.json({ messages: await prisma.inboxMessage.findMany({ where: { conversationId: conversation.id }, orderBy: { createdAt: 'asc' }, take: 500 }) })
+})
+app.post('/api/inbox/:id/reply', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  const conversation = await prisma.inboxConversation.findFirst({ where: { id: String(req.params.id), organisationId: organisationId ?? '__none__' } })
+  if (!conversation) return res.status(404).json({ message: 'Conversation not found.' })
+  const content = String(req.body?.content ?? '').trim()
+  if (!content || content.length > 4000) return res.status(400).json({ message: 'Write a reply up to 4,000 characters.' })
+  if (conversation.status === 'CLOSED') return res.status(409).json({ message: 'Reopen this conversation before replying.' })
+  if (conversation.channel === 'QUOTE' && conversation.quoteId) {
+    const quote = await prisma.quote.findFirst({ where: { id: conversation.quoteId, organisationId: organisationId ?? '__none__' }, include: { owner: { select: { name: true } } } })
+    if (!quote || quote.status === 'DRAFT') return res.status(409).json({ message: 'This quote conversation is unavailable.' })
+    if (quote.status === 'EXPIRED') return res.status(409).json({ message: 'This quote has expired; messaging is closed.' })
+    const message = await prisma.quoteMessage.create({ data: { quoteId: quote.id, organisationId: quote.organisationId, authorUserId: user.id, authorType: 'BUSINESS', authorName: user.name, content } })
+    await prisma.inboxMessage.create({ data: { conversationId: conversation.id, externalId: message.id, direction: 'OUTBOUND', authorName: user.name, content, deliveryStatus: 'SENT', createdAt: message.createdAt } })
+    await prisma.inboxConversation.update({ where: { id: conversation.id }, data: { lastMessageAt: message.createdAt } })
+    return res.status(201).json({ message })
+  }
+  if (conversation.channel === 'WHATSAPP') {
+    try {
+      const providerId = await whatsapp.send(organisationId!, conversation.externalKey, content)
+      const message = await prisma.inboxMessage.create({ data: { conversationId: conversation.id, externalId: providerId, direction: 'OUTBOUND', authorName: user.name, content, deliveryStatus: 'SENT' } })
+      await prisma.inboxConversation.update({ where: { id: conversation.id }, data: { lastMessageAt: message.createdAt } })
+      const thread = await prisma.whatsAppAssistantThread.findUnique({ where: { organisationId_phone: { organisationId: organisationId!, phone: conversation.externalKey } }, select: { messages: true } })
+      const history = Array.isArray(thread?.messages) ? thread.messages : []
+      await prisma.whatsAppAssistantThread.upsert({ where: { organisationId_phone: { organisationId: organisationId!, phone: conversation.externalKey } }, create: { organisationId: organisationId!, phone: conversation.externalKey, messages: [...history, { role: 'assistant', content }].slice(-12) }, update: { messages: [...history, { role: 'assistant', content }].slice(-12) } })
+      return res.status(201).json({ message })
+    } catch (sendError) { return res.status(409).json({ message: sendError instanceof Error ? sendError.message : 'Could not send WhatsApp message.' }) }
+  }
+  return res.status(400).json({ message: 'This channel does not support replies yet.' })
+})
+app.patch('/api/inbox/:id', requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  const conversation = await prisma.inboxConversation.findFirst({ where: { id: String(req.params.id), organisationId: organisationId ?? '__none__' } })
+  if (!conversation) return res.status(404).json({ message: 'Conversation not found.' })
+  const status = req.body?.status === undefined ? conversation.status : String(req.body.status).toUpperCase()
+  const assignedToId = req.body?.assignedToId === undefined ? conversation.assignedToId : req.body.assignedToId ? String(req.body.assignedToId) : null
+  if (!['OPEN', 'CLOSED', 'SNOOZED'].includes(status)) return res.status(400).json({ message: 'Choose open, closed, or snoozed.' })
+  if (assignedToId && !await prisma.user.findFirst({ where: { id: assignedToId, activeOrganisationId: organisationId } })) return res.status(400).json({ message: 'Choose a team member in this workspace.' })
+  return res.json({ conversation: await prisma.inboxConversation.update({ where: { id: conversation.id }, data: { status, assignedToId } }) })
+})
+
 app.get('/api/notifications', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
@@ -5435,6 +5606,8 @@ app.get('/api/business/me', requireAuth, async (req, res) => {
       subscription: { select: { plan: true, status: true, trialEndsAt: true, simulated: true } },
     },
   }) : null
+  const institutionProfile = organisationId ? await prisma.institutionProfile.findUnique({ where: { organisationId }, select: { institutionType: true } }) : null
+  const institutionType = institutionProfile?.institutionType ?? null
 
   // The design is returned read-only so the settings screen and any document preview can render
   // without a second request. Plan limits are applied here, so a downgraded workspace sees the
@@ -5444,7 +5617,7 @@ app.get('/api/business/me', requireAuth, async (req, res) => {
     ? documentDesignPayload(organisation.documentDesign, entitlementsFor(organisation.subscription?.plan, organisation.subscription?.status))
     : null
 
-  res.json({ organisation, documentDesign })
+  res.json({ organisation, documentDesign, institutionType, modules: modulesForInstitutionType(institutionType ?? canonicalInstitutionType(organisation?.businessType)) })
 })
 
 app.post('/api/business/setup', requireAuth, async (req, res) => {
@@ -7098,7 +7271,7 @@ app.post('/api/marketplace/rfqs/:id/close', requireAuth, async (req, res) => {
   const id = String(req.params.id)
   const result = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "RFQ" WHERE "id" = ${id} FOR UPDATE`
-    const existing = await tx.rFQ.findFirst({ where: { id, organisationId }, select: { status: true } })
+    const existing = await tx.rFQ.findFirst({ where: { id, organisationId }, select: { status: true, category: true, requisitions: { select: { id: true, budgetId: true, estimatedAmount: true, budget: { select: { id: true, spentAmount: true } } } } } })
     if (!existing) return { error: { status: 404, message: 'RFQ not found.' } as const }
     if (existing.status !== 'OPEN') return { error: { status: 409, message: 'Only open RFQs can be closed.' } as const }
 
@@ -7108,6 +7281,19 @@ app.post('/api/marketplace/rfqs/:id/close', requireAuth, async (req, res) => {
       data: { status: 'CLOSED' },
     })
     if (!updated.count) return { error: { status: 409, message: 'This RFQ is no longer open.' } as const }
+
+    if (existing.category.toLowerCase() === 'procurement') {
+      for (const requisition of existing.requisitions) {
+        if (!requisition.budgetId || !requisition.budget || !requisition.estimatedAmount) continue
+        const priorRefund = await tx.procurementBudgetTransaction.findFirst({ where: { rfqId: id, requisitionId: requisition.id, type: 'REFUND' }, select: { id: true } })
+        if (priorRefund) continue
+        const amount = Number(requisition.estimatedAmount)
+        const currentBudget = await tx.procurementBudget.findUnique({ where: { id: requisition.budget.id }, select: { spentAmount: true } })
+        if (!currentBudget) continue
+        await tx.procurementBudget.update({ where: { id: requisition.budget.id }, data: { spentAmount: Math.max(0, roundMoney(Number(currentBudget.spentAmount) - amount)), status: 'ACTIVE' } })
+        await tx.procurementBudgetTransaction.create({ data: { budgetId: requisition.budget.id, requisitionId: requisition.id, rfqId: id, type: 'REFUND', amount, description: `Budget refunded for cancelled procurement RFQ ${id}.` } })
+      }
+    }
 
     if (proposalCount === 0) {
       const accepted = await tx.rFQInvitation.findMany({
@@ -7291,6 +7477,17 @@ app.post('/api/marketplace/rfqs/:id/award', requireAuth, async (req, res) => {
 })
 
 // POST /api/marketplace/rfqs/:id/purchase-orders — buyer generates POs from awarded proposals
+app.get('/api/marketplace/rfqs/:id/purchase-orders', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['BUYER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+  const rfqId = String(req.params.id)
+  const rfq = await prisma.rFQ.findFirst({ where: { id: rfqId, organisationId: actor.organisationId }, select: { id: true } })
+  if (!rfq) return res.status(404).json({ message: 'RFQ not found.' })
+  return res.json({ purchaseOrders: await prisma.purchaseOrder.findMany({ where: { rfqId, organisationId: actor.organisationId }, orderBy: { createdAt: 'asc' }, select: { id: true, poNumber: true } }) })
+})
+
 app.post('/api/marketplace/rfqs/:id/purchase-orders', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
@@ -7301,6 +7498,9 @@ app.post('/api/marketplace/rfqs/:id/purchase-orders', requireAuth, async (req, r
   const rfq = await prisma.rFQ.findFirst({ where: { id: rfqId, organisationId: actor.organisationId } })
   if (!rfq) return res.status(404).json({ message: 'RFQ not found.' })
   if (rfq.status !== 'AWARDED') return res.status(409).json({ message: 'Only awarded RFQs can generate purchase orders.' })
+
+  const existingOrders = await prisma.purchaseOrder.findMany({ where: { rfqId, organisationId: actor.organisationId }, orderBy: { createdAt: 'asc' }, select: { id: true, poNumber: true } })
+  if (existingOrders.length) return res.json({ purchaseOrders: existingOrders, alreadyGenerated: true })
 
   const awardedProposals = await prisma.marketplaceProposal.findMany({ where: { rfqId, status: 'AWARDED' } })
   if (awardedProposals.length === 0) return res.status(400).json({ message: 'No awarded proposals found for this RFQ.' })
@@ -11715,6 +11915,7 @@ app.post('/api/institution/profile', requireAuth, async (req, res) => {
   const body = req.body as Record<string, unknown>
   const institutionType = String(body.institutionType ?? '').trim()
   if (!institutionType) return res.status(400).json({ message: 'institutionType is required.' })
+  if (!(INSTITUTION_TYPES as readonly string[]).includes(institutionType)) return res.status(400).json({ message: `institutionType must be one of ${INSTITUTION_TYPES.join(', ')}.` })
   const profile = await prisma.institutionProfile.create({
     data: {
       organisationId,
@@ -11745,7 +11946,11 @@ app.put('/api/institution/profile', requireAuth, async (req, res) => {
   }
   const body = req.body as Record<string, unknown>
   const data: Record<string, unknown> = {}
-  if (body.institutionType !== undefined) data.institutionType = String(body.institutionType).trim()
+  if (body.institutionType !== undefined) {
+    const institutionType = String(body.institutionType).trim()
+    if (!(INSTITUTION_TYPES as readonly string[]).includes(institutionType)) return res.status(400).json({ message: `institutionType must be one of ${INSTITUTION_TYPES.join(', ')}.` })
+    data.institutionType = institutionType
+  }
   if (body.registrationNo !== undefined) data.registrationNo = body.registrationNo ? String(body.registrationNo) : null
   if (body.department !== undefined) data.department = body.department ? String(body.department) : null
   if (body.budgetYear !== undefined) data.budgetYear = body.budgetYear ? Number(body.budgetYear) : null
@@ -11846,6 +12051,10 @@ app.post('/api/institution/requisitions', requireAuth, async (req, res) => {
     if (!budget) return res.status(404).json({ message: 'Budget not found.' })
   }
   const fullUser = await loadUserWithTeamRole(user.id)
+  const institutionOwner = await prisma.organisation.findUnique({ where: { id: organisationId }, select: { ownerId: true, owner: { select: { name: true } } } })
+  const initialApprover = institutionOwner?.ownerId !== user.id
+    ? await prisma.user.findUnique({ where: { id: institutionOwner?.ownerId ?? '' }, select: { id: true, name: true, teamRole: true } })
+    : await prisma.user.findFirst({ where: { activeOrganisationId: organisationId, teamRole: { in: ['ADMIN', 'OWNER'] }, id: { not: user.id } }, select: { id: true, name: true, teamRole: true }, orderBy: { createdAt: 'asc' } })
   const requisition = await prisma.procurementRequisition.create({
     data: {
       institutionId: institution.id,
@@ -11863,9 +12072,9 @@ app.post('/api/institution/requisitions', requireAuth, async (req, res) => {
       approvals: {
         create: {
           level: 1,
-          approverId: user.id,
-          approverName: user.name,
-          approverRole: fullUser?.teamRole ?? 'OWNER',
+          approverId: initialApprover?.id ?? institutionOwner?.ownerId ?? user.id,
+          approverName: initialApprover?.name ?? institutionOwner?.owner?.name ?? user.name,
+          approverRole: initialApprover?.teamRole ?? fullUser?.teamRole ?? 'OWNER',
           status: 'PENDING',
         },
       },
@@ -11905,11 +12114,32 @@ app.post('/api/institution/requisitions/:id/submit', requireAuth, async (req, re
   if (!requisition.title.trim()) return res.status(400).json({ message: 'Requisition must have a title.' })
   const lineItems = Array.isArray(requisition.lineItems) ? requisition.lineItems : []
   if (lineItems.length === 0) return res.status(400).json({ message: 'Requisition must have at least one line item.' })
+  if (requisition.budgetId) {
+    const budget = await prisma.procurementBudget.findFirst({ where: { id: requisition.budgetId, institutionId: institution.id } })
+    if (!budget) return res.status(409).json({ message: 'The linked budget is no longer available.' })
+    const remaining = Number(budget.totalAmount) - Number(budget.spentAmount)
+    if (budget.status === 'EXHAUSTED' || Number(requisition.estimatedAmount ?? 0) > remaining) return res.status(409).json({ message: 'This requisition exceeds the remaining budget. Update the amount or select another budget before submitting.' })
+  }
   const updated = await prisma.procurementRequisition.update({
     where: { id: requisition.id },
     data: { status: 'PENDING_APPROVAL' },
   })
   res.json({ requisition: { ...updated, estimatedAmount: updated.estimatedAmount ? Number(updated.estimatedAmount) : null } })
+})
+
+app.post('/api/institution/requisitions/:id/cancel', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const institution = await prisma.institutionProfile.findUnique({ where: { organisationId } })
+  if (!institution) return res.status(404).json({ message: 'No institution profile found.' })
+  const requisition = await prisma.procurementRequisition.findFirst({ where: { id: String(req.params.id), institutionId: institution.id }, select: { id: true, status: true, budgetId: true } })
+  if (!requisition) return res.status(404).json({ message: 'Requisition not found.' })
+  if (!['DRAFT', 'PENDING_APPROVAL', 'APPROVED'].includes(requisition.status)) return res.status(409).json({ message: 'Only draft, pending, or approved requisitions can be cancelled.' })
+  const updated = await prisma.procurementRequisition.update({ where: { id: requisition.id }, data: { status: 'CANCELLED' } })
+  const needsBudgetRefund = requisition.budgetId && await prisma.procurementBudgetTransaction.findFirst({ where: { requisitionId: requisition.id, type: 'DEBIT' }, select: { id: true } }) ? requisition.budgetId : null
+  return res.json({ requisition: { ...updated, estimatedAmount: updated.estimatedAmount ? Number(updated.estimatedAmount) : null }, needsBudgetRefund })
 })
 
 app.post('/api/institution/requisitions/:id/approve', requireTeamRole('ADMIN', 'OWNER'), async (req, res) => {
@@ -11936,9 +12166,8 @@ app.post('/api/institution/requisitions/:id/approve', requireTeamRole('ADMIN', '
   }
   const pendingApproval = requisition.approvals.find((a) => a.status === 'PENDING')
   if (!pendingApproval) return res.status(409).json({ message: 'No pending approval level found.' })
-  if (pendingApproval.approverId === user.id) {
-    return res.status(403).json({ message: 'You cannot approve your own requisition.' })
-  }
+  const approvalOrganisation = await prisma.organisation.findUnique({ where: { id: organisationId }, select: { ownerId: true } })
+  if (pendingApproval.approverId !== user.id && approvalOrganisation?.ownerId !== user.id) return res.status(403).json({ message: 'This approval is assigned to another approver.' })
   const body = req.body as Record<string, unknown>
   const comments = body.comments ? String(body.comments).trim() : null
   const approver = await loadUserWithTeamRole(user.id)
@@ -11962,8 +12191,7 @@ app.post('/api/institution/requisitions/:id/approve', requireTeamRole('ADMIN', '
   // Finding #1: designate the next level's approver instead of re-using the
   // current approver. Prefer the organisation owner, then any other senior
   // member who is neither the requester nor the current approver.
-  const organisation = await prisma.organisation.findUnique({ where: { id: organisationId }, select: { ownerId: true } })
-  let designated = organisation?.ownerId ?? user.id
+  let designated = approvalOrganisation?.ownerId ?? user.id
   if (designated === requisition.requestedBy || designated === user.id) {
     const alternative = await prisma.user.findFirst({
       where: {
@@ -12032,7 +12260,7 @@ app.post('/api/institution/requisitions/:id/reject', requireTeamRole('ADMIN', 'O
   res.json({ requisition: { ...updated, estimatedAmount: updated.estimatedAmount ? Number(updated.estimatedAmount) : null } })
 })
 
-app.post('/api/institution/requisitions/:id/convert-to-rfq', requireAuth, async (req, res) => {
+app.post('/api/institution/requisitions/:id/convert-to-rfq', requireTeamRole('ADMIN', 'OWNER'), async (req, res) => {
   const user = getRequestUser(req)
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
   const organisationId = await getOrganisationId(user.id)
@@ -12088,6 +12316,7 @@ app.post('/api/institution/requisitions/:id/convert-to-rfq', requireAuth, async 
         where: { id: requisition.budget.id },
         data: { spentAmount: newSpent, ...(isExhausted ? { status: 'EXHAUSTED' } : {}) },
       })
+      await tx.procurementBudgetTransaction.create({ data: { budgetId: requisition.budget.id, requisitionId: requisition.id, rfqId: rfq.id, type: 'DEBIT', amount: Number(requisition.estimatedAmount), description: `Budget reserved for procurement RFQ ${rfq.id}.` } })
       return { rfq, budgetDebited: true }
     }
     return { rfq, budgetDebited: false }

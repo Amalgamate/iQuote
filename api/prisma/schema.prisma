@@ -232,6 +232,9 @@ model Organisation {
   raisedDisputes          MarketplaceDispute[]     @relation("MarketplaceDisputeRaisedBy")
   institutionProfile      InstitutionProfile?
   dataTransferAudits      DataTransferAudit[]
+  contacts                Contact[]
+  contactCategories       ContactCategory[]
+  inboxConversations      InboxConversation[]
 
   @@index([status, archivedAt])
 }
@@ -808,6 +811,8 @@ model Customer {
   archivedAt     DateTime?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
+  contactId      String?      @unique
+  contact        Contact?     @relation(fields: [contactId], references: [id], onDelete: SetNull)
   quotes         Quote[]
   jobs           Job[]
   invoices       Invoice[]
@@ -1362,6 +1367,8 @@ model Supplier {
   archivedAt     DateTime?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
+  contactId      String?      @unique
+  contact        Contact?     @relation(fields: [contactId], references: [id], onDelete: SetNull)
   restockingSchedules RestockingSchedule[]
 
   @@unique([organisationId, name])
@@ -1445,6 +1452,92 @@ model DataTransferAudit {
   createdAt      DateTime     @default(now())
 
   @@index([organisationId, createdAt])
+}
+
+model Contact {
+  id             String                      @id @default(cuid())
+  organisationId String
+  organisation   Organisation                @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  name           String
+  company        String?
+  email          String?
+  phone          String?
+  source         String?
+  notes          String?
+  archivedAt     DateTime?
+  createdAt      DateTime                    @default(now())
+  updatedAt      DateTime                    @updatedAt
+  customer       Customer?
+  supplier       Supplier?
+  categories     ContactCategoryMembership[]
+  conversations  InboxConversation[]
+
+  @@index([organisationId, archivedAt, name])
+  @@index([organisationId, email])
+  @@index([organisationId, phone])
+}
+
+model ContactCategory {
+  id             String                      @id @default(cuid())
+  organisationId String
+  organisation   Organisation                @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  name           String
+  color          String                      @default("#21845f")
+  createdAt      DateTime                    @default(now())
+  updatedAt      DateTime                    @updatedAt
+  contacts       ContactCategoryMembership[]
+
+  @@unique([organisationId, name])
+  @@index([organisationId, name])
+}
+
+model ContactCategoryMembership {
+  contactId  String
+  categoryId String
+  contact    Contact        @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  category   ContactCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  createdAt  DateTime       @default(now())
+
+  @@id([contactId, categoryId])
+  @@index([categoryId])
+}
+
+model InboxConversation {
+  id             String        @id @default(cuid())
+  organisationId String
+  organisation   Organisation  @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  channel        String
+  externalKey    String
+  subject        String?
+  contactId      String?
+  contact        Contact?      @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  quoteId        String?
+  status         String        @default("OPEN")
+  assignedToId   String?
+  unreadCount    Int           @default(0)
+  lastMessageAt  DateTime      @default(now())
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  messages       InboxMessage[]
+
+  @@unique([organisationId, channel, externalKey])
+  @@index([organisationId, status, lastMessageAt])
+  @@index([organisationId, assignedToId, lastMessageAt])
+}
+
+model InboxMessage {
+  id             String           @id @default(cuid())
+  conversationId String
+  conversation   InboxConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  externalId     String?
+  direction      String
+  authorName     String
+  content        String           @db.VarChar(4000)
+  deliveryStatus String           @default("RECEIVED")
+  createdAt      DateTime         @default(now())
+
+  @@unique([conversationId, externalId])
+  @@index([conversationId, createdAt])
 }
 
 model PurchaseOrder {
@@ -1607,8 +1700,25 @@ model ProcurementBudget {
   createdAt     DateTime                 @default(now())
   updatedAt     DateTime                 @updatedAt
   requisitions  ProcurementRequisition[]
+  transactions  ProcurementBudgetTransaction[]
 
   @@index([institutionId, status])
+}
+
+model ProcurementBudgetTransaction {
+  id             String             @id @default(cuid())
+  budgetId       String
+  budget         ProcurementBudget  @relation(fields: [budgetId], references: [id], onDelete: Cascade)
+  requisitionId  String?
+  rfqId          String?
+  type           String
+  amount         Decimal            @db.Decimal(14, 2)
+  description    String
+  createdAt      DateTime           @default(now())
+
+  @@index([budgetId, createdAt])
+  @@index([rfqId, type])
+  @@index([requisitionId, type])
 }
 
 model ProcurementRequisition {

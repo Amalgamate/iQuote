@@ -12,6 +12,9 @@ type Db = {
     findUnique(args: unknown): Promise<any>
     upsert(args: unknown): Promise<any>
   }
+  contact: { findFirst(args: unknown): Promise<any>; create(args: unknown): Promise<any> }
+  inboxConversation: { upsert(args: unknown): Promise<any>; update(args: unknown): Promise<any> }
+  inboxMessage: { findFirst(args: unknown): Promise<any>; create(args: unknown): Promise<any> }
 }
 
 type Cipher = { encrypt(value: string): string; decrypt(value: string): string }
@@ -86,8 +89,6 @@ export function createWhatsAppService(db: Db, cipher: Cipher, onIncomingAssistan
         handledMessageIds.add(externalId)
         if (handledMessageIds.size > 5000) handledMessageIds.clear()
         void (async () => {
-          const connection = await db.whatsAppConnection.findUnique({ where: { organisationId }, select: { assistantEnabled: true } })
-          if (!connection?.assistantEnabled) return
           let content: proto.IMessage | null | undefined = incoming.message
           while (content?.ephemeralMessage?.message || content?.viewOnceMessage?.message || content?.viewOnceMessageV2?.message) {
             content = content.ephemeralMessage?.message ?? content.viewOnceMessage?.message ?? content.viewOnceMessageV2?.message
@@ -122,6 +123,22 @@ export function createWhatsAppService(db: Db, cipher: Cipher, onIncomingAssistan
           const savedHistory = Array.isArray(savedThread?.messages)
             ? savedThread.messages.filter((entry: unknown): entry is AssistantHistoryMessage => Boolean(entry && typeof entry === 'object' && ((entry as AssistantHistoryMessage).role === 'user' || (entry as AssistantHistoryMessage).role === 'assistant') && typeof (entry as AssistantHistoryMessage).content === 'string'))
             : []
+          const contact = await db.contact.findFirst({ where: { organisationId, phone, archivedAt: null }, select: { id: true } })
+            ?? await db.contact.create({ data: { organisationId, name: incoming.pushName || phone, phone, source: 'WHATSAPP' }, select: { id: true } })
+          const previousMessage = await db.inboxMessage.findFirst({ where: { conversation: { organisationId, channel: 'WHATSAPP', externalKey: phone }, externalId }, select: { id: true } })
+          const conversation = await db.inboxConversation.upsert({
+            where: { organisationId_channel_externalKey: { organisationId, channel: 'WHATSAPP', externalKey: phone } },
+            create: { organisationId, channel: 'WHATSAPP', externalKey: phone, subject: incoming.pushName || phone, contactId: contact.id, unreadCount: 1, lastMessageAt: new Date() },
+            update: { contactId: contact.id, ...(previousMessage ? {} : { unreadCount: { increment: 1 } }), lastMessageAt: new Date() },
+          })
+          if (!previousMessage) await db.inboxMessage.create({ data: { conversationId: conversation.id, externalId, direction: 'INBOUND', authorName: incoming.pushName || phone, content: text, deliveryStatus: 'RECEIVED' } }).catch(() => undefined)
+          await db.whatsAppAssistantThread.upsert({
+            where: { organisationId_phone: { organisationId, phone } },
+            create: { organisationId, phone, messages: [{ role: 'user', content: text }] },
+            update: { messages: [...savedHistory, { role: 'user', content: text }].slice(-12) },
+          })
+          const connection = await db.whatsAppConnection.findUnique({ where: { organisationId }, select: { assistantEnabled: true } })
+          if (!connection?.assistantEnabled) return
           const history = savedHistory.length ? savedHistory.slice(-12) : assistantHistories.get(historyKey) ?? []
           const assistantResult = await onIncomingAssistant(organisationId, { id: externalId, phone, displayName: incoming.pushName ?? null, text, attachment }, history)
           const reply = typeof assistantResult === 'string' ? assistantResult : assistantResult?.reply

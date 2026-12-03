@@ -5,9 +5,9 @@ type InstitutionProfile = {
   id: string
   organisationId: string
   institutionType: string
+  budgetYear: number | null
   registrationNo: string | null
   department: string | null
-  budgetYear: number | null
   annualBudget: number | null
   currency: string
   approvalLevels: number
@@ -78,6 +78,7 @@ function statusBadge(status: string) {
     REJECTED: 'status-declined',
     ORDERED: 'status-active',
     ACTIVE: 'status-active',
+    CANCELLED: 'status-draft',
   }
   const cls = map[status] ?? ''
   return <span className={`status-badge ${cls}`}>{status.replace(/_/g, ' ')}</span>
@@ -137,7 +138,11 @@ function ApprovalTimeline({ approvals, approvalLevels }: { approvals: Procuremen
   )
 }
 
-export default function ProcurementPanel({ user }: { user: UserContext }) {
+const institutionTypeOptions = [
+  ['GOVERNMENT', 'Government'], ['NGO', 'NGO'], ['UNIVERSITY', 'University'], ['SCHOOL', 'School'], ['HOSPITAL', 'Hospital'], ['CORPORATE', 'Corporate'],
+] as const
+
+export default function ProcurementPanel({ user, currency }: { user: UserContext; currency: string }) {
   const [tab, setTab] = useState<Tab>('overview')
   const [profile, setProfile] = useState<InstitutionProfile | null>(null)
   const [profileLoading, setProfileLoading] = useState(true)
@@ -148,7 +153,7 @@ export default function ProcurementPanel({ user }: { user: UserContext }) {
   const [budgetsLoading, setBudgetsLoading] = useState(false)
   const [budgetError, setBudgetError] = useState('')
   const [showBudgetForm, setShowBudgetForm] = useState(false)
-  const [budgetForm, setBudgetForm] = useState({ name: '', totalAmount: '', currency: 'KES', periodStart: '', periodEnd: '' })
+  const [budgetForm, setBudgetForm] = useState({ name: '', totalAmount: '', currency, periodStart: '', periodEnd: '' })
   const [budgetSaving, setBudgetSaving] = useState(false)
 
   // Requisitions state
@@ -163,7 +168,7 @@ export default function ProcurementPanel({ user }: { user: UserContext }) {
     budgetId: '',
     department: '',
     estimatedAmount: '',
-    currency: 'KES',
+    currency,
     priority: 'NORMAL',
     requiredBy: '',
     lineItems: '[{"description":"","quantity":1,"unit":"unit"}]',
@@ -181,7 +186,8 @@ export default function ProcurementPanel({ user }: { user: UserContext }) {
     registrationNo: '',
     department: '',
     annualBudget: '',
-    currency: 'KES',
+    budgetYear: '',
+    currency,
     approvalLevels: '2',
   })
   const [settingsSaving, setSettingsSaving] = useState(false)
@@ -206,6 +212,7 @@ export default function ProcurementPanel({ user }: { user: UserContext }) {
         registrationNo: data.profile.registrationNo ?? '',
         department: data.profile.department ?? '',
         annualBudget: data.profile.annualBudget ? String(data.profile.annualBudget) : '',
+        budgetYear: data.profile.budgetYear ? String(data.profile.budgetYear) : '',
         currency: data.profile.currency,
         approvalLevels: String(data.profile.approvalLevels),
       })
@@ -264,6 +271,7 @@ export default function ProcurementPanel({ user }: { user: UserContext }) {
         registrationNo: settingsForm.registrationNo || undefined,
         department: settingsForm.department || undefined,
         annualBudget: settingsForm.annualBudget ? Number(settingsForm.annualBudget) : undefined,
+        budgetYear: settingsForm.budgetYear ? Number(settingsForm.budgetYear) : undefined,
         currency: settingsForm.currency,
         approvalLevels: Number(settingsForm.approvalLevels),
       }
@@ -274,7 +282,13 @@ export default function ProcurementPanel({ user }: { user: UserContext }) {
         const data = await apiRequest<{ profile: InstitutionProfile }>('/api/institution/profile', { method: 'POST', body: JSON.stringify(payload) })
         setProfile(data.profile)
       }
+      const [budgetResponse] = await Promise.all([
+        apiRequest<{ budgets: ProcurementBudget[] }>('/api/institution/budgets').catch(() => ({ budgets: [] })),
+        apiRequest<{ requisitions: ProcurementRequisition[] }>('/api/institution/requisitions').then((result) => setRequisitions(result.requisitions)).catch(() => undefined),
+      ])
+      setBudgets(budgetResponse.budgets)
       setSettingsSaved(true)
+      setTab('overview')
     } catch (error) {
       setSettingsError(error instanceof Error ? error.message : 'Unable to save settings.')
     } finally {
@@ -299,7 +313,7 @@ export default function ProcurementPanel({ user }: { user: UserContext }) {
       })
       setBudgets((current) => [data.budget, ...current])
       setShowBudgetForm(false)
-      setBudgetForm({ name: '', totalAmount: '', currency: 'KES', periodStart: '', periodEnd: '' })
+      setBudgetForm({ name: '', totalAmount: '', currency, periodStart: '', periodEnd: '' })
     } catch (error) {
       setBudgetError(error instanceof Error ? error.message : 'Unable to create budget.')
     } finally {
@@ -337,7 +351,7 @@ export default function ProcurementPanel({ user }: { user: UserContext }) {
       })
       setRequisitions((current) => [data.requisition, ...current])
       setShowReqForm(false)
-      setReqForm({ title: '', description: '', budgetId: '', department: '', estimatedAmount: '', currency: 'KES', priority: 'NORMAL', requiredBy: '', lineItems: '[{"description":"","quantity":1,"unit":"unit"}]' })
+      setReqForm({ title: '', description: '', budgetId: '', department: '', estimatedAmount: '', currency, priority: 'NORMAL', requiredBy: '', lineItems: '[{"description":"","quantity":1,"unit":"unit"}]' })
     } catch (error) {
       setReqError(error instanceof Error ? error.message : 'Unable to create requisition.')
     } finally {
@@ -414,6 +428,17 @@ export default function ProcurementPanel({ user }: { user: UserContext }) {
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Unable to convert requisition to RFQ.')
     }
+  }
+
+  const handleCancelRequisition = async (req: ProcurementRequisition) => {
+    if (!window.confirm(`Cancel "${req.title}"?`)) return
+    setActionError('')
+    try {
+      const result = await apiRequest<{ requisition: ProcurementRequisition; needsBudgetRefund: string | null }>(`/api/institution/requisitions/${req.id}/cancel`, { method: 'POST' })
+      setRequisitions((current) => current.map((item) => item.id === result.requisition.id ? result.requisition : item))
+      setSelectedReq(result.requisition)
+      if (result.needsBudgetRefund) setActionError(`This requisition has a recorded budget debit. Review and refund budget ${result.needsBudgetRefund} manually.`)
+    } catch (error) { setActionError(error instanceof Error ? error.message : 'Unable to cancel requisition.') }
   }
 
   if (profileLoading) {
@@ -694,6 +719,7 @@ export default function ProcurementPanel({ user }: { user: UserContext }) {
                       {selectedReq.status === 'APPROVED' && (
                         <button type="button" className="button button-primary" onClick={() => void handleConvertToRfq(selectedReq)}>Convert to RFQ</button>
                       )}
+                      {['DRAFT', 'PENDING_APPROVAL', 'APPROVED'].includes(selectedReq.status) && <button type="button" className="button button-secondary" onClick={() => void handleCancelRequisition(selectedReq)}>Cancel requisition</button>}
                       <button type="button" className="button button-secondary" onClick={() => setSelectedReq(null)}>Close</button>
                     </div>
                   </div>
@@ -813,7 +839,7 @@ export default function ProcurementPanel({ user }: { user: UserContext }) {
           {settingsSaved && <p className="form-success" role="status">Settings saved.</p>}
           <div className="settings-grid">
             <label>Institution Type *
-              <input className="input-control" required value={settingsForm.institutionType} onChange={(e) => setSettingsForm((f) => ({ ...f, institutionType: e.target.value }))} placeholder="e.g. Government, NGO, University" />
+              <select className="input-control" required value={settingsForm.institutionType} onChange={(e) => setSettingsForm((f) => ({ ...f, institutionType: e.target.value }))}><option value="">Choose institution type</option>{institutionTypeOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
             </label>
             <label>Registration Number
               <input className="input-control" value={settingsForm.registrationNo} onChange={(e) => setSettingsForm((f) => ({ ...f, registrationNo: e.target.value }))} />
@@ -823,6 +849,9 @@ export default function ProcurementPanel({ user }: { user: UserContext }) {
             </label>
             <label>Annual Budget
               <input className="input-control" type="number" min="0" step="0.01" value={settingsForm.annualBudget} onChange={(e) => setSettingsForm((f) => ({ ...f, annualBudget: e.target.value }))} />
+            </label>
+            <label>Budget Year
+              <input className="input-control" type="number" min="2000" max="2200" step="1" value={settingsForm.budgetYear} onChange={(e) => setSettingsForm((f) => ({ ...f, budgetYear: e.target.value }))} placeholder={String(new Date().getFullYear())} />
             </label>
             <label>Currency
               <input className="input-control" value={settingsForm.currency} onChange={(e) => setSettingsForm((f) => ({ ...f, currency: e.target.value }))} />

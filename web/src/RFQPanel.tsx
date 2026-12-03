@@ -50,7 +50,7 @@ type RFQForm = {
   deadline: string
   lineItems: Array<{ key: string; description: string; quantity: string; unit: string; specification: string }>
 }
-type Props = { canCreate: boolean; defaultCurrency: string }
+type Props = { canCreate: boolean; defaultCurrency: string; onOpenPurchaseOrders?: () => void }
 
 const emptyForm = (currency: string): RFQForm => ({
   title: '',
@@ -105,7 +105,7 @@ function statusClass(status: RFQStatus) {
   return `rfq-status status-${status.toLowerCase()}`
 }
 
-export default function RFQPanel({ canCreate, defaultCurrency }: Props) {
+export default function RFQPanel({ canCreate, defaultCurrency, onOpenPurchaseOrders = () => undefined }: Props) {
   const [rfqs, setRfqs] = useState<RFQ[]>([])
   const [rfqPage, setRfqPage] = useState(1)
   const [hasMore, setHasMore] = useState(false)
@@ -539,6 +539,7 @@ export default function RFQPanel({ canCreate, defaultCurrency }: Props) {
             <ProposalComparison
               rfqId={selected.id}
               rfq={selected}
+              onOpenPurchaseOrders={onOpenPurchaseOrders}
               onAwarded={(updated) => {
                 setSelected((s) => s ? { ...s, status: updated.status as RFQStatus } : s)
                 void loadRFQs(1)

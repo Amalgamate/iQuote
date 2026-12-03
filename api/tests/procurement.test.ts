@@ -19,6 +19,12 @@ async function createSessionCookie(userId: string): Promise<string> {
   return `iquote_session=${token}`
 }
 
+async function sessionForPendingApprover(requisitionId: string): Promise<string> {
+  const approval = await prisma.procurementApproval.findFirst({ where: { requisitionId, status: 'PENDING' }, orderBy: { level: 'asc' }, select: { approverId: true } })
+  if (!approval) throw new Error('No pending approver is assigned to this requisition.')
+  return createSessionCookie(approval.approverId)
+}
+
 describe('Phase 3: Institutional Procurement', { skip: !TEST_DB && 'No DATABASE_URL — skipping tests that need PostgreSQL' }, () => {
   const testId = randomUUID()
   const userIds: string[] = []
@@ -27,6 +33,7 @@ describe('Phase 3: Institutional Procurement', { skip: !TEST_DB && 'No DATABASE_
   let tenantB!: Tenant
   // A second OWNER in tenantA's org — acts as the designated approver (different from the requester)
   let tenantAApprover!: Tenant
+  let tenantAUnassignedAdmin!: Tenant
 
   const createTenant = async (label: string): Promise<Tenant> => {
     const user = await prisma.user.create({
@@ -83,6 +90,11 @@ describe('Phase 3: Institutional Procurement', { skip: !TEST_DB && 'No DATABASE_
       userId: approverUser.id,
       cookie: await createSessionCookie(approverUser.id),
     }
+    const secondApprover = await prisma.user.create({ data: { name: 'OrgA Second Approver', email: `test-proc-approver-2-${testId}@example.test`, passwordHash: 'unused-proc-test-hash', emailVerifiedAt: new Date(), role: 'USER', teamRole: 'OWNER', activeOrganisationId: tenantA.organisationId } })
+    userIds.push(secondApprover.id)
+    const admin = await prisma.user.create({ data: { name: 'OrgA Unassigned Admin', email: `test-proc-admin-${testId}@example.test`, passwordHash: 'unused-proc-test-hash', emailVerifiedAt: new Date(), role: 'USER', teamRole: 'ADMIN', activeOrganisationId: tenantA.organisationId } })
+    userIds.push(admin.id)
+    tenantAUnassignedAdmin = { organisationId: tenantA.organisationId, userId: admin.id, cookie: await createSessionCookie(admin.id) }
   })
 
   afterAll(async () => {
@@ -101,12 +113,18 @@ describe('Phase 3: Institutional Procurement', { skip: !TEST_DB && 'No DATABASE_
   let requisitionId!: string
 
   // Test 1: POST /api/institution/profile creates profile
+  it('rejects institution profile types outside the canonical set', async () => {
+    const response = await request(app).post('/api/institution/profile').set('Cookie', tenantB.cookie).send({ institutionType: 'Local Government' })
+    expect(response.status).toBe(400)
+    expect(response.body.message).toMatch(/GOVERNMENT.*NGO.*UNIVERSITY/)
+  })
+
   it('POST /api/institution/profile creates profile', async () => {
     const response = await request(app)
       .post('/api/institution/profile')
       .set('Cookie', tenantA.cookie)
       .send({
-        institutionType: 'Government',
+        institutionType: 'GOVERNMENT',
         registrationNo: 'GOV-12345',
         department: 'ICT',
         annualBudget: 5000000,
@@ -115,7 +133,7 @@ describe('Phase 3: Institutional Procurement', { skip: !TEST_DB && 'No DATABASE_
       })
     expect(response.status).toBe(201)
     expect(response.body.profile).toBeDefined()
-    expect(response.body.profile.institutionType).toBe('Government')
+    expect(response.body.profile.institutionType).toBe('GOVERNMENT')
     expect(response.body.profile.approvalLevels).toBe(2)
     profileId = response.body.profile.id
   })
@@ -125,7 +143,7 @@ describe('Phase 3: Institutional Procurement', { skip: !TEST_DB && 'No DATABASE_
     const response = await request(app)
       .post('/api/institution/profile')
       .set('Cookie', tenantA.cookie)
-      .send({ institutionType: 'Government' })
+      .send({ institutionType: 'GOVERNMENT' })
     expect(response.status).toBe(409)
     expect(response.body.message).toBeTruthy()
     expect(typeof response.body.message).toBe('string')
@@ -150,6 +168,14 @@ describe('Phase 3: Institutional Procurement', { skip: !TEST_DB && 'No DATABASE_
     budgetId = response.body.budget.id
   })
 
+  it('blocks submission when estimated amount exceeds the remaining budget', async () => {
+    const created = await request(app).post('/api/institution/requisitions').set('Cookie', tenantA.cookie).send({ title: 'Over budget request', budgetId, estimatedAmount: 1_100_000, lineItems: [{ description: 'Equipment', quantity: 1, unit: 'lot' }] })
+    expect(created.status).toBe(201)
+    const submitted = await request(app).post(`/api/institution/requisitions/${created.body.requisition.id}/submit`).set('Cookie', tenantA.cookie).send({})
+    expect(submitted.status).toBe(409)
+    expect(submitted.body.message).toMatch(/exceeds the remaining budget/i)
+  })
+
   // Test 2: POST /api/institution/requisitions → level-1 approval auto-created
   it('POST /api/institution/requisitions creates requisition with level-1 approval', async () => {
     const response = await request(app)
@@ -172,6 +198,7 @@ describe('Phase 3: Institutional Procurement', { skip: !TEST_DB && 'No DATABASE_
     expect(response.body.requisition.approvals).toHaveLength(1)
     expect(response.body.requisition.approvals[0].level).toBe(1)
     expect(response.body.requisition.approvals[0].status).toBe('PENDING')
+    expect(response.body.requisition.approvals[0].approverId).not.toBe(tenantA.userId)
     requisitionId = response.body.requisition.id
   })
 
@@ -193,6 +220,21 @@ describe('Phase 3: Institutional Procurement', { skip: !TEST_DB && 'No DATABASE_
       .send({ comments: 'Self-approve attempt' })
     expect(response.status).toBe(403)
     expect(response.body.message).toMatch(/cannot approve your own/i)
+  })
+
+  it('rejects an admin who is not the assigned approver', async () => {
+    const response = await request(app).post(`/api/institution/requisitions/${requisitionId}/approve`).set('Cookie', tenantAUnassignedAdmin.cookie).send({ comments: 'Unassigned attempt' })
+    expect(response.status).toBe(403)
+    expect(response.body.message).toMatch(/assigned to another approver/i)
+  })
+
+  it('allows a requisition draft to be cancelled', async () => {
+    const created = await request(app).post('/api/institution/requisitions').set('Cookie', tenantA.cookie).send({ title: 'Draft to cancel', lineItems: [{ description: 'Paper', quantity: 1, unit: 'box' }] })
+    expect(created.status).toBe(201)
+    const cancelled = await request(app).post(`/api/institution/requisitions/${created.body.requisition.id}/cancel`).set('Cookie', tenantA.cookie).send({})
+    expect(cancelled.status).toBe(200)
+    expect(cancelled.body.requisition.status).toBe('CANCELLED')
+    expect(cancelled.body.needsBudgetRefund).toBeNull()
   })
 
   // Test 4: approve level 1 of 2 → still PENDING_APPROVAL, level 2 created
@@ -231,24 +273,11 @@ describe('Phase 3: Institutional Procurement', { skip: !TEST_DB && 'No DATABASE_
   // but here we need a third OWNER). Instead we update the designated approverId on the level-2 record
   // to point to tenantA.userId to verify the check really fires, then create a new eligible approver.
   it('approve level 2 (final) transitions to APPROVED', async () => {
-    // Create a third OWNER member eligible to approve the second level
-    const thirdUser = await prisma.user.create({
-      data: {
-        name: 'OrgA Level2 Approver',
-        email: `test-proc-lvl2-${testId}@example.test`,
-        passwordHash: 'unused-proc-test-hash',
-        emailVerifiedAt: new Date(),
-        role: 'USER',
-        teamRole: 'OWNER',
-        activeOrganisationId: tenantA.organisationId,
-      },
-    })
-    userIds.push(thirdUser.id)
-    const thirdCookie = await createSessionCookie(thirdUser.id)
+    const assignedApproverCookie = await sessionForPendingApprover(requisitionId)
 
     const response = await request(app)
       .post(`/api/institution/requisitions/${requisitionId}/approve`)
-      .set('Cookie', thirdCookie)
+      .set('Cookie', assignedApproverCookie)
       .send({ comments: 'Final approval granted' })
     expect(response.status).toBe(200)
     expect(response.body.approved).toBe(true)
@@ -440,21 +469,6 @@ describe('Phase 3: Institutional Procurement', { skip: !TEST_DB && 'No DATABASE_
 
   // New Test B: convert-to-rfq with budgetId set but estimatedAmount null → 400
   it('convert-to-rfq with budgetId but no estimatedAmount returns 400', async () => {
-    // Create a fresh 4th user for level-2 approval in this test
-    const lvl2User = await prisma.user.create({
-      data: {
-        name: 'OrgA TestB Lvl2',
-        email: `test-proc-testb-lvl2-${testId}@example.test`,
-        passwordHash: 'unused-proc-test-hash',
-        emailVerifiedAt: new Date(),
-        role: 'USER',
-        teamRole: 'OWNER',
-        activeOrganisationId: tenantA.organisationId,
-      },
-    })
-    userIds.push(lvl2User.id)
-    const lvl2Cookie = await createSessionCookie(lvl2User.id)
-
     const createResp = await request(app)
       .post('/api/institution/requisitions')
       .set('Cookie', tenantA.cookie)
@@ -474,6 +488,7 @@ describe('Phase 3: Institutional Procurement', { skip: !TEST_DB && 'No DATABASE_
     expect(approve1Resp.status).toBe(200)
     expect(approve1Resp.body.approved).toBe(false)
 
+    const lvl2Cookie = await sessionForPendingApprover(reqId)
     const approve2Resp = await request(app)
       .post(`/api/institution/requisitions/${reqId}/approve`)
       .set('Cookie', lvl2Cookie)
@@ -491,21 +506,6 @@ describe('Phase 3: Institutional Procurement', { skip: !TEST_DB && 'No DATABASE_
 
   // New Test C: convert-to-rfq with budgetId and valid estimatedAmount updates budget.spentAmount; sets EXHAUSTED when depleted
   it('convert-to-rfq with budgetId and estimatedAmount updates budget spentAmount and sets EXHAUSTED when depleted', async () => {
-    // Create a fresh user for level-2 approval in this test
-    const lvl2User = await prisma.user.create({
-      data: {
-        name: 'OrgA TestC Lvl2',
-        email: `test-proc-testc-lvl2-${testId}@example.test`,
-        passwordHash: 'unused-proc-test-hash',
-        emailVerifiedAt: new Date(),
-        role: 'USER',
-        teamRole: 'OWNER',
-        activeOrganisationId: tenantA.organisationId,
-      },
-    })
-    userIds.push(lvl2User.id)
-    const lvl2Cookie = await createSessionCookie(lvl2User.id)
-
     // Read current budget spentAmount before this test
     const budgetBefore = await request(app).get(`/api/institution/budgets/${budgetId}`).set('Cookie', tenantA.cookie)
     const spentBefore = budgetBefore.body.budget.spentAmount as number
@@ -532,6 +532,7 @@ describe('Phase 3: Institutional Procurement', { skip: !TEST_DB && 'No DATABASE_
     expect(approve1Resp.status).toBe(200)
     expect(approve1Resp.body.approved).toBe(false)
 
+    const lvl2Cookie = await sessionForPendingApprover(reqId)
     const approve2Resp = await request(app)
       .post(`/api/institution/requisitions/${reqId}/approve`)
       .set('Cookie', lvl2Cookie)
