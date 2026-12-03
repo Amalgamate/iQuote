@@ -1725,7 +1725,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
         {error && <div className="workspace-alert" role="alert"><span>{error}</span>{error.toLowerCase().includes('trial includes up to') && <button type="button" className="workspace-alert-action" onClick={() => onOpenBilling('trial-cap')}>View packages</button>}<button type="button" onClick={() => setError('')} aria-label="Dismiss">×</button></div>}
 
-        {page === 'dashboard' && business && <CustomerDashboard user={user} business={business} quotes={quotes} customers={customers} chartRange={chartRange} chartData={chartData} onRangeChange={setChartRange} onNewQuote={startNewQuote} onViewQuotes={() => changePage('quotes')} onViewCustomers={() => changePage('contacts')} onOpenQuote={openQuote} onCreateBookshopQuote={startQuoteFromBookshopEnquiry} />}
+        {page === 'dashboard' && business && <CustomerDashboard user={user} business={business} quotes={quotes} customers={customers} chartRange={chartRange} chartData={chartData} onRangeChange={setChartRange} onNewQuote={startNewQuote} onViewQuotes={() => changePage('quotes')} onViewCustomers={() => changePage('contacts')} onViewServices={() => changePage('services')} onViewSettings={() => changePage('settings')} onOpenQuote={openQuote} onCreateBookshopQuote={startQuoteFromBookshopEnquiry} />}
 
         {page === 'marketplace' && (
           <section className="workspace-content marketplace-page">
@@ -2410,7 +2410,7 @@ function DashboardQuoteTable({ quotes, currency, onOpen }: { quotes: Quote[]; cu
   )
 }
 
-function CustomerDashboard({ user, business, quotes, customers, chartRange, chartData, onRangeChange, onNewQuote, onViewQuotes, onViewCustomers, onOpenQuote, onCreateBookshopQuote }: {
+function CustomerDashboard({ user, business, quotes, customers, chartRange, chartData, onRangeChange, onNewQuote, onViewQuotes, onViewCustomers, onViewServices, onViewSettings, onOpenQuote, onCreateBookshopQuote }: {
   user: User
   business: Business
   quotes: Quote[]
@@ -2421,23 +2421,35 @@ function CustomerDashboard({ user, business, quotes, customers, chartRange, char
   onNewQuote: () => void
   onViewQuotes: () => void
   onViewCustomers: () => void
+  onViewServices: () => void
+  onViewSettings: () => void
   onOpenQuote: (quote: Quote) => void
   onCreateBookshopQuote: (enquiry: BookshopEnquiry) => void
 }) {
   const now = new Date()
-  const monthQuotes = quotes.filter((quote) => {
-    const created = new Date(quote.createdAt)
-    return created.getMonth() === now.getMonth() && created.getFullYear() === now.getFullYear()
-  })
-  const monthQuoted = monthQuotes.reduce((sum, quote) => sum + quote.total, 0)
-  const awaitingQuotes = quotes.filter((quote) => ['SENT', 'VIEWED'].includes(quote.status))
-  const awaitingValue = awaitingQuotes.reduce((sum, quote) => sum + quote.total, 0)
+  const totalQuotes = quotes.length
   const approvedQuotes = quotes.filter((quote) => quote.status === 'APPROVED')
-  const approvedValue = approvedQuotes.reduce((sum, quote) => sum + quote.total, 0)
+  const approvedCount = approvedQuotes.length
+  const totalRevenue = approvedQuotes.reduce((sum, quote) => sum + quote.total, 0)
+  const pendingQuotes = quotes.filter((quote) => ['SENT', 'VIEWED'].includes(quote.status))
+  const pendingCount = pendingQuotes.length
+  const pendingValue = pendingQuotes.reduce((sum, quote) => sum + quote.total, 0)
+  const draftCount = quotes.filter((quote) => quote.status === 'DRAFT').length
+  const conversionRate = totalQuotes > 0 ? Math.round((approvedCount / totalQuotes) * 100) : 0
+
+  const upcomingQuotes = [...quotes]
+    .filter((quote) => quote.validUntil && ['SENT', 'VIEWED', 'DRAFT'].includes(quote.status))
+    .map((quote) => ({ ...quote, validUntilDate: new Date(quote.validUntil!) }))
+    .filter((quote) => quote.validUntilDate >= now)
+    .sort((a, b) => a.validUntilDate.getTime() - b.validUntilDate.getTime())
+    .slice(0, 5)
+
+  const recentQuotes = [...quotes].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()).slice(0, 8)
+
   const statusCounts = {
-    approved: approvedQuotes.length,
-    awaiting: awaitingQuotes.length,
-    drafts: quotes.filter((quote) => quote.status === 'DRAFT').length,
+    approved: approvedCount,
+    awaiting: pendingCount,
+    drafts: draftCount,
     other: quotes.filter((quote) => ['DECLINED', 'EXPIRED'].includes(quote.status)).length,
   }
   const pipelineTotal = Math.max(quotes.length, 1)
@@ -2456,27 +2468,55 @@ function CustomerDashboard({ user, business, quotes, customers, chartRange, char
   }
   const topCustomers = [...customerTotals.values()].sort((a, b) => b.value - a.value).slice(0, 4)
   const recentActivity = [...quotes].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()).slice(0, 4)
-  const chartPoints = chartData.buckets.map((bucket, index) => {
-    const x = chartData.buckets.length > 1 ? index / (chartData.buckets.length - 1) * 720 : 360
-    const y = 190 - bucket.value / chartData.maxValue * 160
-    return `${x},${y}`
-  }).join(' ')
-  const chartArea = chartPoints ? `0,200 ${chartPoints} 720,200` : ''
   const firstName = user.name.trim().split(/\s+/)[0] || 'there'
   const money = (value: number) => formatMoney(value, business.currency)
 
   return (
     <section className="workspace-content customer-dashboard-page">
       <div className="customer-dashboard-heading">
-        <div><p className="dashboard-date-label">{now.toLocaleDateString('en-KE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p><h2>Good morning, <em>{firstName}</em>.</h2><p>Here’s how {business.name || 'your business'} is moving this month.</p></div>
-        <button className="button button-primary dashboard-create-button" type="button" onClick={onNewQuote}><span>＋</span>Create a quote</button>
+        <div>
+          <h2>Welcome back, {firstName}! <span aria-hidden="true">👋</span></h2>
+          <p>Here's what's happening with {business.name || 'your business'} today.</p>
+        </div>
+        <button className="button button-primary dashboard-create-button" type="button" onClick={onNewQuote}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+          New Quote
+        </button>
       </div>
 
       <div className="customer-dashboard-metrics">
-        <button type="button" className="customer-dashboard-metric dashboard-metric-link dashboard-metric-solid-green" onClick={onViewQuotes} aria-label={`View quotes created this month, ${money(monthQuoted)}`}><div>Quoted this month <span className="dashboard-metric-icon">↗</span></div><strong>{money(monthQuoted)}</strong><small>Across {monthQuotes.length} {monthQuotes.length === 1 ? 'quote' : 'quotes'} created this month <b>View quotes →</b></small></button>
-        <button type="button" className="customer-dashboard-metric dashboard-metric-link dashboard-metric-solid-amber" onClick={onViewQuotes} aria-label={`View quotes awaiting a response, ${money(awaitingValue)}`}><div>Awaiting a response <span className="dashboard-metric-icon dashboard-metric-gold">◷</span></div><strong>{money(awaitingValue)}</strong><small>Across {awaitingQuotes.length} open {awaitingQuotes.length === 1 ? 'quote' : 'quotes'} <b>View open quotes →</b></small></button>
-        <button type="button" className="customer-dashboard-metric dashboard-metric-link dashboard-metric-solid-blue" onClick={onViewQuotes} aria-label={`View approved work, ${money(approvedValue)}`}><div>Approved work <span className="dashboard-metric-icon">✓</span></div><strong>{money(approvedValue)}</strong><small>{approvedQuotes.length} approved {approvedQuotes.length === 1 ? 'quote' : 'quotes'} <b>View approved quotes →</b></small></button>
-        <button type="button" className="customer-dashboard-metric dashboard-metric-link dashboard-metric-solid-violet" onClick={onViewCustomers} aria-label={`View ${customers.length} contacts`}><div>Active customers <span className="dashboard-metric-icon dashboard-metric-blue">♙</span></div><strong>{customers.length}</strong><small>In your customer list <b>View contacts →</b></small></button>
+        <article className="customer-dashboard-metric metric-plain">
+          <div className="metric-plain-top">
+            <span className="dashboard-metric-icon metric-icon-blue"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg></span>
+            <span>Total Quotations</span>
+          </div>
+          <strong>{totalQuotes}</strong>
+          <small>{draftCount} drafts · {totalQuotes - draftCount} sent</small>
+        </article>
+        <article className="customer-dashboard-metric metric-plain">
+          <div className="metric-plain-top">
+            <span className="dashboard-metric-icon metric-icon-green"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg></span>
+            <span>Approved Quotes</span>
+          </div>
+          <strong>{approvedCount}</strong>
+          <small>{conversionRate}% conversion rate</small>
+        </article>
+        <article className="customer-dashboard-metric metric-plain">
+          <div className="metric-plain-top">
+            <span className="dashboard-metric-icon metric-icon-amber"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="1" x2="12" y2="23" /><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" /></svg></span>
+            <span>Total Revenue</span>
+          </div>
+          <strong>{money(totalRevenue)}</strong>
+          <small>From approved quotes</small>
+        </article>
+        <article className="customer-dashboard-metric metric-plain">
+          <div className="metric-plain-top">
+            <span className="dashboard-metric-icon metric-icon-red"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg></span>
+            <span>Pending Response</span>
+          </div>
+          <strong>{pendingCount}</strong>
+          <small>{money(pendingValue)} awaiting reply</small>
+        </article>
       </div>
 
       {business.businessType?.toLowerCase().match(/bookshop|book store|stationery/) && <BookshopEnquiriesPanel onCreateQuote={onCreateBookshopQuote} />}
@@ -2484,17 +2524,93 @@ function CustomerDashboard({ user, business, quotes, customers, chartRange, char
       <div className="customer-dashboard-grid">
         <div className="customer-dashboard-main-column">
           <section className="customer-dashboard-panel customer-activity-chart">
-            <div className="customer-panel-heading"><div><h3>Quote activity</h3><p>A quick look at the value you’re putting out there</p></div><div className="dashboard-range-picker">{(['7D', '30D', '90D', '1Y'] as ChartRange[]).map((range) => <button key={range} type="button" className={chartRange === range ? 'selected' : ''} onClick={() => onRangeChange(range)}>{range}</button>)}</div></div>
-            <div className="dashboard-line-chart"><div className="dashboard-chart-total"><strong>{money(chartData.buckets.reduce((sum, bucket) => sum + bucket.value, 0))}</strong><span>{chartData.totalQuotes} quotes in this period</span></div><svg viewBox="0 0 720 220" role="img" aria-label="Quote value activity over time" preserveAspectRatio="none"><defs><linearGradient id="quoteActivityFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#6bb789" stopOpacity=".28"/><stop offset="100%" stopColor="#6bb789" stopOpacity="0"/></linearGradient></defs><path className="dashboard-chart-gridline" d="M0 40H720 M0 90H720 M0 140H720 M0 190H720"/><polygon points={chartArea} fill="url(#quoteActivityFill)"/><polyline points={chartPoints} fill="none" stroke="#237b56" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round"/>{chartData.buckets.map((bucket, index) => { const x = chartData.buckets.length > 1 ? index / (chartData.buckets.length - 1) * 720 : 360; const y = 190 - bucket.value / chartData.maxValue * 160; return bucket.value > 0 ? <circle key={`${bucket.label}-${index}`} cx={x} cy={y} r="4" fill="#fff" stroke="#237b56" strokeWidth="2"/> : null })}</svg><div className="dashboard-chart-labels">{chartData.buckets.filter((_, index) => index === 0 || index === chartData.buckets.length - 1 || index % Math.max(1, Math.floor(chartData.buckets.length / 6)) === 0).map((bucket, index) => <span key={`${bucket.label}-${index}`}>{bucket.label}</span>)}</div></div>
+            <div className="customer-panel-heading panel-heading-flex">
+              <div><h3>Business Performance</h3><p>Quotation value over time</p></div>
+              <div className="dashboard-range-picker">{(['7D', '30D', '90D', '1Y'] as ChartRange[]).map((range) => <button key={range} type="button" className={chartRange === range ? 'selected' : ''} onClick={() => onRangeChange(range)}>{range}</button>)}</div>
+            </div>
+            <div className="dashboard-bar-chart">
+              <div className="bar-chart-y-axis">
+                <span>{money(chartData.maxValue).replace(/\.\d+/, '')}</span>
+                <span>{money(chartData.maxValue * 0.75).replace(/\.\d+/, '')}</span>
+                <span>{money(chartData.maxValue * 0.5).replace(/\.\d+/, '')}</span>
+                <span>{money(chartData.maxValue * 0.25).replace(/\.\d+/, '')}</span>
+                <span>0</span>
+              </div>
+              <div className="bar-chart-bars">
+                {chartData.buckets.map((bucket, index) => {
+                  const heightPct = chartData.maxValue > 0 ? (bucket.value / chartData.maxValue) * 100 : 0
+                  return (
+                    <div key={index} className="bar-chart-bar-wrapper" title={`${bucket.label}: ${money(bucket.value)} (${bucket.count} quotes)`}>
+                      <div className="bar-chart-track">
+                        <div className="bar-chart-fill" style={{ height: `${Math.max(heightPct, bucket.value > 0 ? 3 : 0)}%` }}>
+                          {bucket.value > 0 && <span className="bar-chart-value">{money(bucket.value).replace(/[^\d.]/g, '').length > 5 ? '•' : ''}</span>}
+                        </div>
+                      </div>
+                      <span className="bar-chart-label">{bucket.label}</span>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+            <div className="bar-chart-summary">
+              <div><span>Total quotes in range</span><strong>{chartData.totalQuotes}</strong></div>
+              <div><span>Avg per period</span><strong>{chartData.totalQuotes > 0 ? (chartData.totalQuotes / chartData.buckets.length).toFixed(1) : '0'}</strong></div>
+            </div>
           </section>
 
           <section className="customer-dashboard-panel customer-recent-quotes">
-            <div className="customer-panel-heading"><div><h3>Recent quotes</h3><p>Keep the important conversations moving</p></div><button type="button" className="dashboard-text-link" onClick={onViewQuotes}>View all quotes →</button></div>
-            {quotes.length ? <DashboardQuoteTable quotes={[...quotes].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()).slice(0, 5)} currency={business.currency} onOpen={onOpenQuote}/> : <div className="customer-dashboard-empty"><strong>Your first quote is one step away.</strong><p>Create a quote and share a clear link with your customer.</p><button type="button" className="button button-primary" onClick={onNewQuote}>Create a quote</button></div>}
+            <div className="customer-panel-heading"><div><h3>Recent Quotations</h3><p>Your latest quotation activity</p></div><button type="button" className="dashboard-text-link" onClick={onViewQuotes}>View all quotes →</button></div>
+            {quotes.length ? <DashboardQuoteTable quotes={recentQuotes} currency={business.currency} onOpen={onOpenQuote}/> : <div className="customer-dashboard-empty"><strong>Your first quote is one step away.</strong><p>Create a quote and share a clear link with your customer.</p><button type="button" className="button button-primary" onClick={onNewQuote}>Create a quote</button></div>}
           </section>
         </div>
 
         <aside className="customer-dashboard-side-column">
+          <section className="customer-dashboard-panel quick-actions-panel">
+            <div className="customer-panel-heading"><div><h3>Quick Actions</h3></div></div>
+            <div className="quick-actions-grid">
+              <button type="button" className="quick-action-btn" onClick={onNewQuote}>
+                <span className="quick-action-icon qa-blue"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg></span>
+                <span>New Quote</span>
+              </button>
+              <button type="button" className="quick-action-btn" onClick={() => onViewCustomers()}>
+                <span className="quick-action-icon qa-green"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><line x1="19" y1="8" x2="19" y2="14" /><line x1="22" y1="11" x2="16" y2="11" /></svg></span>
+                <span>Add Customer</span>
+              </button>
+              <button type="button" className="quick-action-btn" onClick={onViewServices}>
+                <span className="quick-action-icon qa-purple"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" /></svg></span>
+                <span>Add Service</span>
+              </button>
+              <button type="button" className="quick-action-btn" onClick={onViewSettings}>
+                <span className="quick-action-icon qa-amber"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg></span>
+                <span>Settings</span>
+              </button>
+            </div>
+          </section>
+
+          {upcomingQuotes.length > 0 && (
+            <section className="customer-dashboard-panel upcoming-panel">
+              <div className="customer-panel-heading"><div><h3>Upcoming</h3><p>Quotes expiring soon</p></div></div>
+              <div className="upcoming-list">
+                {upcomingQuotes.map((quote) => {
+                  const daysLeft = Math.ceil((quote.validUntilDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24))
+                  const isUrgent = daysLeft <= 3
+                  return (
+                    <div key={quote.id} className="upcoming-item" onClick={() => onOpenQuote(quote)}>
+                      <div className="upcoming-item-info">
+                        <strong>{quote.documentNumber}</strong>
+                        <small>{quote.customer.name}</small>
+                      </div>
+                      <div className={`upcoming-days ${isUrgent ? 'urgent' : ''}`}>
+                        <span>{daysLeft}d</span>
+                        <small>{isUrgent ? 'Urgent' : 'Left'}</small>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </section>
+          )}
+
           <section className="customer-dashboard-panel">
             <div className="customer-panel-heading"><div><h3>Quote pipeline</h3><p>Where your quotes stand</p></div></div>
             <div className="dashboard-pipeline"><div className="dashboard-donut" style={pipelineStyle}><div><strong>{quotes.length}</strong><small>total quotes</small></div></div><div className="dashboard-pipeline-legend"><span><i className="pipeline-approved"/>Approved<b>{statusCounts.approved}</b></span><span><i className="pipeline-awaiting"/>Awaiting reply<b>{statusCounts.awaiting}</b></span><span><i className="pipeline-draft"/>Draft<b>{statusCounts.drafts}</b></span><span><i className="pipeline-other"/>Other<b>{statusCounts.other}</b></span></div></div>
