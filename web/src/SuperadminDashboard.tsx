@@ -136,7 +136,8 @@ type MarketplaceAdminDispute = {
 type MarketplaceDisputesResponse = { disputes: MarketplaceAdminDispute[]; totalCount: number; hasMore: boolean }
 
 type SuperadminPage = 'revenue' | 'workspaces' | 'accounts' | 'settings' | 'reports' | 'marketplace'
-type PlatformSettingsSection = 'operations' | 'billing' | 'industry' | 'system'
+type PlatformSettingsSection = 'operations' | 'billing' | 'industry' | 'communications' | 'system'
+type PlatformWhatsAppState = { status: 'DISCONNECTED' | 'CONNECTING' | 'CONNECTED' | 'RECONNECTING'; phoneNumber: string | null; connectedAt: string | null; lastError: string | null; qrImage: string | null; encryptionReady: boolean }
 
 type PaginatedWorkspaces = { workspaces: WorkspaceRow[]; totalCount: number; hasMore: boolean }
 type WorkspaceColumnKey = 'business' | 'owner' | 'country' | 'status' | 'plan' | 'quotes' | 'value' | 'customers' | 'joined' | 'actions'
@@ -242,6 +243,8 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
   const [operations, setOperations] = useState<OperationsSnapshot | null>(null)
   const [operationsLoading, setOperationsLoading] = useState(false)
   const [ncbaConfig, setNcbaConfig] = useState<PlatformNcbaConfig | null>(null)
+  const [platformWhatsApp, setPlatformWhatsApp] = useState<PlatformWhatsAppState | null>(null)
+  const [platformWhatsAppBusy, setPlatformWhatsAppBusy] = useState(false)
   const [ncbaInputs, setNcbaInputs] = useState({ username: '', secret: '', paybillNumber: '', tillAccountNumber: '', reason: '' })
   const [ncbaBusy, setNcbaBusy] = useState(false)
   const [ncbaMessage, setNcbaMessage] = useState('')
@@ -280,12 +283,69 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
   const [selectedMarketplaceDisputeId, setSelectedMarketplaceDisputeId] = useState('')
   const [marketplaceDisputeMessage, setMarketplaceDisputeMessage] = useState('')
 
+  // "Act as business" — a superadmin opens a workspace in the product itself to reproduce
+  // a problem. The picker is searchable and every row has its own log-in action.
+  const [actAsOpen, setActAsOpen] = useState(false)
+  const [actAsQuery, setActAsQuery] = useState('')
+  const [actAsResults, setActAsResults] = useState<WorkspaceRow[]>([])
+  const [actAsLoading, setActAsLoading] = useState(false)
+  const [actAsBusyId, setActAsBusyId] = useState('')
+  const [actAsReason, setActAsReason] = useState('')
+  const [actAsError, setActAsError] = useState('')
+
   const WORKSPACE_PAGE_SIZE = 50
   const loadAll = async () => {
     const wsRes = await apiRequest<PaginatedWorkspaces>(`/api/superadmin/workspaces?limit=${WORKSPACE_PAGE_SIZE}&status=${encodeURIComponent(workspaceStatusFilter)}`)
     setWorkspaces(wsRes.workspaces)
     setWorkspacesHasMore(wsRes.hasMore)
     setWorkspacesTotal(wsRes.totalCount)
+  }
+
+  const openActAs = () => {
+    setActAsOpen(true)
+    setActAsError('')
+    setActAsReason('')
+  }
+
+  const closeActAs = () => {
+    setActAsOpen(false)
+    setActAsQuery('')
+    setActAsResults([])
+    setActAsError('')
+    setActAsBusyId('')
+  }
+
+  // Search is debounced so typing does not fire a request per keystroke.
+  useEffect(() => {
+    if (!actAsOpen) return
+    let cancelled = false
+    setActAsLoading(true)
+    const timer = window.setTimeout(() => {
+      const query = new URLSearchParams({ limit: '25', status: 'ALL' })
+      const term = actAsQuery.trim()
+      if (term) query.set('q', term)
+      apiRequest<PaginatedWorkspaces>(`/api/superadmin/workspaces?${query}`)
+        .then((result) => { if (!cancelled) setActAsResults(result.workspaces) })
+        .catch((err) => { if (!cancelled) setActAsError(err instanceof Error ? err.message : 'Could not load workspaces.') })
+        .finally(() => { if (!cancelled) setActAsLoading(false) })
+    }, 220)
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [actAsOpen, actAsQuery])
+
+  const loginAsBusiness = async (workspace: WorkspaceRow) => {
+    setActAsBusyId(workspace.id)
+    setActAsError('')
+    try {
+      await apiRequest('/api/superadmin/act-as', {
+        method: 'POST',
+        body: JSON.stringify({ organisationId: workspace.id, reason: actAsReason.trim() }),
+      })
+      // Full reload so every workspace query starts against the new active organisation.
+      window.location.replace('/')
+    } catch (err) {
+      setActAsError(err instanceof Error ? err.message : 'Could not open that workspace.')
+      setActAsBusyId('')
+    }
   }
 
   const loadMarketplaceProfiles = async (page = 1, append = false) => {
@@ -425,6 +485,29 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load NCBA billing configuration.')
     }
+  }
+
+  const loadPlatformWhatsApp = async () => {
+    try { setPlatformWhatsApp(await apiRequest<PlatformWhatsAppState>('/api/superadmin/whatsapp')) }
+    catch (err) { setError(err instanceof Error ? err.message : 'Could not load the platform WhatsApp connection.') }
+  }
+
+  const connectPlatformWhatsApp = async () => {
+    setPlatformWhatsAppBusy(true)
+    setError('')
+    try { setPlatformWhatsApp(await apiRequest<PlatformWhatsAppState>('/api/superadmin/whatsapp/connect', { method: 'POST' })) }
+    catch (err) { setError(err instanceof Error ? err.message : 'Could not start WhatsApp pairing.') }
+    finally { setPlatformWhatsAppBusy(false) }
+  }
+
+  const disconnectPlatformWhatsApp = async () => {
+    setPlatformWhatsAppBusy(true)
+    setError('')
+    try {
+      await apiRequest('/api/superadmin/whatsapp', { method: 'DELETE' })
+      await loadPlatformWhatsApp()
+    } catch (err) { setError(err instanceof Error ? err.message : 'Could not disconnect platform WhatsApp.') }
+    finally { setPlatformWhatsAppBusy(false) }
   }
 
   const saveNcbaConfig = async (event: FormEvent<HTMLFormElement>) => {
@@ -758,6 +841,13 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
     if (page === 'settings' && settingsSection === 'billing') void loadPlanPrices()
   }, [page, settingsSection])
 
+  useEffect(() => {
+    if (page !== 'settings' || settingsSection !== 'communications') return
+    void loadPlatformWhatsApp()
+    const timer = window.setInterval(() => void loadPlatformWhatsApp(), 2500)
+    return () => window.clearInterval(timer)
+  }, [page, settingsSection])
+
   const filteredWorkspaces = workspaces
   const visibleWorkspaceColumns = WORKSPACE_COLUMN_OPTIONS.filter((column) => workspaceColumns.includes(column.key))
   const workspaceColumnWeight = visibleWorkspaceColumns.reduce((sum, column) => sum + column.weight, 0)
@@ -824,9 +914,73 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
           ))}
         </nav>
         <div className="sidebar-spacer" />
-        <div className="sidebar-business"><span className="business-avatar">A</span><span>{user.email}</span></div>
+        <button type="button" className="sidebar-business sidebar-business-button" onClick={openActAs} aria-haspopup="dialog" title="Open a business to troubleshoot it">
+          <span className="business-avatar" aria-hidden="true">A</span>
+          <span className="sidebar-business-copy"><strong>{user.email}</strong><small>Act as a business →</small></span>
+        </button>
         <button type="button" className="app-nav-item logout-item" onClick={onLogout}><span className="nav-glyph">↪</span><span>Sign out</span></button>
       </aside>
+
+      {actAsOpen && <div className="act-as-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeActAs() }}>
+        <div className="act-as-dialog" role="dialog" aria-modal="true" aria-labelledby="act-as-title">
+          <header className="act-as-header">
+            <div>
+              <p className="workspace-eyebrow">Superadmin</p>
+              <h2 id="act-as-title">Open a business</h2>
+              <p>Search a workspace and open it as that business to reproduce what they see. Everything you do is recorded in the platform audit log.</p>
+            </div>
+            <button type="button" className="act-as-close" aria-label="Close" onClick={closeActAs}>×</button>
+          </header>
+
+          <div className="act-as-search">
+            <input
+              className="input-control"
+              autoFocus
+              value={actAsQuery}
+              onChange={(event) => setActAsQuery(event.target.value)}
+              placeholder="Search by business name, email, owner, country…"
+              aria-label="Search workspaces"
+            />
+            <input
+              className="input-control"
+              value={actAsReason}
+              onChange={(event) => setActAsReason(event.target.value)}
+              placeholder="What are you checking? (optional, kept in the audit log)"
+              aria-label="Reason for opening this workspace"
+            />
+          </div>
+
+          {actAsError && <div className="workspace-alert act-as-alert" role="alert"><span>{actAsError}</span><button type="button" onClick={() => setActAsError('')} aria-label="Dismiss">×</button></div>}
+
+          <div className="act-as-results" aria-live="polite">
+            {actAsLoading && !actAsResults.length && <div className="workspace-loading">Searching workspaces…</div>}
+            {!actAsLoading && !actAsResults.length && <div className="panel-empty"><h3>No workspace matched</h3><p>Try the business name or the owner's email address.</p></div>}
+            {actAsResults.map((workspace) => (
+              <article className="act-as-row" key={workspace.id}>
+                <div className="act-as-row-main">
+                  <strong>{workspace.name || 'Unnamed workspace'}</strong>
+                  <small>{workspace.owner.name} · {workspace.owner.email}</small>
+                  <span className="act-as-meta">
+                    <span className={`status-badge act-as-status status-${workspace.status.toLowerCase()}`}>{workspace.status}</span>
+                    <span>{workspace.subscription?.plan ?? 'No plan'}</span>
+                    <span>{workspace.quoteCount} quotes</span>
+                    <span>{workspace.customerCount} customers</span>
+                    {workspace.country && <span>{workspace.country}</span>}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="button button-primary act-as-login"
+                  disabled={Boolean(actAsBusyId)}
+                  onClick={() => void loginAsBusiness(workspace)}
+                >
+                  {actAsBusyId === workspace.id ? 'Opening…' : 'Log in as this business'}
+                </button>
+              </article>
+            ))}
+          </div>
+        </div>
+      </div>}
 
       <main className="workspace-main">
         <header className="workspace-topbar">
@@ -890,6 +1044,7 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
             <button type="button" role="tab" aria-selected={settingsSection === 'operations'} className={`app-nav-item ${settingsSection === 'operations' ? 'active' : ''}`} onClick={() => setSettingsSection('operations')}>Operations</button>
             <button type="button" role="tab" aria-selected={settingsSection === 'billing'} className={`app-nav-item ${settingsSection === 'billing' ? 'active' : ''}`} onClick={() => setSettingsSection('billing')}>Billing &amp; plans</button>
             <button type="button" role="tab" aria-selected={settingsSection === 'industry'} className={`app-nav-item ${settingsSection === 'industry' ? 'active' : ''}`} onClick={() => setSettingsSection('industry')}>Industry packs</button>
+            <button type="button" role="tab" aria-selected={settingsSection === 'communications'} className={`app-nav-item ${settingsSection === 'communications' ? 'active' : ''}`} onClick={() => setSettingsSection('communications')}>Communications</button>
             <button type="button" role="tab" aria-selected={settingsSection === 'system'} className={`app-nav-item ${settingsSection === 'system' ? 'active' : ''}`} onClick={() => void openSecurity()}>System management</button>
           </div>
         </section>}
@@ -915,6 +1070,17 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
         </section>}
 
         {page === 'settings' && settingsSection === 'industry' && <IndustryPacksAdmin />}
+
+        {page === 'settings' && settingsSection === 'communications' && <section className="workspace-content">
+          <div className="list-toolbar"><div><p className="workspace-eyebrow">Platform communications</p><h2>Signup verification WhatsApp</h2><p>Connect the iQuote platform number used to send one-time signup codes. Shop WhatsApp connections stay in each shop’s Settings.</p></div></div>
+          <section className="workspace-panel admin-ncba-config" style={{ padding: 20 }}>
+            <div className="list-toolbar" style={{ padding: 0, marginBottom: 14 }}><div><p className="workspace-eyebrow">Baileys connection</p><h3>{platformWhatsApp?.status === 'CONNECTED' ? 'Number connected' : platformWhatsApp?.status === 'CONNECTING' ? 'Scan the QR code' : platformWhatsApp?.status === 'RECONNECTING' ? 'Reconnecting' : 'No number connected'}</h3><p>{platformWhatsApp?.phoneNumber ? `Connected number: +${platformWhatsApp.phoneNumber}` : 'Scan the QR code with the WhatsApp account dedicated to platform signup verification.'}</p></div><span className={`plan-badge ${platformWhatsApp?.status === 'CONNECTED' ? 'plan-active' : platformWhatsApp?.status === 'CONNECTING' ? 'plan-trial' : 'plan-pastdue'}`}>{platformWhatsApp?.status ?? 'Loading'}</span></div>
+            {!platformWhatsApp?.encryptionReady && <div className="workspace-alert" style={{ display: 'block' }}>Set the server’s <code>JWT_SECRET</code> to a random value of at least 32 characters so WhatsApp session credentials can be encrypted.</div>}
+            {platformWhatsApp?.lastError && <div className="workspace-alert" style={{ display: 'block' }}>{platformWhatsApp.lastError}</div>}
+            {platformWhatsApp?.qrImage && <div style={{ display: 'grid', justifyItems: 'start', gap: 12, margin: '18px 0' }}><img src={platformWhatsApp.qrImage} alt="QR code for the platform WhatsApp connection" width={260} height={260} /><p className="workspace-eyebrow">On the iQuote verification phone: open WhatsApp → Linked devices → Link a device, then scan this code.</p></div>}
+            <div className="admin-pricing-actions"><span className="workspace-eyebrow">Used only for individual, user-requested signup verification codes.</span><div style={{ display: 'flex', gap: 10 }}><button className="button button-primary" type="button" disabled={platformWhatsAppBusy || !platformWhatsApp?.encryptionReady || platformWhatsApp?.status === 'CONNECTED'} onClick={() => void connectPlatformWhatsApp()}>{platformWhatsAppBusy ? 'Working…' : platformWhatsApp?.status === 'CONNECTING' ? 'Refresh QR' : 'Connect WhatsApp'}</button>{platformWhatsApp?.status !== 'DISCONNECTED' && <button className="quiet-button" type="button" disabled={platformWhatsAppBusy} onClick={() => void disconnectPlatformWhatsApp()}>Disconnect</button>}</div></div>
+          </section>
+        </section>}
 
         {page === 'workspaces' && (
           <>

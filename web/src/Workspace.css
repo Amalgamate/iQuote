@@ -582,6 +582,51 @@
 .sidebar-business > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .business-avatar { display: grid; width: 30px; height: 30px; flex: 0 0 auto; place-items: center; border-radius: 8px; background: #176b4b; color: #fff; font-size: 12px; font-weight: 650; }
 
+/* Superadmin avatar doubles as the entry point to "act as business". */
+.sidebar-business-button { width: 100%; text-align: left; border: 0; border-top: 1px solid #e7e5e4; border-radius: 9px; background: transparent; cursor: pointer; font: inherit; }
+.sidebar-business-button:hover, .sidebar-business-button:focus-visible { background: #eef3ef; }
+.sidebar-business-button:focus-visible { outline: 2px solid #176b4b; outline-offset: -2px; }
+.sidebar-business-copy { display: grid; min-width: 0; gap: 1px; }
+.sidebar-business-copy strong { overflow: hidden; color: #2b3d34; font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-business-copy small { color: #176b4b; font-size: 10px; font-weight: 650; }
+
+.act-as-backdrop { position: fixed; z-index: 1300; inset: 0; display: grid; padding: 24px 16px; place-items: start center; background: rgb(13 29 22 / 46%); overflow: auto; }
+.act-as-dialog { display: grid; width: min(720px, 100%); max-height: calc(100vh - 48px); gap: 14px; padding: 22px; border-radius: 16px; background: #fff; box-shadow: 0 24px 70px rgb(11 32 23 / 26%); animation: workspace-drawer-in .18s ease-out; }
+.act-as-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
+.act-as-header h2 { margin: 2px 0 6px; color: #172b23; font: 500 24px/1.15 Georgia, "Times New Roman", serif; letter-spacing: -.03em; }
+.act-as-header p { margin: 0; max-width: 52ch; color: #75837b; font-size: 12.5px; line-height: 1.55; }
+.act-as-close { display: grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; border: 1px solid #e3eae4; border-radius: 50%; background: #fff; color: #263b30; cursor: pointer; font-size: 21px; line-height: 1; }
+.act-as-search { display: grid; gap: 8px; }
+.act-as-alert { margin: 0; }
+.act-as-results { display: grid; gap: 8px; overflow: auto; }
+.act-as-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 13px 14px; border: 1px solid #e5ebe6; border-radius: 12px; background: #fbfcfb; }
+.act-as-row-main { display: grid; min-width: 0; gap: 3px; }
+.act-as-row-main strong { color: #172b23; font-size: 13.5px; }
+.act-as-row-main small { overflow: hidden; color: #75837b; font-size: 11.5px; text-overflow: ellipsis; }
+.act-as-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 3px; color: #7d8a83; font-size: 10.5px; }
+.act-as-status.status-active { border-color: #cfe6d9; background: #eef7f1; color: #1d6b4b; }
+.act-as-status.status-suspended { border-color: #eedda9; background: #fff5d8; color: #866116; }
+.act-as-status.status-archived { border-color: #e3e3e3; background: #f2f2f2; color: #6b6b6b; }
+.act-as-login { flex: 0 0 auto; white-space: nowrap; }
+
+@media (max-width: 640px) {
+  .act-as-row { flex-direction: column; align-items: stretch; }
+  .act-as-login { width: 100%; }
+}
+
+/* Persistent reminder that a superadmin is working inside someone else's business. */
+.act-as-banner { position: sticky; z-index: 1100; top: 0; display: flex; align-items: center; gap: 12px; padding: 9px clamp(14px, 3vw, 28px); background: #1c2b23; color: #eef4f0; font-size: 12px; line-height: 1.4; }
+.act-as-banner strong { color: #fff; font-weight: 650; }
+.act-as-banner-tag { flex: 0 0 auto; padding: 3px 8px; border-radius: 999px; background: #f0b429; color: #2a2005; font-size: 10px; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; }
+.act-as-banner-exit { flex: 0 0 auto; margin-left: auto; padding: 6px 12px; border: 1px solid rgb(255 255 255 / 34%); border-radius: 8px; background: transparent; color: #fff; cursor: pointer; font: inherit; font-weight: 600; white-space: nowrap; }
+.act-as-banner-exit:hover:not(:disabled) { background: rgb(255 255 255 / 12%); }
+.act-as-banner-exit:disabled { cursor: progress; opacity: .7; }
+
+@media (max-width: 720px) {
+  .act-as-banner { flex-wrap: wrap; font-size: 11.5px; }
+  .act-as-banner-exit { margin-left: 0; width: 100%; }
+}
+
 .sidebar-user-card {
   display: flex;
   align-items: center;

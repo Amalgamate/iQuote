@@ -290,6 +290,35 @@ const whatsapp = createWhatsAppService(prisma as never, { encrypt: encryptWhatsA
   }
 })
 
+// Platform signup codes use a separate WhatsApp session and never share a
+// tenant's connected number or assistant conversations.
+const platformWhatsApp = createWhatsAppService({ ...prisma, whatsAppConnection: prisma.platformWhatsAppConnection } as never, { encrypt: encryptWhatsAppSession, decrypt: decryptWhatsAppSession })
+let platformOtpQueue: Promise<unknown> = Promise.resolve()
+let platformOtpLastSentAt = 0
+const platformOtpPendingPhones = new Set<string>()
+
+function queuePlatformOtp(phone: string, code: string, persist: () => Promise<unknown>) {
+  if (platformOtpPendingPhones.has(phone)) throw new Error('A verification code is already being sent to this number. Please wait.')
+  platformOtpPendingPhones.add(phone)
+  const task = platformOtpQueue.then(async () => {
+    const waitMs = Math.max(0, 2000 - (Date.now() - platformOtpLastSentAt))
+    if (waitMs) await new Promise((resolve) => setTimeout(resolve, waitMs))
+    await platformWhatsApp.send('platform', phone, `Your iQuote sign-up verification code is ${code}. It expires in 10 minutes. If you did not request this code, ignore this message.`)
+    platformOtpLastSentAt = Date.now()
+    await persist()
+  }).finally(() => { platformOtpPendingPhones.delete(phone) })
+  platformOtpQueue = task.catch(() => undefined)
+  return task
+}
+
+function normalizeInternationalWhatsAppPhone(input: unknown) {
+  const raw = String(input ?? '').trim()
+  if (!raw) return null
+  const digits = raw.replace(/[\s().-]/g, '').replace(/^00/, '+')
+  const normalized = digits.startsWith('+') ? digits.slice(1) : digits
+  return /^[1-9]\d{7,14}$/.test(normalized) ? normalized : null
+}
+
 function encryptPlatformNcbaSecret(value: string) {
   if (!emailEncryptionKey || emailEncryptionKey.length < 32) throw new Error('Platform credential encryption is not configured on the server.')
   const iv = randomBytes(12)
@@ -539,6 +568,10 @@ async function writeSuperadminAudit(req: Request, actor: { id: string; email: st
 
 function verificationDigest(email: string, code: string) {
   return createHmac('sha256', appSecret).update(`${email}:${code}`).digest('hex')
+}
+
+function phoneVerificationDigest(email: string, phone: string, code: string) {
+  return createHmac('sha256', appSecret).update(`${email}:${phone}:${code}`).digest('hex')
 }
 
 function createdEmailKey(email: string) {
@@ -1530,6 +1563,11 @@ app.post('/api/auth/google/signup/start', publicRateLimit, async (req, res) => {
   if (await prisma.user.findUnique({ where: { email }, select: { id: true } })) {
     return res.status(409).json({ code: 'ACCOUNT_EXISTS', message: 'An iQuote account already uses this Google email. Sign in instead.' })
   }
+  await prisma.signupVerification.upsert({
+    where: { email },
+    update: { verifiedAt: new Date() },
+    create: { email, codeHash: verificationDigest(email, randomBytes(32).toString('hex')), expiresAt: new Date(Date.now() + 15 * 60 * 1000), verifiedAt: new Date() },
+  })
   res.json({ name: identity.name?.trim() || email.split('@')[0], email })
 })
 
@@ -1552,11 +1590,19 @@ app.post('/api/auth/google/signup', publicRateLimit, async (req, res) => {
   const businessType = String(req.body?.businessType ?? '').trim() || null
   const country = String(req.body?.country ?? '').trim()
   const phone = String(req.body?.phone ?? '').trim() || null
+  const whatsappPhone = normalizeInternationalWhatsAppPhone(req.body?.whatsappPhone)
   const plan = String(req.body?.plan ?? 'STARTER').toUpperCase()
-  if (!businessName || !country) return res.status(400).json({ message: 'Business name and country are required.' })
+  if (!businessName || !country || !whatsappPhone) return res.status(400).json({ message: 'Business name, country and a valid WhatsApp number with country code are required.' })
   if (!['STARTER', 'GROWTH', 'TEAM'].includes(plan)) return res.status(400).json({ message: 'Choose an available plan.' })
+  const verification = await prisma.signupVerification.findUnique({ where: { email } })
+  if (!verification?.verifiedAt || verification.verifiedAt < new Date(Date.now() - 15 * 60 * 1000) || verification.phone !== whatsappPhone || !verification.phoneVerifiedAt || verification.phoneVerifiedAt < new Date(Date.now() - 15 * 60 * 1000)) {
+    return res.status(403).json({ message: 'Verify your WhatsApp number before creating your workspace.' })
+  }
   if (await prisma.user.findUnique({ where: { email }, select: { id: true } })) {
     return res.status(409).json({ code: 'ACCOUNT_EXISTS', message: 'An iQuote account already uses this Google email. Sign in instead.' })
+  }
+  if (await prisma.user.findUnique({ where: { phone: whatsappPhone }, select: { id: true } })) {
+    return res.status(409).json({ message: 'This WhatsApp number is already linked to an account.' })
   }
 
   const trialEndsAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000)
@@ -1568,7 +1614,7 @@ app.post('/api/auth/google/signup', publicRateLimit, async (req, res) => {
         data: {
           name, email, googleSubject: identity.sub,
           passwordHash: await bcrypt.hash(randomBytes(32).toString('base64url'), 10),
-          emailVerifiedAt: new Date(),
+          emailVerifiedAt: verification.verifiedAt, phone: whatsappPhone, phoneVerifiedAt: verification.phoneVerifiedAt,
         },
         select: { id: true, name: true, email: true, role: true },
       })
@@ -1625,10 +1671,11 @@ app.post('/api/auth/register', async (req, res) => {
   const businessType = String(req.body?.businessType ?? '').trim() || null
   const country = String(req.body?.country ?? '').trim()
   const phone = String(req.body?.phone ?? '').trim() || null
+  const whatsappPhone = normalizeInternationalWhatsAppPhone(req.body?.whatsappPhone)
   const plan = String(req.body?.plan ?? 'STARTER').toUpperCase()
 
-  if (!name || !email || password.length < 8 || !businessName || !country) {
-    return res.status(400).json({ message: 'Name, email, password, business name and country are required.' })
+  if (!name || !email || password.length < 8 || !businessName || !country || !whatsappPhone) {
+    return res.status(400).json({ message: 'Name, email, password, business name, country and a valid WhatsApp number with country code are required.' })
   }
   if (!['STARTER', 'GROWTH', 'TEAM'].includes(plan)) return res.status(400).json({ message: 'Choose an available plan.' })
 
@@ -1636,10 +1683,16 @@ app.post('/api/auth/register', async (req, res) => {
   if (!verification?.verifiedAt || verification.verifiedAt < new Date(Date.now() - 15 * 60 * 1000)) {
     return res.status(403).json({ message: 'Verify your email before creating your workspace.' })
   }
+  if (verification.phone !== whatsappPhone || !verification.phoneVerifiedAt || verification.phoneVerifiedAt < new Date(Date.now() - 15 * 60 * 1000)) {
+    return res.status(403).json({ message: 'Verify your WhatsApp number before creating your workspace.' })
+  }
 
   const existingUser = await prisma.user.findUnique({ where: { email } })
   if (existingUser) {
     return res.status(409).json({ message: 'An account with that email already exists.' })
+  }
+  if (await prisma.user.findUnique({ where: { phone: whatsappPhone }, select: { id: true } })) {
+    return res.status(409).json({ message: 'This WhatsApp number is already linked to an account.' })
   }
 
   const passwordHash = await bcrypt.hash(password, 10)
@@ -1647,7 +1700,7 @@ app.post('/api/auth/register', async (req, res) => {
   const industryPack = await getIndustryPack(businessType)
   const user = await prisma.$transaction(async (transaction) => {
     const created = await transaction.user.create({
-      data: { name, email, passwordHash, emailVerifiedAt: verification.verifiedAt },
+      data: { name, email, passwordHash, emailVerifiedAt: verification.verifiedAt, phone: whatsappPhone, phoneVerifiedAt: verification.phoneVerifiedAt },
       select: { id: true, name: true, email: true, role: true },
     })
     const subdomain = await allocateSubdomain(transaction, businessName)
@@ -1734,6 +1787,45 @@ app.post('/api/auth/verification/send', publicRateLimit, async (req, res) => {
   })
   const localSimulation = !apiKey && process.env.NODE_ENV !== 'production'
   res.json({ delivery: emailSent ? 'sent' : 'simulation', ...(localSimulation ? { devCode: code } : {}) })
+})
+
+app.post('/api/auth/phone-verification/send', publicRateLimit, async (req, res) => {
+  const email = String(req.body?.email ?? '').trim().toLowerCase()
+  const phone = normalizeInternationalWhatsAppPhone(req.body?.phone)
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ message: 'Enter a valid email address.' })
+  if (!phone) return res.status(400).json({ message: 'Enter a valid WhatsApp number with its country code, for example +254700000000.' })
+  if (await prisma.user.findUnique({ where: { email }, select: { id: true } })) return res.status(409).json({ message: 'An account with that email already exists. Sign in instead.' })
+  const verification = await prisma.signupVerification.findUnique({ where: { email } })
+  if (!verification?.verifiedAt || verification.verifiedAt < new Date(Date.now() - 15 * 60 * 1000)) return res.status(403).json({ message: 'Verify your email before requesting a WhatsApp code.' })
+  if (verification.phoneLastSentAt && Date.now() - verification.phoneLastSentAt.getTime() < 60_000) return res.status(429).json({ message: 'Please wait a minute before requesting another WhatsApp code.' })
+  const recentPhoneRequest = await prisma.signupVerification.findFirst({ where: { phone, phoneLastSentAt: { gt: new Date(Date.now() - 60_000) } }, select: { email: true } })
+  if (recentPhoneRequest || platformOtpPendingPhones.has(phone)) return res.status(429).json({ message: 'A code was recently requested for this WhatsApp number. Please wait a minute before trying again.' })
+  if (await prisma.user.findUnique({ where: { phone }, select: { id: true } })) return res.status(409).json({ message: 'This WhatsApp number is already linked to an account.' })
+  const code = String(randomInt(100_000, 1_000_000))
+  try {
+    await queuePlatformOtp(phone, code, () => prisma.signupVerification.update({ where: { email }, data: {
+      phone, phoneCodeHash: phoneVerificationDigest(email, phone, code), phoneExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+      phoneVerifiedAt: null, phoneAttempts: 0, phoneLastSentAt: new Date(),
+    } }))
+  } catch (error) {
+    const busy = error instanceof Error && error.message.includes('already being sent')
+    return res.status(busy ? 429 : 503).json({ message: error instanceof Error ? error.message : 'The iQuote verification WhatsApp is not connected. Please try again later.' })
+  }
+  return res.json({ delivery: 'sent' })
+})
+
+app.post('/api/auth/phone-verification/verify', publicRateLimit, async (req, res) => {
+  const email = String(req.body?.email ?? '').trim().toLowerCase()
+  const phone = normalizeInternationalWhatsAppPhone(req.body?.phone)
+  const code = String(req.body?.code ?? '').replace(/\s/g, '')
+  if (!phone || !/^\d{6}$/.test(code)) return res.status(400).json({ message: 'Enter the six-digit code sent to your WhatsApp.' })
+  const verification = await prisma.signupVerification.findUnique({ where: { email } })
+  if (!verification?.verifiedAt || verification.verifiedAt < new Date(Date.now() - 15 * 60 * 1000) || verification.phone !== phone || !verification.phoneCodeHash || !verification.phoneExpiresAt || verification.phoneExpiresAt < new Date() || verification.phoneAttempts >= 5 || verification.phoneCodeHash !== phoneVerificationDigest(email, phone, code)) {
+    if (verification && verification.phoneAttempts < 5) await prisma.signupVerification.update({ where: { email }, data: { phoneAttempts: { increment: 1 } } })
+    return res.status(400).json({ message: 'That WhatsApp code is invalid or expired. Request a new code and try again.' })
+  }
+  await prisma.signupVerification.update({ where: { email }, data: { phoneVerifiedAt: new Date(), phoneCodeHash: null, phoneExpiresAt: null } })
+  return res.json({ verified: true })
 })
 
 app.post('/api/auth/password/forgot', publicRateLimit, async (req, res) => {
@@ -1839,6 +1931,37 @@ app.delete('/api/settings/whatsapp', requireAuth, async (req, res) => {
   if (!user || !organisationId) return res.status(404).json({ message: 'Business workspace not found.' })
   if (!['OWNER', 'ADMIN'].includes(user.teamRole ?? '')) return res.status(403).json({ message: 'Only a workspace owner or admin can disconnect WhatsApp.' })
   await whatsapp.disconnect(organisationId)
+  return res.json({ status: 'DISCONNECTED' })
+})
+
+app.get('/api/superadmin/whatsapp', requireSuperadmin, async (_req, res) => {
+  const state = await platformWhatsApp.status('platform')
+  const pairing = state.status === 'CONNECTING' || state.status === 'RECONNECTING'
+  return res.json({
+    status: state.status, phoneNumber: state.phoneNumber, connectedAt: state.connectedAt,
+    lastError: state.lastError,
+    qrImage: pairing && state.qr ? await QRCode.toDataURL(state.qr, { width: 260, margin: 1 }) : null,
+    encryptionReady: Boolean(whatsappEncryptionKey),
+  })
+})
+
+app.post('/api/superadmin/whatsapp/connect', requireSuperadmin, async (req, res) => {
+  if (!whatsappEncryptionKey) return res.status(503).json({ message: 'WhatsApp session encryption is not configured on the server.' })
+  try {
+    await platformWhatsApp.begin('platform')
+    const state = await platformWhatsApp.status('platform')
+    const actor = getRequestUser(req)
+    if (actor) await writeSuperadminAudit(req, actor, 'PLATFORM_WHATSAPP_PAIRING_STARTED', 'PLATFORM_WHATSAPP', 'platform', 'Started pairing the iQuote signup verification WhatsApp number.')
+    return res.status(202).json({ ...state, qrImage: state.qr ? await QRCode.toDataURL(state.qr, { width: 260, margin: 1 }) : null, encryptionReady: true })
+  } catch (error) {
+    return res.status(409).json({ message: error instanceof Error ? error.message : 'Could not start platform WhatsApp pairing.' })
+  }
+})
+
+app.delete('/api/superadmin/whatsapp', requireSuperadmin, async (req, res) => {
+  await platformWhatsApp.disconnect('platform')
+  const actor = getRequestUser(req)
+  if (actor) await writeSuperadminAudit(req, actor, 'PLATFORM_WHATSAPP_DISCONNECTED', 'PLATFORM_WHATSAPP', 'platform', 'Disconnected the iQuote signup verification WhatsApp number.')
   return res.json({ status: 'DISCONNECTED' })
 })
 
@@ -2459,6 +2582,20 @@ app.get('/api/auth/me', async (req, res) => {
     return res.json({ user, mfaRequired: Boolean(account?.mfaEnabled), mfaSetupRequired: !account?.mfaEnabled })
   }
 
+  // A superadmin who is looking inside a workspace keeps their platform role, but the UI
+  // needs to know which business is open so it can render the workspace and offer a way back.
+  // Only a workspace explicitly pinned through /api/superadmin/act-as counts — a superadmin
+  // who happens to own a business must still land on the admin dashboard.
+  if (user.role === 'SUPERADMIN') {
+    const pinned = await prisma.user.findUnique({ where: { id: user.id }, select: { activeOrganisationId: true } })
+    const actingOrganisation = pinned?.activeOrganisationId
+      ? await prisma.organisation.findUnique({ where: { id: pinned.activeOrganisationId }, select: { id: true, name: true, status: true } })
+      : null
+    if (actingOrganisation) {
+      return res.json({ user: { ...user, teamRole: 'OWNER' }, actingOrganisation })
+    }
+  }
+
   res.json({ user })
 })
 
@@ -2493,6 +2630,59 @@ app.post('/api/auth/switch-org', requireAuth, async (req, res) => {
   if (!membership) return res.status(403).json({ message: 'You are not a member of this organisation.' })
   await prisma.user.update({ where: { id: user.id }, data: { activeOrganisationId: organisationId } })
   res.json({ ok: true, organisationId })
+})
+
+// A superadmin is not a member of any workspace, so /api/auth/switch-org cannot be used to
+// look inside one. These two endpoints let a superadmin pin a workspace as the active
+// organisation for support work, and step back out to the platform dashboard afterwards.
+app.get('/api/superadmin/act-as', requireSuperadmin, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const pinned = await prisma.user.findUnique({ where: { id: user.id }, select: { activeOrganisationId: true } })
+  if (!pinned?.activeOrganisationId) return res.json({ organisation: null })
+  const organisation = await prisma.organisation.findUnique({
+    where: { id: pinned.activeOrganisationId },
+    select: { id: true, name: true, status: true },
+  })
+  if (!organisation) return res.json({ organisation: null })
+  res.json({ organisation })
+})
+
+app.post('/api/superadmin/act-as', requireSuperadmin, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = String(req.body?.organisationId ?? '').trim()
+  const reason = String(req.body?.reason ?? '').trim().slice(0, 500)
+  if (!organisationId) return res.status(400).json({ message: 'organisationId is required.' })
+
+  const organisation = await prisma.organisation.findUnique({
+    where: { id: organisationId },
+    select: { id: true, name: true, status: true },
+  })
+  if (!organisation) return res.status(404).json({ message: 'Workspace not found.' })
+
+  await prisma.$transaction(async (transaction) => {
+    await transaction.user.update({ where: { id: user.id }, data: { activeOrganisationId: organisation.id } })
+    await writeSuperadminAudit(req, user, 'WORKSPACE_ACT_AS_STARTED', 'WORKSPACE', organisation.id, `Opened ${organisation.name ?? organisation.id} to troubleshoot it as the business.`, { reason: reason || null, requestedAt: new Date().toISOString() }, transaction)
+  })
+
+  res.json({ ok: true, organisation })
+})
+
+app.delete('/api/superadmin/act-as', requireSuperadmin, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const pinned = await prisma.user.findUnique({ where: { id: user.id }, select: { activeOrganisationId: true } })
+  const previous = pinned?.activeOrganisationId
+    ? await prisma.organisation.findUnique({ where: { id: pinned.activeOrganisationId }, select: { id: true, name: true } })
+    : null
+
+  await prisma.$transaction(async (transaction) => {
+    await transaction.user.update({ where: { id: user.id }, data: { activeOrganisationId: null } })
+    await writeSuperadminAudit(req, user, 'WORKSPACE_ACT_AS_ENDED', 'WORKSPACE', previous?.id ?? null, previous ? `Returned to the platform dashboard from ${previous.name ?? previous.id}.` : 'Returned to the platform dashboard.', { organisationId: previous?.id ?? null }, transaction)
+  })
+
+  res.json({ ok: true })
 })
 
 function addOneMonth(from: Date) {
@@ -13042,6 +13232,7 @@ if (isMainModule) {
     const server = app.listen(port, () => {
       console.log(`iQuote API listening on http://localhost:${port}`)
       void whatsapp.startSavedConnections().catch((error) => console.error('[whatsapp] connection restore failed', error))
+      void platformWhatsApp.startSavedConnections().catch((error) => console.error('[whatsapp] platform connection restore failed', error))
     })
     // A process that cannot bind its port is useless, but the container would
     // still look alive (dumb-init keeps running) while the health check quietly

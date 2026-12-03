@@ -22,6 +22,8 @@ type User = {
   teamRole?: string
 }
 
+type ActingOrganisation = { id: string; name: string | null; status: string }
+
 function App() {
   const pathname = window.location.pathname
 
@@ -45,6 +47,8 @@ function App() {
   const isBusinessPage = pathname === '/business'
 
   const [user, setUser] = useState<User | null>(null)
+  const [actingOrganisation, setActingOrganisation] = useState<ActingOrganisation | null>(null)
+  const [exitingActAs, setExitingActAs] = useState(false)
   const [loading, setLoading] = useState(true)
   const [adminMfaLogin, setAdminMfaLogin] = useState(false)
   const [billingLocked, setBillingLocked] = useState(false)
@@ -71,14 +75,18 @@ function App() {
 
     const loadSession = async () => {
       try {
-        const response = await apiRequest<{ user?: User; mfaRequired?: boolean; mfaSetupRequired?: boolean }>('/api/auth/me')
+        const response = await apiRequest<{ user?: User; mfaRequired?: boolean; mfaSetupRequired?: boolean; actingOrganisation?: ActingOrganisation | null }>('/api/auth/me')
         if (response.mfaRequired || response.mfaSetupRequired) {
           setAdminMfaLogin(true)
           setUser(null)
         } else {
           const activeUser = response.user ?? null
           setUser(activeUser)
-          if (activeUser && activeUser.role !== 'SUPERADMIN') {
+          const acting = response.actingOrganisation ?? null
+          setActingOrganisation(acting)
+          // A superadmin inside a workspace also needs the real billing state, because payment
+          // problems are one of the most common things they are asked to check.
+          if (activeUser && (activeUser.role !== 'SUPERADMIN' || acting)) {
             try {
               const billing = await apiRequest<{ locked: boolean }>('/api/billing/status')
               setBillingLocked(billing.locked)
@@ -105,6 +113,17 @@ function App() {
     } finally {
       setUser(null)
       setBillingLocked(false)
+    }
+  }
+
+  const exitActAs = async () => {
+    setExitingActAs(true)
+    try {
+      await apiRequest('/api/superadmin/act-as', { method: 'DELETE' })
+      window.location.replace('/')
+    } catch {
+      // Leave the banner in place so the superadmin can retry rather than silently staying.
+      setExitingActAs(false)
     }
   }
 
@@ -136,7 +155,7 @@ function App() {
     return <MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} />
   }
 
-  if (user.role === 'SUPERADMIN') {
+  if (user.role === 'SUPERADMIN' && !actingOrganisation) {
     return <SuperadminDashboard user={user} onLogout={handleLogout} />
   }
 
@@ -147,7 +166,29 @@ function App() {
   // QuoteWorkspace handles business profile loading, settings, and all workspace pages.
   // If businessProfile is missing (edge case after registration), QuoteWorkspace's
   // settings page provides the business setup form.
-  return <QuoteWorkspace user={user} onLogout={handleLogout} onOpenBilling={(reason) => { setBillingReason(reason); setBillingOpen(true) }} />
+  // A superadmin in "act as business" mode gets the same workspace plus a banner back to admin.
+  return (
+    <>
+      {actingOrganisation && (
+        <div className="act-as-banner" role="status">
+          <span className="act-as-banner-tag">Superadmin</span>
+          <span>
+            You are inside <strong>{actingOrganisation.name ?? 'this business'}</strong> as its owner.
+            Changes you make here are real, and every action is written to the platform audit log.
+          </span>
+          <button
+            type="button"
+            className="act-as-banner-exit"
+            disabled={exitingActAs}
+            onClick={() => void exitActAs()}
+          >
+            {exitingActAs ? 'Returning…' : '← Back to admin'}
+          </button>
+        </div>
+      )}
+      <QuoteWorkspace user={user} onLogout={handleLogout} onOpenBilling={(reason) => { setBillingReason(reason); setBillingOpen(true) }} />
+    </>
+  )
 }
 
 export default App
