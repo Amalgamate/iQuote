@@ -172,6 +172,15 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
   const [workspaceDetailLoading, setWorkspaceDetailLoading] = useState(false)
   const [workspaceDrawerOpen, setWorkspaceDrawerOpen] = useState(false)
   const [paymentMessage, setPaymentMessage] = useState('')
+
+  // Success toasts clear themselves so a stale "Payment recorded" never
+  // sits next to a later, unrelated action.
+  useEffect(() => {
+    if (!paymentMessage) return
+    const timer = window.setTimeout(() => setPaymentMessage(''), 8000)
+    return () => window.clearTimeout(timer)
+  }, [paymentMessage])
+
   useEffect(() => {
     if (!workspaceDrawerOpen) return
     const previousOverflow = document.body.style.overflow
@@ -577,6 +586,7 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
   const markWorkspacePaid = async (id: string, input: { plan: string; reason: string; extendFrom: 'LATEST' | 'NOW'; reopen: boolean }) => {
     setWorkspaceActionBusy(true)
     setError('')
+    setPaymentMessage('')
     try {
       const result = await apiRequest<{ subscription: { currentPeriodEndsAt: string }; workspaceStatus: string; reopenedFrom: 'SUSPENDED' | 'ARCHIVED' | null }>(`/api/superadmin/workspaces/${encodeURIComponent(id)}/mark-paid`, { method: 'POST', body: JSON.stringify(input) })
       await loadAll()
@@ -907,7 +917,7 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
           {workspaceDrawerOpen && <div className="workspace-drawer-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setWorkspaceDrawerOpen(false); setWorkspaceDetail(null) } }}>
             <aside className="workspace-drawer" role="dialog" aria-modal="true" aria-label={workspaceDetail ? `${workspaceDetail.workspace.name} workspace controls` : 'Workspace controls'}>
               <button type="button" className="workspace-drawer-close" aria-label="Close workspace controls" onClick={() => { setWorkspaceDrawerOpen(false); setWorkspaceDetail(null) }}>×</button>
-              {workspaceDetailLoading || !workspaceDetail ? <div className="workspace-loading">Loading workspace controls…</div> : <WorkspaceDetailView data={workspaceDetail} actionBusy={workspaceActionBusy} onApprove={(reason) => approveWorkspace(workspaceDetail.workspace.id, reason)} onSuspend={(reason) => updateWorkspaceLifecycle(workspaceDetail.workspace.id, 'suspend', reason)} onRestore={() => updateWorkspaceLifecycle(workspaceDetail.workspace.id, 'restore')} onArchive={(reason) => updateWorkspaceLifecycle(workspaceDetail.workspace.id, 'archive', reason)} onUnarchive={() => updateWorkspaceLifecycle(workspaceDetail.workspace.id, 'unarchive')} onChangePlan={(plan, reason) => updateWorkspacePlan(workspaceDetail.workspace.id, plan, reason)} onMarkPaid={(input) => markWorkspacePaid(workspaceDetail.workspace.id, input)} paymentMessage={paymentMessage} onDelete={(confirmName, reason) => permanentlyDeleteWorkspace(workspaceDetail.workspace.id, confirmName, reason)} onBack={() => { setWorkspaceDrawerOpen(false); setWorkspaceDetail(null) }} />}
+              {workspaceDetailLoading || !workspaceDetail ? <div className="workspace-loading">Loading workspace controls…</div> : <WorkspaceDetailView data={workspaceDetail} actionBusy={workspaceActionBusy} onApprove={(reason) => approveWorkspace(workspaceDetail.workspace.id, reason)} onSuspend={(reason) => updateWorkspaceLifecycle(workspaceDetail.workspace.id, 'suspend', reason)} onRestore={() => updateWorkspaceLifecycle(workspaceDetail.workspace.id, 'restore')} onArchive={(reason) => updateWorkspaceLifecycle(workspaceDetail.workspace.id, 'archive', reason)} onUnarchive={() => updateWorkspaceLifecycle(workspaceDetail.workspace.id, 'unarchive')} onChangePlan={(plan, reason) => updateWorkspacePlan(workspaceDetail.workspace.id, plan, reason)} onMarkPaid={(input) => markWorkspacePaid(workspaceDetail.workspace.id, input)} onDismissPaymentMessage={() => setPaymentMessage('')} paymentMessage={paymentMessage} error={error} onDelete={(confirmName, reason) => permanentlyDeleteWorkspace(workspaceDetail.workspace.id, confirmName, reason)} onBack={() => { setWorkspaceDrawerOpen(false); setWorkspaceDetail(null) }} />}
             </aside>
           </div>}
           </>
@@ -1203,7 +1213,7 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
   )
 }
 
-function WorkspaceDetailView({ data, actionBusy, paymentMessage, onApprove, onSuspend, onRestore, onArchive, onUnarchive, onChangePlan, onMarkPaid, onDelete, onBack }: { data: WorkspaceDetailData; actionBusy: boolean; paymentMessage: string; onApprove: (reason: string) => void; onSuspend: (reason: string) => void; onRestore: () => void; onArchive: (reason: string) => void; onUnarchive: () => void; onChangePlan: (plan: string, reason: string) => void; onMarkPaid: (input: { plan: string; reason: string; extendFrom: 'LATEST' | 'NOW'; reopen: boolean }) => void; onDelete: (confirmName: string, reason: string) => void; onBack: () => void }) {
+function WorkspaceDetailView({ data, actionBusy, paymentMessage, error, onApprove, onSuspend, onRestore, onArchive, onUnarchive, onChangePlan, onMarkPaid, onDismissPaymentMessage, onDelete, onBack }: { data: WorkspaceDetailData; actionBusy: boolean; paymentMessage: string; error: string; onApprove: (reason: string) => void; onSuspend: (reason: string) => void; onRestore: () => void; onArchive: (reason: string) => void; onUnarchive: () => void; onChangePlan: (plan: string, reason: string) => void; onMarkPaid: (input: { plan: string; reason: string; extendFrom: 'LATEST' | 'NOW'; reopen: boolean }) => void; onDismissPaymentMessage: () => void; onDelete: (confirmName: string, reason: string) => void; onBack: () => void }) {
   const [suspensionReason, setSuspensionReason] = useState('')
   const [archiveReason, setArchiveReason] = useState('')
   const [approvalReason, setApprovalReason] = useState('')
@@ -1218,6 +1228,7 @@ function WorkspaceDetailView({ data, actionBusy, paymentMessage, onApprove, onSu
   const { workspace, recentQuotes, recentJobs, recentInvoices } = data
   const joined = new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium' }).format(new Date(workspace.createdAt))
   return <section className="workspace-content workspace-detail-page workspace-drawer-content">
+    {error && <div className="workspace-alert workspace-alert-inline" role="alert"><span>{error}</span></div>}
     <div className="list-toolbar">
       <div><button className="dashboard-text-link" type="button" onClick={onBack}>← All workspaces</button><p className="workspace-eyebrow" style={{ marginTop: 12 }}>Workspace profile · Joined {joined}</p><h2>{workspace.name}</h2><p>{workspace.businessType ?? 'General business'}{workspace.country ? ` · ${workspace.country}` : ''}</p></div>
       <span className={planBadgeClass(workspace.subscription?.status ?? '')}>{workspace.subscription?.plan ?? 'FREE'}<small>{trialStatus(workspace)}</small></span>
@@ -1259,7 +1270,9 @@ function WorkspaceDetailView({ data, actionBusy, paymentMessage, onApprove, onSu
         <input id="workspace-paid-reason" className="input-control" minLength={5} maxLength={500} required value={paidReason} onChange={(event) => setPaidReason(event.target.value)} placeholder="For example: KES 3,500 received by bank transfer, ref 88214" />
         <button type="submit" className="quiet-button" disabled={actionBusy || workspace.status === 'ARCHIVED' || !workspace.subscription || paidReason.trim().length < 5}>{actionBusy ? 'Recording…' : 'Record payment and extend access'}</button>
       </form>
-      {paymentMessage && <p role="status">{paymentMessage}</p>}
+      {!workspace.subscription && <p className="workspace-hint">This workspace has no subscription record, so a payment cannot be recorded against it yet.</p>}
+      {workspace.status === 'ARCHIVED' && <p className="workspace-hint">Restore this workspace from archive first — payments cannot be recorded against archived workspaces.</p>}
+      {paymentMessage && <div className="workspace-toast workspace-toast-success" role="status" aria-live="polite"><span>{paymentMessage}</span><button type="button" className="workspace-toast-dismiss" aria-label="Dismiss" onClick={onDismissPaymentMessage}>×</button></div>}
     </section>
 
     <section className="workspace-panel workspace-permanent-delete-note">
