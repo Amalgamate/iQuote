@@ -24,6 +24,7 @@ import PriceListsPanel from './PriceListsPanel'
 import RestockingPanel from './RestockingPanel'
 import BookshopEnquiriesPanel, { type BookshopEnquiry } from './BookshopEnquiriesPanel'
 import CatalogueQrPanel from './CatalogueQrPanel'
+import BooklistEnquiryQrPanel from './BooklistEnquiryQrPanel'
 import DataTransferPanel from './DataTransferPanel'
 import WorkspaceAssistant, { type DraftProposal } from './WorkspaceAssistant'
 import ContactsModule from './ContactsModule'
@@ -1756,6 +1757,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                   {marketplaceProfile.role === 'BUYER' && <p className="marketplace-buyer-ready">Your buyer profile is active. You can now post RFQs.</p>}
                 </section>
                 {(marketplaceProfile.role === 'SUPPLIER' || marketplaceProfile.role === 'BOTH') && <CatalogueQrPanel verified={marketplaceProfile.verificationStatus === 'VERIFIED'} />}
+                {(marketplaceProfile.role === 'SUPPLIER' || marketplaceProfile.role === 'BOTH') && <BooklistEnquiryQrPanel verified={marketplaceProfile.verificationStatus === 'VERIFIED'} />}
                 {enterpriseSummary?.account && (
                   <section className={`workspace-panel enterprise-account-banner ${enterpriseSummary.active ? 'active' : 'inactive'}`} aria-label="Enterprise account">
                     <div className="enterprise-account-heading">

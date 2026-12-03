@@ -24,6 +24,14 @@ interface EnquiryResponse {
   id?: string
 }
 
+interface SupplierSummary {
+  orgId: string
+  displayName: string
+  name: string
+  logoUrl: string | null
+  description: string | null
+}
+
 const GRADES = [
   'Playgroup',
   'PP1',
@@ -51,6 +59,7 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
 
   const [bookshops, setBookshops] = useState<BookshopOption[]>([])
   const [bookshopsLoaded, setBookshopsLoaded] = useState(false)
+  const [selectedSupplier, setSelectedSupplier] = useState<SupplierSummary | null>(null)
 
   const [parentName, setParentName] = useState('')
   const [phone, setPhone] = useState('')
@@ -64,6 +73,18 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const [referenceNumber, setReferenceNumber] = useState('')
+
+  useEffect(() => {
+    if (!businessId) return
+    let cancelled = false
+    fetch(`/api/public/marketplace/suppliers/${encodeURIComponent(businessId)}`)
+      .then((r) => r.json())
+      .then((data: SupplierSummary) => {
+        if (!cancelled) setSelectedSupplier(data)
+      })
+      .catch(() => { if (!cancelled) setSelectedSupplier(null) })
+    return () => { cancelled = true }
+  }, [businessId])
 
   useEffect(() => {
     let cancelled = false
@@ -205,8 +226,20 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
           <span>Request</span>
         </div>
 
+        {selectedSupplier && (
+          <div className="enquiry-shop-header">
+            {selectedSupplier.logoUrl && <img src={selectedSupplier.logoUrl} alt="" className="enquiry-shop-logo" />}
+            <div>
+              <h1>Send your booklist to {selectedSupplier.displayName || selectedSupplier.name}</h1>
+              <p>Fill in the form below and {selectedSupplier.displayName || selectedSupplier.name} will prepare your school booklist quote.</p>
+            </div>
+          </div>
+        )}
+
+        {!selectedSupplier && <>
         <h1>Submit your booklist</h1>
         <p>Fill in the form below and a verified bookshop will prepare your school booklist quote.</p>
+        </>}
 
         <div className="form-field">
           <label htmlFor="parentName">Parent / Guardian name *</label>

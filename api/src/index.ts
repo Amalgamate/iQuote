@@ -6211,6 +6211,30 @@ app.get('/api/marketplace/profile/catalogue-qr', requireAuth, async (req, res) =
   return res.json({ catalogueUrl, svg })
 })
 
+app.get('/api/marketplace/profile/booklist-enquiry-qr', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'No workspace found.' })
+  const profile = await prisma.marketplaceProfile.findUnique({
+    where: { organisationId },
+    select: { role: true, verificationStatus: true, displayName: true },
+  })
+  if (!profile || !['SUPPLIER', 'BOTH'].includes(profile.role)) return res.status(409).json({ message: 'Set up a supplier marketplace profile to share a booklist request form.' })
+  if (profile.verificationStatus !== 'VERIFIED') return res.status(409).json({ message: 'Your shareable booklist form will be available once your supplier profile is verified.' })
+
+  const baseUrl = (process.env.PLATFORM_URL ?? 'http://localhost:5174').replace(/\/$/, '')
+  const formUrl = `${baseUrl}/suppliers/${encodeURIComponent(organisationId)}/request?utm_source=shop-qr`
+  const svg = await QRCode.toString(formUrl, {
+    type: 'svg',
+    errorCorrectionLevel: 'H',
+    margin: 4,
+    width: 800,
+    color: { dark: '#0F765D', light: '#FFFFFF' },
+  })
+  return res.json({ formUrl, svg, displayName: profile.displayName })
+})
+
 app.post('/api/marketplace/profile', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
   if (!user) return res.status(401).json({ message: 'Unauthorized' })

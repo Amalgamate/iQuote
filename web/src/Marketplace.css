@@ -742,6 +742,32 @@
   margin: 0 0 8px;
 }
 
+.enquiry-shop-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 32px;
+}
+
+.enquiry-shop-logo {
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  border-radius: 12px;
+  border: 1px solid var(--blue-rule);
+  background: #fff;
+  padding: 4px;
+  flex-shrink: 0;
+}
+
+.enquiry-shop-header h1 {
+  margin-bottom: 4px;
+}
+
+.enquiry-shop-header p {
+  margin: 0;
+}
+
 .enquiry-form p {
   color: var(--blue-muted);
   font-size: 14px;

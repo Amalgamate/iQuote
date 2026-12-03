@@ -188,4 +188,40 @@ describe('Marketplace profile registration', { skip: !TEST_DB && 'No DATABASE_UR
     expect(response.body.profile.verificationStatus).toBe('VERIFIED')
     expect(response.body.profile.pilotCohort).toBe(true)
   })
+
+  it('returns a booklist enquiry QR for a verified supplier', async () => {
+    const response = await request(app)
+      .get('/api/marketplace/profile/booklist-enquiry-qr')
+      .set('Cookie', supplier.cookie)
+      .set('Origin', 'http://localhost:5173')
+
+    expect(response.status).toBe(200)
+    expect(response.body.formUrl).toContain(`/suppliers/${encodeURIComponent(supplier.organisationId)}/request`)
+    expect(response.body.formUrl).toContain('utm_source=shop-qr')
+    expect(response.body.svg).toContain('<svg')
+    expect(response.body.displayName).toBeTruthy()
+  })
+
+  it('rejects a booklist enquiry QR before the supplier profile is verified', async () => {
+    // Create a fresh supplier profile and leave it unverified.
+    const fresh = await createTenant('UnverifiedSupplier')
+    await request(app)
+      .post('/api/marketplace/profile')
+      .set('Cookie', fresh.cookie)
+      .set('Origin', 'http://localhost:5173')
+      .send(profileBody('SUPPLIER'))
+
+    const response = await request(app)
+      .get('/api/marketplace/profile/booklist-enquiry-qr')
+      .set('Cookie', fresh.cookie)
+      .set('Origin', 'http://localhost:5173')
+
+    expect(response.status).toBe(409)
+    expect(response.body.message).toMatch(/verified/i)
+
+    // Clean up this extra tenant
+    await prisma.session.deleteMany({ where: { userId: fresh.userId } })
+    await prisma.organisation.delete({ where: { id: fresh.organisationId } })
+    await prisma.user.delete({ where: { id: fresh.userId } })
+  })
 })
