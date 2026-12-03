@@ -11,6 +11,7 @@ import PwaControls from './PwaControls'
 import DocumentDesignSettings from './DocumentDesignSettings'
 import JobsPanel from './JobsPanel'
 import InvoicesPanel from './InvoicesPanel'
+import FinancePanel from './FinancePanel'
 import ReportsPanel from './ReportsPanel'
 import TeamPanel from './TeamPanel'
 import SuppliersPanel from './SuppliersPanel'
@@ -115,7 +116,7 @@ type AiDraftResponse = {
   questions: string[]
   warnings: string[]
 }
-type Page = 'dashboard' | 'quotes' | 'contacts' | 'inbox' | 'services' | 'jobs' | 'invoices' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation' | 'suppliers' | 'marketplace' | 'procurement' | 'price-lists' | 'restocking'
+type Page = 'dashboard' | 'quotes' | 'contacts' | 'inbox' | 'services' | 'jobs' | 'invoices' | 'delivery-notes' | 'receipts' | 'profit-loss' | 'expenses' | 'chart-of-accounts' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation' | 'suppliers' | 'marketplace' | 'procurement' | 'price-lists' | 'restocking'
 type ChartRange = '7D' | '30D' | '90D' | '1Y'
 type CustomerForm = { id: string; name: string; phone: string; email: string }
 type EmailSettings = { provider: 'PLATFORM' | 'CUSTOM'; senderName: string; senderEmail: string; customDomain: string; domainStatus: string; domainRecords: unknown[] | null; apiKeySet: boolean; encryptionReady: boolean; platformSenderAvailable: boolean }
@@ -531,6 +532,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const [businessForm, setBusinessForm] = useState(emptyBusiness)
   const [industryTypes, setIndustryTypes] = useState(fallbackIndustryTypes)
   const [customers, setCustomers] = useState<Customer[]>([])
+  const [contactsRoleFilter, setContactsRoleFilter] = useState<'ALL' | 'CUSTOMER'>('ALL')
   const [serviceItems, setServiceItems] = useState<ServiceItem[]>([])
   const [priceLists, setPriceLists] = useState<PriceList[]>([])
   const [quoteTemplates, setQuoteTemplates] = useState<QuoteTemplate[]>([])
@@ -1635,7 +1637,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     changePage('quotes')
     setQuoteStatusFilter('APPROVED')
   }
-  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'contacts' || page === 'inbox' ? 'Operations Desk' : page === 'services' || page === 'price-lists' ? 'Catalogue & pricing' : page === 'jobs' ? 'Jobs' : page === 'invoices' ? 'Finance' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'marketplace' ? 'Marketplace' : page === 'procurement' ? 'Procurement' : page === 'restocking' ? 'Restocking' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
+  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'contacts' || page === 'inbox' ? 'Operations Desk' : page === 'services' || page === 'price-lists' ? 'Catalogue & pricing' : page === 'jobs' ? 'Projects' : page === 'invoices' ? 'Invoices' : page === 'delivery-notes' ? 'Delivery notes' : page === 'receipts' ? 'Receipts' : page === 'profit-loss' ? 'Profit & loss' : page === 'expenses' ? 'Expenses' : page === 'chart-of-accounts' ? 'Chart of accounts' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'marketplace' ? 'Marketplace' : page === 'procurement' ? 'Procurement' : page === 'restocking' ? 'Restocking' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
 
   if (loading) return <main className="workspace-loading">Loading your workspace…</main>
 
@@ -1648,23 +1650,28 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
         <nav className="app-navigation" aria-label="Workspace navigation">
           {([
             { title: 'Workspace', items: [
-              { key: 'dashboard', label: 'Overview', glyph: '▦' }, { key: 'quotes', label: 'Quotes', glyph: '▤' },
-              { key: 'contacts', label: 'Operations Desk', glyph: '✉' },
+              { key: 'dashboard', label: 'Overview', glyph: '▦' },
+              { key: 'contacts', label: 'Contacts', glyph: '♙' },
               { key: 'services', label: 'Catalogue & pricing', glyph: '◇' },
               { key: 'procurement', label: 'Procurement', glyph: '▧', module: 'procurement' },
               { key: 'suppliers', label: 'Suppliers', glyph: '⊞', module: 'suppliers' },
               { key: 'restocking', label: 'Restocking', glyph: '↻', module: 'restocking' },
             ] },
+            { title: 'Sales', items: [
+              { key: 'quotes', label: 'Quotes', glyph: '▤' }, { key: 'invoices', label: 'Invoices', glyph: '▧' },
+              { key: 'delivery-notes', label: 'Delivery notes', glyph: '⇢' }, { key: 'receipts', label: 'Receipts', glyph: '▣' },
+            ] },
             { title: 'Find work', items: [{ key: 'marketplace', label: 'Marketplace', glyph: '◎', module: 'marketplace' }] },
-            { title: 'Deliver work', items: [{ key: 'jobs', label: 'Jobs', glyph: '▣' }] },
-            { title: 'Money & insights', items: [{ key: 'invoices', label: 'Finance', glyph: '＄' }, { key: 'reports', label: 'Reports', glyph: '▥' }] },
+            { title: 'Deliver work', items: [{ key: 'jobs', label: 'Projects', glyph: '▣' }] },
+            { title: 'Finance', items: [{ key: 'profit-loss', label: 'Profit & loss', glyph: '↗' }, { key: 'expenses', label: 'Expenses', glyph: '−' }, { key: 'chart-of-accounts', label: 'Chart of accounts', glyph: '▦' }] },
+            { title: 'Insights', items: [{ key: 'reports', label: 'Reports', glyph: '▥' }] },
             { title: 'Account', items: [{ key: 'team', label: 'Team', glyph: '♟' }, { key: 'settings', label: 'Settings', glyph: '⚙' }] },
           ] as Array<{ title: string; items: Array<{ key: Page; label: string; glyph: string; module?: string }> }>).map((group) => {
             const visibleItems = group.items.filter((item) => !item.module || modules.includes(item.module))
             if (group.title === 'Workspace' && !growthFeaturesEnabled) {
-              return <div className="sidebar-nav-group" key={group.title}><span className="sidebar-section-label">{group.title}</span>{visibleItems.filter((item) => item.key !== 'restocking').map((item) => <button key={item.key} type="button" className={`app-nav-item ${page === item.key || (item.key === 'contacts' && page === 'inbox') || (item.key === 'services' && page === 'price-lists') ? 'active' : ''}`} onClick={() => item.key === 'services' ? changeCatalogueView(catalogueKindFilter) : changePage(item.key)}><span className="nav-icon nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span>{item.key === 'quotes' && quotes.length > 0 && <small>{quotes.length}</small>}</button>)}</div>
+              return <div className="sidebar-nav-group" key={group.title}><span className="sidebar-section-label">{group.title}</span>{visibleItems.filter((item) => item.key !== 'restocking').map((item) => item.key === 'contacts' ? <div className="sidebar-nested-group" key={item.key}><button type="button" className={`app-nav-item ${page === 'contacts' && contactsRoleFilter === 'ALL' || page === 'inbox' ? 'active' : ''}`} onClick={() => { setContactsRoleFilter('ALL'); changePage('contacts') }}><span className="nav-icon nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span></button><button type="button" className={`app-nav-item sidebar-nested-item ${page === 'contacts' && contactsRoleFilter === 'CUSTOMER' ? 'active' : ''}`} onClick={() => { setContactsRoleFilter('CUSTOMER'); changePage('contacts') }}><span>Customers</span></button></div> : <button key={item.key} type="button" className={`app-nav-item ${page === item.key || (item.key === 'services' && page === 'price-lists') ? 'active' : ''}`} onClick={() => item.key === 'services' ? changeCatalogueView(catalogueKindFilter) : changePage(item.key)}><span className="nav-icon nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span>{item.key === 'quotes' && quotes.length > 0 && <small>{quotes.length}</small>}</button>)}</div>
             }
-            return <div className={`sidebar-nav-group ${group.title === 'Account' ? 'sidebar-nav-account' : ''}`} key={group.title}><span className="sidebar-section-label">{group.title}</span>{visibleItems.filter((item) => item.key !== 'restocking' || growthFeaturesEnabled).map((item) => <button key={item.key} type="button" className={`app-nav-item ${page === item.key || (item.key === 'contacts' && page === 'inbox') || (item.key === 'services' && page === 'price-lists') ? 'active' : ''}`} onClick={() => item.key === 'services' ? changeCatalogueView(catalogueKindFilter) : changePage(item.key)}><span className="nav-icon nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span>{item.key === 'quotes' && quotes.length > 0 && <small>{quotes.length}</small>}</button>)}</div>
+            return <div className={`sidebar-nav-group ${group.title === 'Account' ? 'sidebar-nav-account' : ''}`} key={group.title}><span className="sidebar-section-label">{group.title}</span>{visibleItems.filter((item) => item.key !== 'restocking' || growthFeaturesEnabled).map((item) => item.key === 'contacts' ? <div className="sidebar-nested-group" key={item.key}><button type="button" className={`app-nav-item ${page === 'contacts' && contactsRoleFilter === 'ALL' || page === 'inbox' ? 'active' : ''}`} onClick={() => { setContactsRoleFilter('ALL'); changePage('contacts') }}><span className="nav-icon nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span></button><button type="button" className={`app-nav-item sidebar-nested-item ${page === 'contacts' && contactsRoleFilter === 'CUSTOMER' ? 'active' : ''}`} onClick={() => { setContactsRoleFilter('CUSTOMER'); changePage('contacts') }}><span>Customers</span></button></div> : <button key={item.key} type="button" className={`app-nav-item ${page === item.key || (item.key === 'services' && page === 'price-lists') ? 'active' : ''}`} onClick={() => item.key === 'services' ? changeCatalogueView(catalogueKindFilter) : changePage(item.key)}><span className="nav-icon nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span>{item.key === 'quotes' && quotes.length > 0 && <small>{quotes.length}</small>}</button>)}</div>
           })}
           <button type="button" className={`app-nav-item ${page === 'dashboard' ? 'active' : ''}`} onClick={() => changePage('dashboard')}>
             <span className="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></svg></span>
@@ -1805,7 +1812,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
         )}
 
         {(page === 'contacts' || page === 'inbox') && <section className="workspace-content operations-desk-nav"><nav className="operations-desk-tabs" aria-label="Operations Desk sections"><button type="button" className={page === 'contacts' ? 'active' : ''} aria-current={page === 'contacts' ? 'page' : undefined} onClick={() => changePage('contacts')}>People &amp; organisations</button><button type="button" className={page === 'inbox' ? 'active' : ''} aria-current={page === 'inbox' ? 'page' : undefined} onClick={() => changePage('inbox')}>Inbox &amp; conversations</button></nav></section>}
-        {page === 'contacts' && <ContactsModule user={user} onCustomersChanged={() => void loadCustomers()} />}
+        {page === 'contacts' && <ContactsModule user={user} roleFilter={contactsRoleFilter} onCustomersChanged={() => void loadCustomers()} />}
         {page === 'inbox' && <InboxModule user={user} onOpenQuote={(quoteId) => void openConversation(quoteId)} />}
         {page === 'services' && (
           <section className="workspace-content">
@@ -1925,7 +1932,13 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
         {page === 'jobs' && business && <JobsPanel business={business} customers={customers} currency={business.currency} canManageJobs={user.teamRole === 'OWNER' || user.teamRole === 'ADMIN'} onInvoiceCreated={() => { setPage('invoices'); void apiRequest<TrialUsage>('/api/billing/status').then(setTrialUsage).catch(() => undefined) }} onNavigate={(p) => changePage(p as Page)} />}
 
+        {(page === 'profit-loss' || page === 'expenses' || page === 'chart-of-accounts') && <FinancePanel view={page} onNavigate={(p) => changePage(p as Page)} />}
+
         {page === 'invoices' && business && <InvoicesPanel business={business} customers={customers} currency={business.currency} canManageFinancials={user.teamRole !== 'MEMBER'} onOpenQuotes={openApprovedQuotes} />}
+
+        {page === 'delivery-notes' && <section className="workspace-content sales-document-page"><div className="list-toolbar"><div><p className="workspace-eyebrow">Sales documents</p><h2>Delivery notes</h2><p>Record and share what has been delivered to a customer.</p></div></div><div className="workspace-panel sales-document-empty"><span className="sales-document-icon">⇢</span><h3>Delivery notes are not set up yet</h3><p>Jobs can track work progress today. A dedicated delivery note flow that creates, numbers, and shares customer delivery records still needs to be built.</p><button className="button button-secondary" type="button" onClick={() => changePage('jobs')}>Open jobs</button></div></section>}
+
+        {page === 'receipts' && <section className="workspace-content sales-document-page"><div className="list-toolbar"><div><p className="workspace-eyebrow">Sales documents</p><h2>Receipts</h2><p>Receipts are issued for payments recorded against an invoice.</p></div></div><div className="workspace-panel sales-document-empty"><span className="sales-document-icon">▣</span><h3>View receipts from invoices</h3><p>Open an invoice to see its payments, download each receipt, or email a receipt to the customer.</p><button className="button button-primary" type="button" onClick={() => changePage('invoices')}>Open invoices</button></div></section>}
 
         {page === 'reports' && business && <ReportsPanel onNavigate={(p) => changePage(p as Page)} />}
 

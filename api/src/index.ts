@@ -3052,10 +3052,13 @@ app.get('/api/contacts', requireAuth, async (req, res) => {
   if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
   const search = String(req.query.search ?? '').trim()
   const categoryId = String(req.query.categoryId ?? '').trim()
+  const role = String(req.query.role ?? '').trim().toUpperCase()
   const archived = req.query.archived === 'true'
   const page = Math.max(1, Number(req.query.page ?? 1) || 1)
   const limit = Math.min(200, Math.max(1, Number(req.query.limit ?? 100) || 100))
   const where: PrismaTypes.ContactWhereInput = { organisationId, ...(archived ? {} : { archivedAt: null }) }
+  if (role === 'CUSTOMER') where.customer = { isNot: null }
+  if (role === 'SUPPLIER') where.supplier = { isNot: null }
   if (search) where.OR = [{ name: { contains: search, mode: 'insensitive' } }, { company: { contains: search, mode: 'insensitive' } }, { email: { contains: search, mode: 'insensitive' } }, { phone: { contains: search, mode: 'insensitive' } }]
   if (categoryId) where.categories = { some: { categoryId } }
   const [contacts, categories, totalCount] = await Promise.all([
@@ -11863,6 +11866,32 @@ app.post('/api/superadmin/mfa/disable', requireSuperadmin, async (req, res) => {
 })
 
 // ---- Stage 15: Tenant reports ----
+
+app.get('/api/finance/accounting', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const range = String(req.query?.range ?? 'month').toLowerCase()
+  const now = new Date()
+  const from = new Date(now)
+  if (range === 'year') from.setMonth(0, 1)
+  else if (range === 'quarter') from.setMonth(Math.floor(now.getMonth() / 3) * 3, 1)
+  else from.setDate(1)
+  from.setHours(0, 0, 0, 0)
+  const [payments, expenses, outstandingInvoices] = await Promise.all([
+    prisma.payment.findMany({ where: { organisationId, paymentDate: { gte: from, lte: now } }, include: { refunds: { select: { amount: true } }, invoice: { select: { invoiceNumber: true, customer: { select: { name: true } } } } }, orderBy: { paymentDate: 'desc' } }),
+    prisma.jobCost.findMany({ where: { job: { organisationId }, incurredAt: { gte: from, lte: now } }, include: { job: { select: { id: true, title: true, currency: true } } }, orderBy: { incurredAt: 'desc' } }),
+    prisma.invoice.findMany({ where: { organisationId, status: { in: ['SENT', 'PARTIALLY_PAID', 'OVERDUE'] } }, select: { currency: true, balanceDue: true } }),
+  ])
+  const incomeByCurrency: Record<string, number> = {}
+  const expensesByCurrency: Record<string, number> = {}
+  const receivablesByCurrency: Record<string, number> = {}
+  for (const payment of payments) incomeByCurrency[payment.currency] = (incomeByCurrency[payment.currency] ?? 0) + Number(payment.amount) - payment.refunds.reduce((sum, refund) => sum + Number(refund.amount), 0)
+  for (const expense of expenses) expensesByCurrency[expense.currency] = (expensesByCurrency[expense.currency] ?? 0) + Number(expense.amount)
+  for (const invoice of outstandingInvoices) receivablesByCurrency[invoice.currency] = (receivablesByCurrency[invoice.currency] ?? 0) + Number(invoice.balanceDue)
+  return res.json({ range, from: from.toISOString(), to: now.toISOString(), incomeByCurrency, expensesByCurrency, receivablesByCurrency, payments: payments.map((payment) => ({ id: payment.id, receiptNumber: payment.receiptNumber, invoiceNumber: payment.invoice.invoiceNumber, customer: payment.invoice.customer.name, date: payment.paymentDate, currency: payment.currency, amount: Number(payment.amount), refunded: payment.refunds.reduce((sum, refund) => sum + Number(refund.amount), 0), method: payment.method })), expenses: expenses.map((expense) => ({ id: expense.id, projectId: expense.job.id, project: expense.job.title, category: expense.category, description: expense.description, date: expense.incurredAt, currency: expense.currency, amount: Number(expense.amount) })) })
+})
 
 app.get('/api/reports', requireAuth, async (req, res) => {
   const user = getRequestUser(req)

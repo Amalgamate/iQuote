@@ -152,6 +152,7 @@ function formatCostTotals(costs: Cost[], fallbackCurrency: string): string {
 }
 
 type JobAssignee = { id: string; name: string; email: string; teamRole: string }
+type ProjectProfitability = { id: string; title: string; currency: string; estimated: number; actualCosts: number; invoiced: number; collected: number; margin: number | null }
 
 export default function JobsPanel({ customers, currency, canManageJobs, onInvoiceCreated, onNavigate }: { business: Business; customers: Customer[]; currency: string; canManageJobs: boolean; onInvoiceCreated: () => void; onNavigate?: (page: string) => void }) {
   const [jobs, setJobs] = useState<Job[]>([])
@@ -167,10 +168,12 @@ export default function JobsPanel({ customers, currency, canManageJobs, onInvoic
   const [teamMembers, setTeamMembers] = useState<JobAssignee[]>([])
   const [approvedQuotes, setApprovedQuotes] = useState<ApprovedQuote[]>([])
   const [invoiceDraftBusy, setInvoiceDraftBusy] = useState(false)
+  const [projectProfitability, setProjectProfitability] = useState<ProjectProfitability[]>([])
 
   useEffect(() => {
     void loadJobs()
     void apiRequest<{ members: JobAssignee[] }>('/api/team').then((response) => setTeamMembers(response.members)).catch(() => setTeamMembers([]))
+    void apiRequest<{ jobProfitability: ProjectProfitability[] }>('/api/reports?range=1y').then((response) => setProjectProfitability(response.jobProfitability)).catch(() => setProjectProfitability([]))
   }, [])
 
   const loadJobs = async () => {
@@ -185,9 +188,9 @@ export default function JobsPanel({ customers, currency, canManageJobs, onInvoic
       setApprovedQuotes(quoteResponse.quotes.filter((quote) => !quote.jobs?.length))
     } catch (requestError) {
       if ((requestError as { code?: string }).code === 'PLAN_FEATURE_UNAVAILABLE') {
-        setPlanGate(requestError instanceof Error ? requestError.message : 'Jobs are not available on your current plan.')
+        setPlanGate(requestError instanceof Error ? requestError.message : 'Projects are not available on your current plan.')
       } else {
-        setError(requestError instanceof Error ? requestError.message : 'Unable to load jobs.')
+        setError(requestError instanceof Error ? requestError.message : 'Unable to load projects.')
       }
     } finally {
       setLoading(false)
@@ -205,17 +208,17 @@ export default function JobsPanel({ customers, currency, canManageJobs, onInvoic
       const response = await apiRequest<JobResponse>(`/api/jobs/${job.id}`)
       setSelectedJob(response.job)
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to load job details.')
+      setError(requestError instanceof Error ? requestError.message : 'Unable to load project details.')
     }
   }
 
   const openJobModal = () => {
     if (!customers.length) {
-      setError('Add a customer first before creating a job.')
+      setError('Add a customer first before creating a project.')
       return
     }
     if (!approvedQuotes.length) {
-      setError('Approve a quote first. Each new job must track work from an accepted quote.')
+      setError('Approve a quote first. Each new project must track work from an accepted quote.')
       return
     }
     const firstQuote = approvedQuotes[0]
@@ -320,9 +323,9 @@ export default function JobsPanel({ customers, currency, canManageJobs, onInvoic
       <div className="list-toolbar">
         <div>
           <p className="workspace-eyebrow">Deliver work</p>
-          <h2>Jobs</h2>
+          <h2>Projects</h2>
         </div>
-        <button className="button button-primary" type="button" onClick={() => jobModal ? setJobModal(false) : openJobModal()}>{jobModal ? 'Cancel' : 'New job'}</button>
+        <button className="button button-primary" type="button" onClick={() => jobModal ? setJobModal(false) : openJobModal()}>{jobModal ? 'Cancel' : 'New project'}</button>
       </div>
 
       {planGate && <div className="workspace-alert" role="alert"><span className="plan-badge">Growth</span><span>{planGate}</span><a href="#settings" onClick={(e) => { e.preventDefault(); onNavigate?.('settings') }} className="btn btn-sm">Upgrade your plan</a></div>}
@@ -338,13 +341,13 @@ export default function JobsPanel({ customers, currency, canManageJobs, onInvoic
 
       <section className="workspace-panel">
         {loading ? (
-          <div className="panel-empty"><p>Loading jobs…</p></div>
+          <div className="panel-empty"><p>Loading projects…</p></div>
         ) : filteredJobs.length > 0 ? (
           <div className="table-scroll">
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Job</th>
+                  <th>Project</th>
                   <th>Customer</th>
                   <th>Quote</th>
                   <th>Invoice</th>
@@ -374,20 +377,22 @@ export default function JobsPanel({ customers, currency, canManageJobs, onInvoic
           </div>
         ) : (
           <div className="panel-empty">
-            <h3>{jobs.length === 0 ? 'No jobs yet' : 'No jobs match this filter'}</h3>
+            <h3>{jobs.length === 0 ? 'No projects yet' : 'No projects match this filter'}</h3>
             <p>{jobs.length === 0 ? 'Start each project from an approved quote. The invoice and customer updates stay linked to that work.' : 'Try a different status filter.'}</p>
-            {jobs.length === 0 && <button className="button button-primary" type="button" onClick={openJobModal}>Create your first job</button>}
+            {jobs.length === 0 && <button className="button button-primary" type="button" onClick={openJobModal}>Create your first project</button>}
           </div>
         )}
       </section>
 
+      {projectProfitability.length > 0 && <section className="workspace-panel project-profitability-report"><div className="panel-heading"><div><h2>Project profitability</h2><p>Compare accepted quote estimates with recorded costs, invoicing, and collections.</p></div></div><div className="table-scroll"><table className="data-table"><thead><tr><th>Project</th><th>Currency</th><th>Estimate</th><th>Actual costs</th><th>Invoiced</th><th>Collected</th><th>Margin</th></tr></thead><tbody>{projectProfitability.map((project) => <tr key={project.id}><td><strong>{project.title}</strong></td><td>{project.currency}</td><td>{project.estimated ? formatMoney(project.estimated, project.currency) : '—'}</td><td>{formatMoney(project.actualCosts, project.currency)}</td><td>{formatMoney(project.invoiced, project.currency)}</td><td>{formatMoney(project.collected, project.currency)}</td><td className={project.margin === null ? '' : project.margin >= 0 ? 'amount-positive' : 'amount-negative'}>{project.margin === null ? '—' : formatMoney(project.margin, project.currency)}</td></tr>)}</tbody></table></div></section>}
+
       {jobModal && <section className="workspace-panel job-create-panel">
-          <div className="panel-heading"><div><p className="workspace-eyebrow">Deliver work</p><h2>Start a job from an approved quote</h2><p>Job ownership, project tracking, and invoicing stay connected to the accepted quote.</p></div></div>
+          <div className="panel-heading"><div><p className="workspace-eyebrow">Deliver work</p><h2>Start a project from an approved quote</h2><p>Project ownership, tracking, and invoicing stay connected to the accepted quote.</p></div></div>
           <form className="job-create-form" onSubmit={(event) => void submitJob(event)}>
             <label className="field-label">Approved quote<select className="input-control" required value={jobForm.quoteId} onChange={(event) => { const quote = approvedQuotes.find((item) => item.id === event.target.value); setJobForm((current) => ({ ...current, quoteId: event.target.value, ...(quote ? { customerId: quote.customer.id, title: quote.lines[0]?.description || quote.documentNumber } : {}) })) }}><option value="">Choose an approved quote</option>{approvedQuotes.map((quote) => <option key={quote.id} value={quote.id}>{quote.documentNumber} · {quote.customer.name} · {formatMoney(quote.total, quote.currency)}</option>)}</select><small className="field-hint">The customer and invoice source are taken from this accepted quote.</small></label>
-            <label className="field-label">Job title<input className="input-control" required value={jobForm.title} onChange={(event) => setJobForm((current) => ({ ...current, title: event.target.value }))} placeholder="e.g. Bathroom renovation" /></label>
+            <label className="field-label">Project title<input className="input-control" required value={jobForm.title} onChange={(event) => setJobForm((current) => ({ ...current, title: event.target.value }))} placeholder="e.g. Bathroom renovation" /></label>
             <label className="field-label">Customer<select className="input-control" required disabled value={jobForm.customerId} onChange={(event) => setJobForm((current) => ({ ...current, customerId: event.target.value }))}>{customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label>
-            {canManageJobs && teamMembers.length > 0 && <label className="field-label">Job owner<select className="input-control" value={jobForm.ownerId} onChange={(event) => setJobForm((current) => ({ ...current, ownerId: event.target.value }))}>{teamMembers.map((member) => <option key={member.id} value={member.id}>{member.name} · {member.teamRole.toLowerCase()}</option>)}</select></label>}
+            {canManageJobs && teamMembers.length > 0 && <label className="field-label">Project owner<select className="input-control" value={jobForm.ownerId} onChange={(event) => setJobForm((current) => ({ ...current, ownerId: event.target.value }))}>{teamMembers.map((member) => <option key={member.id} value={member.id}>{member.name} · {member.teamRole.toLowerCase()}</option>)}</select></label>}
             <label className="field-label">Description<textarea className="input-control" rows={3} value={jobForm.description} onChange={(event) => setJobForm((current) => ({ ...current, description: event.target.value }))} placeholder="Brief scope of work" /></label>
             <div className="settings-grid">
               <label className="field-label">Status<select className="input-control" value={jobForm.status} onChange={(event) => setJobForm((current) => ({ ...current, status: event.target.value as JobStatus }))}>{Object.entries(jobStatusNames).map(([status, label]) => <option key={status} value={status}>{label}</option>)}</select></label>
@@ -397,7 +402,7 @@ export default function JobsPanel({ customers, currency, canManageJobs, onInvoic
             {jobError && <p className="form-error" role="alert">{jobError}</p>}
             <div className="table-action-group job-create-actions">
               <button type="button" className="button button-secondary" onClick={() => setJobModal(false)}>Cancel</button>
-              <button type="submit" className="button button-primary" disabled={saving}>{saving ? 'Creating…' : 'Create job'}</button>
+              <button type="submit" className="button button-primary" disabled={saving}>{saving ? 'Creating…' : 'Create project'}</button>
             </div>
           </form>
         </section>}
@@ -595,7 +600,7 @@ function JobDetail({ job, currency, customers, onBack, onStatusChange, onJobUpda
     <section className="workspace-content">
       <div className="list-toolbar">
         <div>
-          <button className="link-button" type="button" onClick={onBack}>← All jobs</button>
+          <button className="link-button" type="button" onClick={onBack}>← All projects</button>
           <p className="workspace-eyebrow">Job detail</p>
           <h2>{job.title}</h2>
         </div>
@@ -617,7 +622,7 @@ function JobDetail({ job, currency, customers, onBack, onStatusChange, onJobUpda
           <div><span>Start date</span><strong>{formatDate(job.startDate)}</strong></div>
           <div><span>End date</span><strong>{formatDate(job.endDate)}</strong></div>
           <div><span>Created</span><strong>{formatDate(job.createdAt)}</strong></div>
-          {canManageJobs && <label>Job owner<select className="input-control" value={job.ownerId} onChange={(event) => onOwnerChange(event.target.value)}>{teamMembers.map((member) => <option key={member.id} value={member.id}>{member.name} · {member.teamRole.toLowerCase()}</option>)}</select></label>}
+          {canManageJobs && <label>Project owner<select className="input-control" value={job.ownerId} onChange={(event) => onOwnerChange(event.target.value)}>{teamMembers.map((member) => <option key={member.id} value={member.id}>{member.name} · {member.teamRole.toLowerCase()}</option>)}</select></label>}
         </div>
         {job.description && <div className="job-description"><span>Description</span><p>{job.description}</p></div>}
       </section>

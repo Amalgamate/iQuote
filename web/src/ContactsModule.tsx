@@ -9,10 +9,10 @@ type Contact = {
   categories: ContactCategory[]; conversationCount: number
 }
 type ContactForm = { id: string; name: string; company: string; email: string; phone: string; source: string; notes: string; categoryIds: string[]; roles: string[] }
-type Props = { user: { teamRole?: string }; onCustomersChanged: () => void }
+type Props = { user: { teamRole?: string }; roleFilter?: 'ALL' | 'CUSTOMER'; onCustomersChanged: () => void }
 const blankForm: ContactForm = { id: '', name: '', company: '', email: '', phone: '', source: '', notes: '', categoryIds: [], roles: [] }
 
-export default function ContactsModule({ user, onCustomersChanged }: Props) {
+export default function ContactsModule({ user, roleFilter = 'ALL', onCustomersChanged }: Props) {
   const [contacts, setContacts] = useState<Contact[]>([])
   const [categories, setCategories] = useState<ContactCategory[]>([])
   const [search, setSearch] = useState('')
@@ -27,12 +27,12 @@ export default function ContactsModule({ user, onCustomersChanged }: Props) {
   const canManage = user.teamRole === 'OWNER' || user.teamRole === 'ADMIN'
 
   const load = useCallback(async () => {
-    const params = new URLSearchParams({ search, categoryId, archived: String(showArchived), page: String(page), limit: '100' })
+    const params = new URLSearchParams({ search, categoryId, archived: String(showArchived), page: String(page), limit: '100', ...(roleFilter === 'ALL' ? {} : { role: roleFilter }) })
     const result = await apiRequest<{ contacts: Contact[]; categories: ContactCategory[]; totalCount: number }>(`/api/contacts?${params}`)
     setContacts(result.contacts)
     setCategories(result.categories)
     setTotalCount(result.totalCount)
-  }, [search, categoryId, showArchived, page])
+  }, [search, categoryId, showArchived, page, roleFilter])
 
   useEffect(() => { void load().catch((e) => setError(e instanceof Error ? e.message : 'Could not load contacts.')) }, [load])
   const totalByRole = useMemo(() => ({ customers: contacts.filter((c) => c.roles.includes('CUSTOMER')).length, suppliers: contacts.filter((c) => c.roles.includes('SUPPLIER')).length }), [contacts])
@@ -66,7 +66,7 @@ export default function ContactsModule({ user, onCustomersChanged }: Props) {
   }
 
   return <section className="workspace-content contacts-module">
-    <div className="contacts-heading list-toolbar"><div><p className="workspace-eyebrow">People and organisations</p><h2>Contacts</h2><p>One directory for customers, suppliers, and the people who message your business.</p></div><div className="contacts-actions"><DataTransferPanel kind="customers" search={search} enabled={canManage} onImported={() => { void load(); onCustomersChanged() }} /><button className="button button-primary" type="button" onClick={() => setForm({ ...blankForm })} disabled={!canManage}>＋ Add contact</button></div></div>
+    <div className="contacts-heading list-toolbar"><div><p className="workspace-eyebrow">People and organisations</p><h2>{roleFilter === 'CUSTOMER' ? 'Customers' : 'Contacts'}</h2><p>{roleFilter === 'CUSTOMER' ? 'Customers connected to your quotes and business conversations.' : 'One directory for customers, suppliers, and the people who message your business.'}</p></div><div className="contacts-actions"><DataTransferPanel kind="customers" search={search} enabled={canManage} onImported={() => { void load(); onCustomersChanged() }} /><button className="button button-primary" type="button" onClick={() => setForm({ ...blankForm })} disabled={!canManage}>＋ Add contact</button></div></div>
     <div className="contacts-summary"><article><strong>{totalCount}</strong><span>{showArchived ? 'Contacts including archived' : 'People & organisations'}</span></article><article><strong>{totalByRole.customers}</strong><span>Customers on this page</span></article><article><strong>{totalByRole.suppliers}</strong><span>Suppliers on this page</span></article><article><strong>{contacts.reduce((sum, c) => sum + c.conversationCount, 0)}</strong><span>Conversations on this page</span></article></div>
     {error && <div className="workspace-alert" role="alert">{error}<button type="button" onClick={() => setError('')}>×</button></div>}
     <div className="contacts-tools"><input className="input-control" value={search} onChange={(event) => { setPage(1); setSearch(event.target.value) }} placeholder="Search name, company, email, phone" aria-label="Search contacts" /><select className="input-control" value={categoryId} onChange={(event) => { setPage(1); setCategoryId(event.target.value) }}><option value="">All categories</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select><label className="contacts-archived-toggle"><input type="checkbox" checked={showArchived} onChange={(event) => { setPage(1); setShowArchived(event.target.checked) }} /> Include archived</label></div>
