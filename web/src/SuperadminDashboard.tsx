@@ -139,6 +139,15 @@ type SuperadminPage = 'revenue' | 'workspaces' | 'accounts' | 'settings' | 'repo
 type PlatformSettingsSection = 'operations' | 'billing' | 'industry' | 'system'
 
 type PaginatedWorkspaces = { workspaces: WorkspaceRow[]; totalCount: number; hasMore: boolean }
+type WorkspaceColumnKey = 'business' | 'owner' | 'country' | 'status' | 'plan' | 'quotes' | 'value' | 'customers' | 'joined' | 'actions'
+const WORKSPACE_COLUMN_OPTIONS: Array<{ key: WorkspaceColumnKey; label: string; weight: number }> = [
+  { key: 'business', label: 'Business', weight: 1.7 }, { key: 'owner', label: 'Owner & email', weight: 1.8 },
+  { key: 'country', label: 'Country', weight: .7 }, { key: 'status', label: 'Workspace status', weight: .85 },
+  { key: 'plan', label: 'Plan', weight: .9 }, { key: 'quotes', label: 'Quotes', weight: .6 },
+  { key: 'value', label: 'Value quoted', weight: 1 }, { key: 'customers', label: 'Customers', weight: .7 },
+  { key: 'joined', label: 'Joined', weight: .85 }, { key: 'actions', label: 'Actions', weight: .55 },
+]
+const DEFAULT_WORKSPACE_COLUMNS: WorkspaceColumnKey[] = ['business', 'owner', 'status', 'plan', 'actions']
 
 const BILLING_PLAN_NAMES = ['STARTER', 'GROWTH', 'TEAM'] as const
 
@@ -205,6 +214,14 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
   const [workspaceStatusFilter, setWorkspaceStatusFilter] = useState('CURRENT')
+  const [workspaceColumns, setWorkspaceColumns] = useState<WorkspaceColumnKey[]>(() => {
+    try {
+      const stored = JSON.parse(localStorage.getItem('iquote-superadmin-workspace-columns') ?? 'null')
+      if (!Array.isArray(stored)) return DEFAULT_WORKSPACE_COLUMNS
+      const valid = stored.filter((key): key is WorkspaceColumnKey => WORKSPACE_COLUMN_OPTIONS.some((column) => column.key === key))
+      return [...new Set<WorkspaceColumnKey>(['business', ...valid, 'actions'])]
+    } catch { return DEFAULT_WORKSPACE_COLUMNS }
+  })
   const [mfaEnabled, setMfaEnabled] = useState(false)
   const [mfaSecret, setMfaSecret] = useState('')
   const [mfaCode, setMfaCode] = useState('')
@@ -742,6 +759,19 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
   }, [page, settingsSection])
 
   const filteredWorkspaces = workspaces
+  const visibleWorkspaceColumns = WORKSPACE_COLUMN_OPTIONS.filter((column) => workspaceColumns.includes(column.key))
+  const workspaceColumnWeight = visibleWorkspaceColumns.reduce((sum, column) => sum + column.weight, 0)
+  const setWorkspaceColumnVisible = (key: WorkspaceColumnKey, visible: boolean) => {
+    setWorkspaceColumns((current) => {
+      const next = visible ? [...new Set([...current, key])] : current.filter((item) => item !== key)
+      try { localStorage.setItem('iquote-superadmin-workspace-columns', JSON.stringify(next)) } catch { /* Column preferences remain available for this session. */ }
+      return next
+    })
+  }
+  const resetWorkspaceColumns = () => {
+    setWorkspaceColumns(DEFAULT_WORKSPACE_COLUMNS)
+    try { localStorage.removeItem('iquote-superadmin-workspace-columns') } catch { /* The default view remains active for this session. */ }
+  }
 
   const heading = page === 'revenue' ? 'Revenue' : page === 'workspaces' ? 'Workspace Management' : page === 'accounts' ? 'Users & devices' : page === 'settings' ? 'Platform Settings' : page === 'marketplace' ? (marketplaceAdminTab === 'disputes' ? 'Marketplace disputes' : 'Marketplace profiles') : 'Subscriber Reports'
 
@@ -877,28 +907,30 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
             <div className="list-toolbar">
               <div><p className="workspace-eyebrow">Platform</p><h2>All client workspaces</h2></div>
             </div>
-            <div className="filter-row">
+            <div className="filter-row admin-workspace-filters">
               <input className="input-control search-control" type="search" placeholder="Search business, owner, email, country, or type" value={search} onChange={(e) => setSearch(e.target.value)} />
               <select className="input-control" value={workspaceStatusFilter} onChange={(event) => setWorkspaceStatusFilter(event.target.value)} aria-label="Filter workspaces by lifecycle status"><option value="CURRENT">Current and pending</option><option value="PENDING">Pending approval</option><option value="SUSPENDED">Suspended</option><option value="ARCHIVED">Archived</option><option value="ALL">All workspaces</option></select>
+              <details className="workspace-column-picker"><summary>Columns <span>{workspaceColumns.length}</span></summary><div className="workspace-column-picker-menu"><strong>Show in table</strong>{WORKSPACE_COLUMN_OPTIONS.map((column) => <label key={column.key}><input type="checkbox" checked={workspaceColumns.includes(column.key)} disabled={column.key === 'business' || column.key === 'actions'} onChange={(event) => setWorkspaceColumnVisible(column.key, event.target.checked)} />{column.label}</label>)}<button type="button" className="quiet-button" onClick={resetWorkspaceColumns}>Reset to essentials</button></div></details>
               <span className="workspace-eyebrow" aria-live="polite">{workspaceSearchLoading ? 'Searching…' : `${workspacesTotal} workspaces`}</span>
             </div>
             <section className="workspace-panel quote-list-panel">
-              <div className="table-scroll">
-                <table className="data-table">
-                  <thead><tr><th>Business</th><th>Owner</th><th>Country</th><th>Workspace</th><th>Plan</th><th>Quotes</th><th>Value quoted</th><th>Customers</th><th>Joined</th><th>Actions</th></tr></thead>
+              <div className="admin-workspaces-table-wrap">
+                <table className="data-table admin-workspaces-table">
+                  <colgroup>{visibleWorkspaceColumns.map((column) => <col key={column.key} style={{ width: `${column.weight / workspaceColumnWeight * 100}%` }} />)}</colgroup>
+                  <thead><tr>{visibleWorkspaceColumns.map((column) => <th key={column.key}>{column.label === 'Workspace status' ? 'Workspace' : column.label}</th>)}</tr></thead>
                   <tbody>
                     {filteredWorkspaces.map((ws) => (
-                      <tr key={ws.id}>
-                        <td><button type="button" className="dashboard-text-link" onClick={() => void openWorkspace(ws.id, true)}>{ws.name} →</button><small>{ws.businessType ?? 'General'}</small></td>
-                        <td>{ws.owner.name}<small>{ws.owner.email}</small></td>
-                        <td>{ws.country ?? '—'}</td>
-                        <td><span className={`workspace-state ${ws.status === 'SUSPENDED' ? 'suspended' : ws.status === 'ARCHIVED' ? 'archived' : ws.status === 'PENDING' ? 'pending' : 'active'}`}>{ws.status === 'SUSPENDED' ? 'Suspended' : ws.status === 'ARCHIVED' ? 'Archived' : ws.status === 'PENDING' ? 'Pending approval' : 'Active'}</span></td>
-                        <td><span className={planBadgeClass(ws.subscription?.status ?? '')}>{ws.subscription?.plan ?? 'FREE'}<small>{trialStatus(ws)}</small></span></td>
-                        <td>{ws.quoteCount}</td>
-                        <td>{formatMoney(ws.totalQuotedValue, ws.currency)}</td>
-                        <td>{ws.customerCount}</td>
-                        <td>{new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium' }).format(new Date(ws.createdAt))}</td>
-                        <td><button type="button" className="workspace-row-menu" aria-label={`Open controls for ${ws.name}`} title="Workspace controls" onClick={() => void openWorkspace(ws.id, true)}>⋮</button></td>
+                      <tr key={ws.id} className="admin-workspace-row" tabIndex={0} aria-label={`Open ${ws.name} workspace details`} onClick={() => void openWorkspace(ws.id, true)} onKeyDown={(event) => { if ((event.key === 'Enter' || event.key === ' ') && event.target === event.currentTarget) { event.preventDefault(); void openWorkspace(ws.id, true) } }}>
+                        {workspaceColumns.includes('business') && <td className="workspace-table-business"><button type="button" className="dashboard-text-link" onClick={(event) => { event.stopPropagation(); void openWorkspace(ws.id, true) }}>{ws.name} →</button><small>{ws.businessType ?? 'General'}</small></td>}
+                        {workspaceColumns.includes('owner') && <td className="workspace-table-owner">{ws.owner.name}<small>{ws.owner.email}</small></td>}
+                        {workspaceColumns.includes('country') && <td>{ws.country ?? '—'}</td>}
+                        {workspaceColumns.includes('status') && <td><span className={`workspace-state ${ws.status === 'SUSPENDED' ? 'suspended' : ws.status === 'ARCHIVED' ? 'archived' : ws.status === 'PENDING' ? 'pending' : 'active'}`}>{ws.status === 'SUSPENDED' ? 'Suspended' : ws.status === 'ARCHIVED' ? 'Archived' : ws.status === 'PENDING' ? 'Pending approval' : 'Active'}</span></td>}
+                        {workspaceColumns.includes('plan') && <td><span className={planBadgeClass(ws.subscription?.status ?? '')}>{ws.subscription?.plan ?? 'FREE'}<small>{trialStatus(ws)}</small></span></td>}
+                        {workspaceColumns.includes('quotes') && <td>{ws.quoteCount}</td>}
+                        {workspaceColumns.includes('value') && <td>{formatMoney(ws.totalQuotedValue, ws.currency)}</td>}
+                        {workspaceColumns.includes('customers') && <td>{ws.customerCount}</td>}
+                        {workspaceColumns.includes('joined') && <td>{new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium' }).format(new Date(ws.createdAt))}</td>}
+                        {workspaceColumns.includes('actions') && <td className="workspace-table-actions"><button type="button" className="workspace-row-menu" aria-label={`Open controls for ${ws.name}`} title="Workspace controls" onClick={(event) => { event.stopPropagation(); void openWorkspace(ws.id, true) }}>⋮</button></td>}
                       </tr>
                     ))}
                   </tbody>
