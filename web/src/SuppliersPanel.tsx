@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { apiRequest } from './api'
+import DataTransferPanel from './DataTransferPanel'
 
 type Business = { id: string; name: string; currency: string }
 
@@ -57,7 +58,7 @@ function Pagination({ page, limit, total, onPageChange }: { page: number; limit:
   )
 }
 
-export default function SuppliersPanel({ business: _business }: { business: Business }) {
+export default function SuppliersPanel({ business: _business, canManageTransfer = false }: { business: Business; canManageTransfer?: boolean }) {
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -185,7 +186,7 @@ export default function SuppliersPanel({ business: _business }: { business: Busi
           <p className="workspace-eyebrow">Supplier directory</p>
           <h2>Suppliers</h2>
         </div>
-        <button className="button button-primary" type="button" onClick={openAdd}>Add supplier</button>
+        <div className="catalogue-toolbar-actions"><DataTransferPanel kind="suppliers" search={search} archived={showArchived} enabled={canManageTransfer} onImported={() => void loadSuppliers(page, search, showArchived)} /><button className="button button-primary" type="button" onClick={openAdd}>Add supplier</button></div>
       </div>
 
       {error && (

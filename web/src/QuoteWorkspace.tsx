@@ -23,6 +23,7 @@ import PriceListsPanel from './PriceListsPanel'
 import RestockingPanel from './RestockingPanel'
 import BookshopEnquiriesPanel, { type BookshopEnquiry } from './BookshopEnquiriesPanel'
 import CatalogueQrPanel from './CatalogueQrPanel'
+import DataTransferPanel from './DataTransferPanel'
 import WorkspaceAssistant, { type DraftProposal } from './WorkspaceAssistant'
 import './Workspace.css'
 import googlePlayBadge from './assets/google-play-badge.svg'
@@ -511,6 +512,7 @@ export default function QuoteWorkspace({ user, onLogout, onOpenBilling }: { user
 
 function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User; onLogout: () => void; onOpenBilling: (reason: 'manage' | 'trial-cap') => void }) {
   const [page, setPage] = useState<Page>('dashboard')
+  const [catalogueKindFilter, setCatalogueKindFilter] = useState<'ALL' | 'PRODUCT' | 'SERVICE'>('ALL')
   const [documentDesignDirty, setDocumentDesignDirty] = useState(false)
   const [business, setBusiness] = useState<Business | null>(null)
   const growthFeaturesEnabled = business?.subscription?.plan === 'GROWTH' || business?.subscription?.plan === 'TEAM' || business?.subscription?.status === 'TRIALING'
@@ -770,8 +772,9 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const filteredQuotes = useMemo(() => quotes, [quotes])
   const filteredServiceItems = useMemo(() => {
     const query = search.trim().toLowerCase()
-    return serviceItems.filter((item) => !query || [item.name, item.category, item.description ?? '', item.kind, item.subcategory ?? '', item.sku ?? '', item.isbn ?? '', item.variant ?? '', item.barcode ?? '', item.supplierName ?? ''].some((value) => value.toLowerCase().includes(query)))
-  }, [serviceItems, search])
+    return serviceItems.filter((item) => (catalogueKindFilter === 'ALL' || item.kind === catalogueKindFilter) && (!query || [item.name, item.category, item.description ?? '', item.kind, item.subcategory ?? '', item.sku ?? '', item.isbn ?? '', item.variant ?? '', item.barcode ?? '', item.supplierName ?? ''].some((value) => value.toLowerCase().includes(query))))
+  }, [serviceItems, search, catalogueKindFilter])
+  const catalogueKindCount = catalogueKindFilter === 'ALL' ? serviceItems.length : serviceItems.filter((item) => item.kind === catalogueKindFilter).length
 
   const chartData = useMemo(() => {
     const now = new Date()
@@ -1108,12 +1111,12 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     })
   }
 
-  const openServiceForm = (item?: ServiceItem) => {
+  const openServiceForm = (item?: ServiceItem, newItemKind: ServiceItem['kind'] = 'SERVICE') => {
     setServiceError('')
     setVariantError('')
     setProductVariants([])
     setVariantForm(blankProductVariant)
-    setServiceForm(item ? { id: item.id, name: item.name, category: item.category, kind: item.kind, description: item.description ?? '', unit: item.unit, defaultPrice: String(item.defaultPrice), defaultTaxRate: item.defaultTaxRate === null ? '' : String(item.defaultTaxRate), sku: item.sku ?? '', isbn: item.isbn ?? '', publisher: item.publisher ?? '', subcategory: item.subcategory ?? '', supplierName: item.supplierName ?? '', supplierSku: item.supplierSku ?? '', costPrice: item.costPrice === null ? '' : String(item.costPrice), imageUrl: item.imageUrl ?? '', gradeLevel: item.gradeLevel ?? '', variant: item.variant ?? '', barcode: item.barcode ?? '', trackStock: item.trackStock, stockQty: item.stockQty === null ? '' : String(item.stockQty), reorderLevel: item.reorderLevel === null ? '' : String(item.reorderLevel) } : blankService)
+    setServiceForm(item ? { id: item.id, name: item.name, category: item.category, kind: item.kind, description: item.description ?? '', unit: item.unit, defaultPrice: String(item.defaultPrice), defaultTaxRate: item.defaultTaxRate === null ? '' : String(item.defaultTaxRate), sku: item.sku ?? '', isbn: item.isbn ?? '', publisher: item.publisher ?? '', subcategory: item.subcategory ?? '', supplierName: item.supplierName ?? '', supplierSku: item.supplierSku ?? '', costPrice: item.costPrice === null ? '' : String(item.costPrice), imageUrl: item.imageUrl ?? '', gradeLevel: item.gradeLevel ?? '', variant: item.variant ?? '', barcode: item.barcode ?? '', trackStock: item.trackStock, stockQty: item.stockQty === null ? '' : String(item.stockQty), reorderLevel: item.reorderLevel === null ? '' : String(item.reorderLevel) } : { ...blankService, kind: newItemKind })
     setServiceModal(true)
     if (item?.kind === 'PRODUCT') {
       setVariantsLoading(true)
@@ -1642,11 +1645,19 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     setQuoteStatusFilter('ALL')
     setIncludeArchived(false)
   }
+  const changeCatalogueView = (view: 'ALL' | 'PRODUCT' | 'SERVICE' | 'price-lists') => {
+    if (view === 'price-lists') {
+      changePage('price-lists')
+      return
+    }
+    setCatalogueKindFilter(view)
+    changePage('services')
+  }
   const openApprovedQuotes = () => {
     changePage('quotes')
     setQuoteStatusFilter('APPROVED')
   }
-  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'customers' ? 'Customers' : page === 'services' ? 'Services & products' : page === 'jobs' ? 'Jobs' : page === 'invoices' ? 'Finance' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'marketplace' ? 'Marketplace' : page === 'procurement' ? 'Procurement' : page === 'price-lists' ? 'Price lists' : page === 'restocking' ? 'Restocking' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
+  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'customers' ? 'Customers' : page === 'services' || page === 'price-lists' ? 'Catalogue & pricing' : page === 'jobs' ? 'Jobs' : page === 'invoices' ? 'Finance' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'marketplace' ? 'Marketplace' : page === 'procurement' ? 'Procurement' : page === 'restocking' ? 'Restocking' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
 
   if (loading) return <main className="workspace-loading">Loading your workspace…</main>
 
@@ -1662,8 +1673,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
             <button type="button" className={'app-nav-item ' + (page === 'dashboard' ? 'active' : '')} onClick={() => changePage('dashboard')}><span className="nav-icon nav-glyph" aria-hidden="true">▦</span><span>Overview</span></button>
             <button type="button" className={'app-nav-item ' + (page === 'quotes' ? 'active' : '')} onClick={() => changePage('quotes')}><span className="nav-icon nav-glyph" aria-hidden="true">▤</span><span>Quotes</span>{quotes.length > 0 && <small>{quotes.length}</small>}</button>
             <button type="button" className={'app-nav-item ' + (page === 'customers' ? 'active' : '')} onClick={() => changePage('customers')}><span className="nav-icon nav-glyph" aria-hidden="true">♙</span><span>Customers</span></button>
-            <button type="button" className={'app-nav-item ' + (page === 'services' ? 'active' : '')} onClick={() => changePage('services')}><span className="nav-icon nav-glyph" aria-hidden="true">◇</span><span>Catalogue</span></button>
-            {growthFeaturesEnabled && <button type="button" className={'app-nav-item ' + (page === 'price-lists' ? 'active' : '')} onClick={() => changePage('price-lists')}><span className="nav-icon nav-glyph" aria-hidden="true">⊟</span><span>Price lists</span></button>}
+            <button type="button" className={'app-nav-item ' + (page === 'services' || page === 'price-lists' ? 'active' : '')} onClick={() => changeCatalogueView(catalogueKindFilter)}><span className="nav-icon nav-glyph" aria-hidden="true">◇</span><span>Catalogue & pricing</span></button>
             <button type="button" className={'app-nav-item ' + (page === 'suppliers' ? 'active' : '')} onClick={() => changePage('suppliers')}><span className="nav-icon nav-glyph" aria-hidden="true">⊞</span><span>Suppliers</span></button>
             <button type="button" className={'app-nav-item ' + (page === 'procurement' ? 'active' : '')} onClick={() => changePage('procurement')}><span className="nav-icon nav-glyph" aria-hidden="true">▧</span><span>Procurement</span></button>
             {growthFeaturesEnabled && <button type="button" className={'app-nav-item ' + (page === 'restocking' ? 'active' : '')} onClick={() => changePage('restocking')}><span className="nav-icon nav-glyph" aria-hidden="true">↻</span><span>Restocking</span></button>}
@@ -1831,7 +1841,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
         {page === 'customers' && (
           <section className="workspace-content">
-            <div className="list-toolbar"><div><p className="workspace-eyebrow">Address book</p><h2>Customers</h2></div><button className="button button-primary" type="button" onClick={() => { setCustomerForm(blankCustomer); setCustomerError(''); setCustomerModal(true) }}>Add customer</button></div>
+            <div className="list-toolbar"><div><p className="workspace-eyebrow">Address book</p><h2>Customers</h2></div><div className="catalogue-toolbar-actions"><DataTransferPanel kind="customers" search={search} archived={includeArchived} enabled={user.teamRole === 'OWNER' || user.teamRole === 'ADMIN'} onImported={() => void loadCustomers(customerPage, search, includeArchived)} /><button className="button button-primary" type="button" onClick={() => { setCustomerForm(blankCustomer); setCustomerError(''); setCustomerModal(true) }}>Add customer</button></div></div>
             <div className="filter-row">
               <input className="input-control search-control" type="search" placeholder="Search customers" value={search} onChange={(event) => setSearch(event.target.value)} />
               <label className="filter-toggle"><input type="checkbox" checked={includeArchived} onChange={(event) => setIncludeArchived(event.target.checked)} /><span>Show archived</span></label>
@@ -1847,12 +1857,12 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
         {page === 'services' && (
           <section className="workspace-content">
-            <div className="list-toolbar"><div><p className="workspace-eyebrow">Business price book</p><h2>Services & products</h2><p>Starter items are tailored to your business type. Update prices and wording to fit your work.</p></div><button className="button button-primary" type="button" onClick={() => openServiceForm()}>Add service or product</button></div>
+            <div className="list-toolbar"><div><p className="workspace-eyebrow">Catalogue & pricing</p><h2>{catalogueKindFilter === 'PRODUCT' ? 'Products' : catalogueKindFilter === 'SERVICE' ? 'Services' : 'Products & services'}</h2><p>Manage the items you sell and the prices customers see on quotes.</p></div><div className="catalogue-toolbar-actions"><label className="catalogue-view-control"><span>Inside this module</span><select className="input-control" value={catalogueKindFilter} onChange={(event) => changeCatalogueView(event.target.value as 'ALL' | 'PRODUCT' | 'SERVICE' | 'price-lists')}><option value="ALL">All products &amp; services</option><option value="PRODUCT">Products</option><option value="SERVICE">Services</option><option value="price-lists">Price lists</option></select></label><DataTransferPanel kind="catalogue" search={search} enabled={user.teamRole === 'OWNER' || user.teamRole === 'ADMIN'} onImported={() => void loadWorkspace()} /><button className="button button-primary" type="button" onClick={() => openServiceForm(undefined, catalogueKindFilter === 'PRODUCT' ? 'PRODUCT' : 'SERVICE')}>Add {catalogueKindFilter === 'PRODUCT' ? 'product' : catalogueKindFilter === 'SERVICE' ? 'service' : 'item'}</button></div></div>
             <div className="filter-row"><input className="input-control search-control" type="search" placeholder="Search name or category" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
             <section className="workspace-panel quote-list-panel">
-              {filteredServiceItems.length > 0 ? <div className="table-scroll"><table className="data-table"><thead><tr><th>Name</th><th>Category</th><th>Type</th><th>Unit</th><th>Default price</th><th /></tr></thead><tbody>{filteredServiceItems.map((item) => <tr key={item.id}><td><div className="catalogue-item-cell">{item.imageUrl ? <img src={item.imageUrl} alt="" className="catalogue-thumb" loading="lazy" onError={(e) => { (e.target as HTMLImageElement).style.display = 'none' }} /> : <span className="catalogue-thumb catalogue-thumb-placeholder" aria-hidden="true" />}<div><strong>{item.name}</strong><div className="catalogue-meta">{item.subcategory && <span className="status-badge">{item.subcategory}</span>}{item.gradeLevel && <span className="status-badge status-pending">{item.gradeLevel}</span>}{(item.sku || item.isbn) && <span className="catalogue-code">{item.sku ? `SKU: ${item.sku}` : `ISBN: ${item.isbn}`}</span>}</div><small>{item.description || (item.isStarter ? 'Starter item · add your own description' : 'No description')}</small></div></div></td><td>{item.category}</td><td>{item.kind === 'PRODUCT' ? 'Product' : 'Service'}</td><td>{item.unit}</td><td>{formatMoney(item.defaultPrice, business?.currency ?? 'KES')}{item.defaultPrice === 0 && <small>Set your rate</small>}</td><td><div className="table-action-group">{(user.teamRole === 'OWNER' || user.teamRole === 'ADMIN') && <button className="quiet-button" type="button" onClick={() => openServiceForm(item)}>Edit</button>}{(user.teamRole === 'OWNER' || user.teamRole === 'ADMIN') && <button className="quiet-button danger-button" type="button" onClick={() => void archiveServiceItem(item)}>Archive</button>}</div></td></tr>)}</tbody></table></div> : <div className="panel-empty"><h3>{serviceItems.length ? 'No items match this search' : 'Your starter price book is ready'}</h3><p>{serviceItems.length ? 'Try another service or category.' : 'Add your own rates to the starter services, or create a product or service from scratch.'}</p><button className="button button-primary" type="button" onClick={() => openServiceForm()}>Add service or product</button></div>}
+              {filteredServiceItems.length > 0 ? <div className="table-scroll"><table className="data-table"><thead><tr><th>Name</th><th>Category</th><th>Type</th><th>Unit</th><th>Default price</th><th>Stock</th><th /></tr></thead><tbody>{filteredServiceItems.map((item) => { const lowStock = item.trackStock && item.stockQty !== null && item.reorderLevel !== null && item.stockQty <= item.reorderLevel; return <tr key={item.id}><td><div className="catalogue-item-cell">{item.imageUrl ? <img src={item.imageUrl} alt="" className="catalogue-thumb" loading="lazy" onError={(e) => { (e.target as HTMLImageElement).style.display = 'none' }} /> : <span className="catalogue-thumb catalogue-thumb-placeholder" aria-hidden="true" />}<div><strong>{item.name}</strong><div className="catalogue-meta">{item.subcategory && <span className="status-badge">{item.subcategory}</span>}{item.gradeLevel && <span className="status-badge status-pending">{item.gradeLevel}</span>}{item.sku && <span className="catalogue-code">SKU: {item.sku}</span>}{item.isbn && <span className="catalogue-code">ISBN: {item.isbn}</span>}{item.barcode && <span className="catalogue-code">Barcode: {item.barcode}</span>}</div><small>{item.description || (item.isStarter ? 'Starter item · add your own description' : 'No description')}</small></div></div></td><td>{item.category}</td><td>{item.kind === 'PRODUCT' ? 'Product' : 'Service'}</td><td>{item.unit}</td><td>{formatMoney(item.defaultPrice, business?.currency ?? 'KES')}{item.defaultPrice === 0 && <small>Set your rate</small>}</td><td>{item.kind !== 'PRODUCT' ? '—' : !item.trackStock ? 'Not tracked' : item.stockQty === null ? 'No count' : <span className={`status-badge ${lowStock ? 'status-pending' : ''}`}>{item.stockQty}{lowStock ? ' · Low' : ''}</span>}</td><td><div className="table-action-group">{(user.teamRole === 'OWNER' || user.teamRole === 'ADMIN') && <button className="quiet-button" type="button" onClick={() => openServiceForm(item)}>Edit</button>}{(user.teamRole === 'OWNER' || user.teamRole === 'ADMIN') && <button className="quiet-button danger-button" type="button" onClick={() => void archiveServiceItem(item)}>Archive</button>}</div></td></tr>})}</tbody></table></div> : <div className="panel-empty"><h3>{search ? 'No items match this search' : catalogueKindCount ? 'No items match this search' : catalogueKindFilter === 'PRODUCT' ? 'No products yet' : catalogueKindFilter === 'SERVICE' ? 'No services yet' : 'Your starter price book is ready'}</h3><p>{search ? 'Try another name, category, SKU, or barcode.' : catalogueKindCount ? 'Try another search or switch the catalogue view.' : 'Add your own items here. You can set prices, stock details, SKUs, and product variants.'}</p><button className="button button-primary" type="button" onClick={() => openServiceForm(undefined, catalogueKindFilter === 'PRODUCT' ? 'PRODUCT' : 'SERVICE')}>Add {catalogueKindFilter === 'PRODUCT' ? 'product' : catalogueKindFilter === 'SERVICE' ? 'service' : 'item'}</button></div>}
             </section>
-            <section className="workspace-panel"><div className="panel-heading"><div><h2>Quote templates</h2><p>Start with a workflow that fits the work, then edit every line.</p></div></div><div className="template-card-grid">{quoteTemplates.map((template) => <article className="template-card" key={template.id}><span className="template-workflow">{template.workflow.replaceAll('_', ' ').toLowerCase()}</span><h3>{template.name}</h3><p>{template.description}</p><small>{template.lineItems.length} starter line{template.lineItems.length === 1 ? '' : 's'} · {template.isStarter ? 'Business starter' : 'Your template'}</small></article>)}</div></section>
+            {catalogueKindFilter !== 'PRODUCT' && <section className="workspace-panel"><div className="panel-heading"><div><h2>Quote templates</h2><p>Start with a workflow that fits the work, then edit every line.</p></div></div><div className="template-card-grid">{quoteTemplates.map((template) => <article className="template-card" key={template.id}><span className="template-workflow">{template.workflow.replaceAll('_', ' ').toLowerCase()}</span><h3>{template.name}</h3><p>{template.description}</p><small>{template.lineItems.length} starter line{template.lineItems.length === 1 ? '' : 's'} · {template.isStarter ? 'Business starter' : 'Your template'}</small></article>)}</div></section>}
           </section>
         )}
 
@@ -1927,7 +1937,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                 <div className="settings-footer"><span className="save-feedback" /> <button className="button button-primary" type="submit" disabled={paymentSettingsSaving || !paymentSettings?.encryptionReady}>{paymentSettingsSaving ? 'Saving…' : 'Save M-Pesa settings'}</button></div>
               </div>
             </form>}
-            {user.teamRole !== 'MEMBER' && <section className="workspace-panel settings-form"><div className="settings-section"><h3>Workspace data</h3><p>Download a JSON copy of your business data, including customers, quotations, jobs, costs, invoices, payment records, team, and settings. Only owners and admins can export.</p><a className="button button-secondary" href="/api/export/workspace.json">Download workspace export</a></div></section>}
+            {user.teamRole !== 'MEMBER' && <section className="workspace-panel settings-form"><div className="settings-section"><h3>Workspace data</h3><p>Download a versioned JSON snapshot of core workspace records, including customers, quotes, jobs, invoices, payments, catalogue items, templates, and selected settings. This file is for reference and backup; it cannot currently be restored and does not include suppliers, price lists, product variants, restocking, procurement, or message histories. Use each module’s CSV export for operational spreadsheets.</p><a className="button button-secondary" href="/api/export/workspace.json">Download workspace JSON snapshot</a></div></section>}
             <section className="workspace-panel settings-form app-info-panel"><div className="settings-section"><h3>App</h3><div className="app-info-card"><div className="app-info-main"><span className="app-info-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="2" width="14" height="20" rx="2" ry="2" /><line x1="12" y1="18" x2="12.01" y2="18" /></svg></span><div className="app-info-text"><strong>We're on Google Play</strong><span>iQuote app</span></div></div><span className="app-info-badge">Coming soon</span></div><div className="app-info-note"><p>Get iQuote on your Android device once we launch on Google Play.</p><img src={googlePlayBadge} alt="Get it on Google Play" className="app-info-logo" /></div></div></section>
           </section>
         )}
@@ -1940,10 +1950,10 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
         {page === 'team' && business && <TeamPanel business={business} />}
 
-        {page === 'suppliers' && business && <SuppliersPanel business={business} />}
+        {page === 'suppliers' && business && <SuppliersPanel business={business} canManageTransfer={user.teamRole === 'OWNER' || user.teamRole === 'ADMIN'} />}
 
         {page === 'procurement' && <ProcurementPanel user={user} />}
-        {page === 'price-lists' && <PriceListsPanel currency={business?.currency ?? 'KES'} enabled={growthFeaturesEnabled} />}
+        {page === 'price-lists' && <><section className="workspace-content catalogue-price-list-header"><div className="list-toolbar"><div><p className="workspace-eyebrow">Catalogue & pricing</p><h2>Price lists</h2><p>Set reusable customer or channel discounts for your quote items.</p></div><label className="catalogue-view-control"><span>Inside this module</span><select className="input-control" value="price-lists" onChange={(event) => changeCatalogueView(event.target.value as 'ALL' | 'PRODUCT' | 'SERVICE' | 'price-lists')}><option value="ALL">All products &amp; services</option><option value="PRODUCT">Products</option><option value="SERVICE">Services</option><option value="price-lists">Price lists</option></select></label></div></section><PriceListsPanel currency={business?.currency ?? 'KES'} enabled={growthFeaturesEnabled} /> </>}
         {page === 'restocking' && <RestockingPanel currency={business?.currency ?? 'KES'} enabled={growthFeaturesEnabled} />}
 
         {page === 'editor' && editor && business && (

@@ -231,6 +231,7 @@ model Organisation {
   poSequences             POSequence[]
   raisedDisputes          MarketplaceDispute[]     @relation("MarketplaceDisputeRaisedBy")
   institutionProfile      InstitutionProfile?
+  dataTransferAudits      DataTransferAudit[]
 
   @@index([status, archivedAt])
 }
@@ -1423,6 +1424,26 @@ model MarketplaceAudit {
   createdAt      DateTime @default(now())
 
   @@index([rfqId, createdAt])
+  @@index([organisationId, createdAt])
+}
+
+model DataTransferAudit {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  actorId        String
+  actorName      String
+  module         String
+  operation      String
+  fileName       String
+  duplicateMode  String?
+  createdCount   Int          @default(0)
+  updatedCount   Int          @default(0)
+  skippedCount   Int          @default(0)
+  errorCount     Int          @default(0)
+  recordCount    Int          @default(0)
+  createdAt      DateTime     @default(now())
+
   @@index([organisationId, createdAt])
 }
 

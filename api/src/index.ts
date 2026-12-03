@@ -3679,6 +3679,183 @@ app.delete('/api/service-items/:id/variants/:variantId', requireAuth, async (req
   res.json({ success: true })
 })
 
+// ---- Structured CSV imports and exports (contacts, suppliers, catalogue) ----
+type TransferKind = 'customers' | 'suppliers' | 'catalogue'
+type TransferRecord = Record<string, unknown>
+type TransferRow = { row: number; action: 'CREATE' | 'UPDATE' | 'SKIP' | 'ERROR'; match?: string; changes?: string[]; errors: string[]; data?: Record<string, unknown>; existingId?: string }
+const transferColumns: Record<TransferKind, string[]> = {
+  customers: ['name', 'email', 'phone'],
+  suppliers: ['name', 'contact_name', 'email', 'phone', 'address', 'website', 'notes'],
+  catalogue: ['name', 'kind', 'category', 'subcategory', 'description', 'unit', 'sku', 'isbn', 'barcode', 'default_price', 'tax_rate', 'cost_price', 'supplier_name', 'supplier_sku', 'track_stock', 'reorder_level'],
+}
+const transferText = (row: TransferRecord, key: string) => String(row[key] ?? '').trim()
+const transferOptional = (row: TransferRecord, key: string) => transferText(row, key) || null
+const transferNumber = (row: TransferRecord, key: string) => {
+  const value = transferText(row, key)
+  if (!value) return null
+  const number = Number(value)
+  return Number.isFinite(number) ? number : Number.NaN
+}
+const transferEmail = (row: TransferRecord) => transferOptional(row, 'email')?.toLowerCase() ?? null
+const transferKey = (value: string | null | undefined) => (value ?? '').trim().toLocaleLowerCase()
+function transferRows(kind: TransferKind, records: TransferRecord[], existing: Array<Record<string, any>>): TransferRow[] {
+  const seen = new Set<string>()
+  return records.map((row, index) => {
+    const errors: string[] = []
+    const name = transferText(row, 'name')
+    if (!name) errors.push('Name is required.')
+    if (name.length > 200) errors.push('Name must be 200 characters or fewer.')
+    if (Object.values(row).some((value) => String(value ?? '').length > 5000)) errors.push('A cell exceeds the 5,000 character limit.')
+    const email = transferEmail(row)
+    if (email && !isValidEmail(email)) errors.push('Email is invalid.')
+    const data: Record<string, unknown> = { name }
+    let key = ''
+    let match: Record<string, any> | undefined
+    if (kind === 'customers') {
+      data.email = email; data.phone = transferOptional(row, 'phone')
+      key = email ? `email:${email}` : data.phone ? `phone:${transferKey(String(data.phone))}` : ''
+      match = existing.find((item) => email ? transferKey(item.email) === email : data.phone && transferKey(item.phone) === transferKey(String(data.phone)))
+    } else if (kind === 'suppliers') {
+      data.contactName = transferOptional(row, 'contact_name'); data.email = email; data.phone = transferOptional(row, 'phone'); data.address = transferOptional(row, 'address'); data.website = transferOptional(row, 'website'); data.notes = transferOptional(row, 'notes')
+      key = `name:${transferKey(name)}`; match = existing.find((item) => transferKey(item.name) === transferKey(name))
+    } else {
+      const itemKind = (transferText(row, 'kind') || 'PRODUCT').toUpperCase()
+      const category = transferText(row, 'category')
+      const price = transferNumber(row, 'default_price'), tax = transferNumber(row, 'tax_rate'), cost = transferNumber(row, 'cost_price'), reorder = transferNumber(row, 'reorder_level')
+      if (!category) errors.push('Category is required.')
+      if (category.length > 100) errors.push('Category must be 100 characters or fewer.')
+      if (!['PRODUCT', 'SERVICE'].includes(itemKind)) errors.push('Kind must be PRODUCT or SERVICE.')
+      if (price === null || Number.isNaN(price) || price < 0) errors.push('Default price must be a non-negative number.')
+      if (tax !== null && (Number.isNaN(tax) || tax < 0 || tax > 100)) errors.push('Tax rate must be between 0 and 100.')
+      if (cost !== null && (Number.isNaN(cost) || cost < 0)) errors.push('Cost price must be a non-negative number.')
+      if (reorder !== null && (Number.isNaN(reorder) || reorder < 0 || !Number.isInteger(reorder))) errors.push('Reorder level must be a non-negative whole number.')
+      const trackStockText = transferText(row, 'track_stock').toLowerCase()
+      if (trackStockText && !['true', 'false', 'yes', 'no', '1', '0'].includes(trackStockText)) errors.push('Track stock must be true or false.')
+      Object.assign(data, { kind: itemKind, category, subcategory: transferOptional(row, 'subcategory'), description: transferOptional(row, 'description'), unit: transferText(row, 'unit') || (itemKind === 'PRODUCT' ? 'each' : 'job'), defaultPrice: price ?? 0, defaultTaxRate: tax, costPrice: cost, sku: transferOptional(row, 'sku'), isbn: transferOptional(row, 'isbn'), barcode: transferOptional(row, 'barcode'), supplierName: transferOptional(row, 'supplier_name'), supplierSku: transferOptional(row, 'supplier_sku'), trackStock: ['true', 'yes', '1'].includes(trackStockText), reorderLevel: reorder, stockQty: null, isStarter: false })
+      key = data.sku ? `sku:${transferKey(String(data.sku))}` : `item:${transferKey(category)}:${transferKey(name)}`
+      match = existing.find((item) => data.sku ? transferKey(item.sku) === transferKey(String(data.sku)) : transferKey(item.category) === transferKey(category) && transferKey(item.name) === transferKey(name))
+    }
+    const matches = key ? existing.filter((item) => {
+      if (kind === 'customers') return key.startsWith('email:') ? transferKey(item.email) === email : key.startsWith('phone:') && transferKey(item.phone) === transferKey(String(data.phone ?? ''))
+      if (kind === 'suppliers') return transferKey(item.name) === transferKey(name)
+      return data.sku ? transferKey(item.sku) === transferKey(String(data.sku)) : transferKey(item.category) === transferKey(String(data.category)) && transferKey(item.name) === transferKey(name)
+    }) : []
+    if (matches.length > 1) errors.push('More than one existing record matches this key. Resolve duplicates in the list before importing this row.')
+    else if (matches.length === 1) match = matches[0]
+    if (key && seen.has(key)) errors.push('This row repeats an import match key used earlier in the file.')
+    if (key) seen.add(key)
+    if (errors.length) return { row: index + 2, action: 'ERROR', errors }
+    if (match) {
+      const changes = Object.entries(data).filter(([field, next]) => field !== 'stockQty' && String(next ?? '') !== String(match[field] ?? '') && !(typeof next === 'number' && match[field] !== null && Number(match[field]) === next))
+        .map(([field, next]) => `${field}: ${String(match[field] ?? 'empty')} → ${String(next ?? 'empty')}`)
+      return { row: index + 2, action: 'SKIP', match: match.name, changes, errors: [], data, existingId: match.id }
+    }
+    return { row: index + 2, action: 'CREATE', errors: [], data }
+  })
+}
+function transferCsv(columns: string[], rows: Array<Record<string, unknown>>) {
+  const cell = (value: unknown) => {
+    let text = value === null || value === undefined ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value)
+    if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`
+    return `"${text.replaceAll('"', '""')}"`
+  }
+  return [columns.map(cell).join(','), ...rows.map((row) => columns.map((column) => cell(row[column])).join(','))].join('\r\n')
+}
+async function prepareTransfer(req: Request, res: Response, kind: TransferKind) {
+  const user = getRequestUser(req)
+  if (!user) { res.status(401).json({ message: 'Unauthorized' }); return null }
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) { res.status(409).json({ message: 'Set up a business workspace first.' }); return null }
+  const source = req.body?.records
+  if (!Array.isArray(source) || source.length < 1 || source.length > 1000 || source.some((record) => !record || typeof record !== 'object' || Array.isArray(record))) { res.status(400).json({ message: 'Upload between 1 and 1,000 CSV data rows.' }); return null }
+  const records = source as TransferRecord[]
+  const submitted = new Set(Object.keys(records[0]).map((field) => field.trim().toLowerCase()))
+  const required = kind === 'customers' ? ['name'] : kind === 'suppliers' ? ['name'] : ['name', 'category', 'default_price']
+  const missing = required.filter((column) => !submitted.has(column))
+  if (missing.length) { res.status(400).json({ message: `CSV is missing required columns: ${missing.join(', ')}.` }); return null }
+  const catalogueMatchWhere: PrismaTypes.ServiceItemWhereInput[] = records.map((row) => {
+    const sku = transferOptional(row, 'sku')
+    return sku ? { sku } : { name: transferText(row, 'name'), category: transferText(row, 'category') }
+  })
+  const existing = kind === 'customers'
+    ? await prisma.customer.findMany({ where: { organisationId, OR: records.flatMap((row) => [transferEmail(row) ? { email: { equals: transferEmail(row), mode: 'insensitive' as const } } : null, transferOptional(row, 'phone') ? { phone: transferOptional(row, 'phone')! } : null].filter((item): item is NonNullable<typeof item> => item !== null)) } })
+    : kind === 'suppliers'
+      ? await prisma.supplier.findMany({ where: { organisationId, OR: records.map((row) => ({ name: { equals: transferText(row, 'name'), mode: 'insensitive' as const } })) } })
+      : await prisma.serviceItem.findMany({ where: { organisationId, OR: catalogueMatchWhere } })
+  return { user, organisationId, rows: transferRows(kind, records, existing) }
+}
+app.get('/api/data-transfer/history', requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const history = await prisma.dataTransferAudit.findMany({ where: { organisationId }, orderBy: { createdAt: 'desc' }, take: 10, select: { id: true, actorName: true, module: true, operation: true, fileName: true, duplicateMode: true, createdCount: true, updatedCount: true, skippedCount: true, errorCount: true, recordCount: true, createdAt: true } })
+  return res.json({ history })
+})
+for (const kind of ['customers', 'suppliers', 'catalogue'] as const) {
+  app.post(`/api/data-transfer/${kind}/preview`, requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
+    const prepared = await prepareTransfer(req, res, kind)
+    if (!prepared) return
+    const results = prepared.rows.map(({ row, action, match, changes, errors }) => ({ row, action, match, changes, errors }))
+    return res.json({ results, summary: { create: results.filter((row) => row.action === 'CREATE').length, update: results.filter((row) => row.action === 'SKIP').length, skip: 0, error: results.filter((row) => row.action === 'ERROR').length } })
+  })
+  app.post(`/api/data-transfer/${kind}/apply`, requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
+    const prepared = await prepareTransfer(req, res, kind)
+    if (!prepared) return
+    const duplicateMode = req.body?.duplicateMode === 'update' ? 'update' : 'skip'
+    const applicable = prepared.rows.filter((row) => row.action !== 'ERROR' && (row.action === 'CREATE' || duplicateMode === 'update'))
+    const skipped = prepared.rows.filter((row) => row.action === 'ERROR' || (row.action === 'SKIP' && duplicateMode === 'skip')).length
+    const fileName = basename(String(req.body?.fileName ?? 'upload.csv')).slice(0, 160) || 'upload.csv'
+    let created = 0, updated = 0
+    await prisma.$transaction(async (tx) => {
+      for (const row of applicable) {
+        if (!row.data) continue
+        if (kind === 'customers') {
+          const data = { name: String(row.data.name), email: row.data.email as string | null, phone: row.data.phone as string | null }
+          if (row.action === 'SKIP' && row.existingId && duplicateMode === 'update') { await tx.customer.update({ where: { id: row.existingId }, data }); updated += 1 }
+          else { await tx.customer.create({ data: { ...data, organisationId: prepared.organisationId, ownerId: prepared.user.id } }); created += 1 }
+        } else if (kind === 'suppliers') {
+          const data = { name: String(row.data.name), contactName: row.data.contactName as string | null, email: row.data.email as string | null, phone: row.data.phone as string | null, address: row.data.address as string | null, website: row.data.website as string | null, notes: row.data.notes as string | null }
+          if (row.action === 'SKIP' && row.existingId && duplicateMode === 'update') { await tx.supplier.update({ where: { id: row.existingId }, data }); updated += 1 }
+          else { await tx.supplier.create({ data: { ...data, organisationId: prepared.organisationId } }); created += 1 }
+        } else {
+          const data = row.data as any
+          if (row.action === 'SKIP' && row.existingId && duplicateMode === 'update') { const updateData = Object.fromEntries(Object.entries(data).filter(([key]) => key !== 'stockQty')); await tx.serviceItem.update({ where: { id: row.existingId }, data: updateData as any }); updated += 1 }
+          else { await tx.serviceItem.create({ data: { ...data, organisationId: prepared.organisationId, stockQty: null } }); created += 1 }
+        }
+      }
+      await tx.dataTransferAudit.create({ data: { organisationId: prepared.organisationId, actorId: prepared.user.id, actorName: prepared.user.name, module: kind, operation: 'IMPORT', fileName, duplicateMode, createdCount: created, updatedCount: updated, skippedCount: skipped, errorCount: prepared.rows.filter((row) => row.action === 'ERROR').length } })
+    })
+    return res.json({ created, updated, skipped, errors: prepared.rows.filter((row) => row.action === 'ERROR').map(({ row, errors }) => ({ row, errors })) })
+  })
+  app.get(`/api/data-transfer/${kind}/export.csv`, requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
+    const user = getRequestUser(req)
+    if (!user) return res.status(401).json({ message: 'Unauthorized' })
+    const organisationId = await getOrganisationId(user.id)
+    if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+    const search = String(req.query.search ?? '').trim()
+    const includeCosts = req.query.includeCosts === 'true'
+    let rows: Array<Record<string, unknown>>
+    if (kind === 'customers') {
+      const archived = req.query.archived === 'true'
+      const records = await prisma.customer.findMany({ where: { organisationId, ...(archived ? {} : { archivedAt: null }), ...(search ? { OR: [{ name: { contains: search, mode: 'insensitive' as const } }, { email: { contains: search, mode: 'insensitive' as const } }, { phone: { contains: search, mode: 'insensitive' as const } }] } : {}) }, orderBy: { name: 'asc' }, select: { name: true, email: true, phone: true, archivedAt: true } })
+      rows = records.map((item) => ({ name: item.name, email: item.email, phone: item.phone, status: item.archivedAt ? 'ARCHIVED' : 'ACTIVE' }))
+    } else if (kind === 'suppliers') {
+      const archived = req.query.archived === 'true'
+      const records = await prisma.supplier.findMany({ where: { organisationId, ...(archived ? {} : { archivedAt: null }), ...(search ? { OR: [{ name: { contains: search, mode: 'insensitive' as const } }, { contactName: { contains: search, mode: 'insensitive' as const } }, { email: { contains: search, mode: 'insensitive' as const } }, { phone: { contains: search, mode: 'insensitive' as const } }] } : {}) }, orderBy: { name: 'asc' }, select: { name: true, contactName: true, email: true, phone: true, address: true, website: true, notes: true, active: true, archivedAt: true } })
+      rows = records.map((item) => ({ name: item.name, contact_name: item.contactName, email: item.email, phone: item.phone, address: item.address, website: item.website, notes: item.notes, active: item.active, archived_at: item.archivedAt?.toISOString() ?? null }))
+    } else {
+      const records = await prisma.serviceItem.findMany({ where: { organisationId, active: true, ...(search ? { OR: [{ name: { contains: search, mode: 'insensitive' as const } }, { category: { contains: search, mode: 'insensitive' as const } }, { sku: { contains: search, mode: 'insensitive' as const } }] } : {}) }, orderBy: [{ category: 'asc' }, { name: 'asc' }], select: { name: true, kind: true, category: true, subcategory: true, description: true, unit: true, sku: true, isbn: true, barcode: true, defaultPrice: true, defaultTaxRate: true, costPrice: true, supplierName: true, supplierSku: true, trackStock: true, stockQty: true, reorderLevel: true } })
+      rows = records.map((item) => ({ name: item.name, kind: item.kind, category: item.category, subcategory: item.subcategory, description: item.description, unit: item.unit, sku: item.sku, isbn: item.isbn, barcode: item.barcode, default_price: Number(item.defaultPrice), tax_rate: item.defaultTaxRate === null ? null : Number(item.defaultTaxRate), ...(includeCosts ? { cost_price: item.costPrice === null ? null : Number(item.costPrice) } : {}), supplier_name: item.supplierName, supplier_sku: item.supplierSku, track_stock: item.trackStock, stock_qty: item.stockQty, reorder_level: item.reorderLevel }))
+    }
+    const columns = kind === 'customers' ? ['name', 'email', 'phone', 'status'] : kind === 'suppliers' ? transferColumns[kind].concat(['active', 'archived_at']) : [...transferColumns[kind].filter((column) => includeCosts || column !== 'cost_price'), 'stock_qty']
+    await prisma.dataTransferAudit.create({ data: { organisationId, actorId: user.id, actorName: user.name, module: kind, operation: 'EXPORT', fileName: `iquote-${kind}-export-${new Date().toISOString().slice(0, 10)}.csv`, recordCount: rows.length } })
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+    res.setHeader('Content-Disposition', `attachment; filename="iquote-${kind}-export-${new Date().toISOString().slice(0, 10)}.csv"`)
+    return res.send(`\uFEFF${transferCsv(columns, rows)}`)
+  })
+}
+
 app.get('/api/quote-templates', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
