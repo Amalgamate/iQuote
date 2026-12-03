@@ -14,7 +14,7 @@ type Db = {
   }
   contact: { findFirst(args: unknown): Promise<any>; create(args: unknown): Promise<any> }
   inboxConversation: { upsert(args: unknown): Promise<any>; update(args: unknown): Promise<any> }
-  inboxMessage: { findFirst(args: unknown): Promise<any>; create(args: unknown): Promise<any> }
+  inboxMessage: { findFirst(args: unknown): Promise<any>; create(args: unknown): Promise<any>; upsert(args: unknown): Promise<any> }
 }
 
 type Cipher = { encrypt(value: string): string; decrypt(value: string): string }
@@ -143,16 +143,10 @@ export function createWhatsAppService(db: Db, cipher: Cipher, onIncomingAssistan
           const assistantResult = await onIncomingAssistant(organisationId, { id: externalId, phone, displayName: incoming.pushName ?? null, text, attachment }, history)
           const reply = typeof assistantResult === 'string' ? assistantResult : assistantResult?.reply
           if (!reply) return
-          await socket.sendMessage(jid, { text: reply })
-          const userContext = typeof assistantResult === 'object' && assistantResult?.historyContent
-            ? assistantResult.historyContent
-            : text + (attachment ? ` [Attached file: ${attachment.filename}]` : '')
-          const updatedHistory: AssistantHistoryMessage[] = [...history, { role: 'user', content: userContext }, { role: 'assistant', content: reply }]
-          assistantHistories.set(historyKey, updatedHistory.slice(-12))
-          await db.whatsAppAssistantThread.upsert({
-            where: { organisationId_phone: { organisationId, phone } },
-            create: { organisationId, phone, messages: updatedHistory.slice(-12) },
-            update: { messages: updatedHistory.slice(-12) },
+          await db.inboxMessage.upsert({
+            where: { conversationId_externalId: { conversationId: conversation.id, externalId: `ai-draft:${externalId}` } },
+            create: { conversationId: conversation.id, externalId: `ai-draft:${externalId}`, direction: 'OUTBOUND', authorName: 'iQuote AI · suggested reply', content: reply.slice(0, 4000), deliveryStatus: 'DRAFT' },
+            update: {},
           })
         })().catch((error) => console.error('[whatsapp-assistant] inbound message handling failed', error instanceof Error ? error.message : error))
       }

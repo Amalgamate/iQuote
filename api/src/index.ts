@@ -4693,7 +4693,7 @@ app.get('/api/inbox/:id/messages', requireAuth, async (req, res) => {
   await prisma.inboxConversation.update({ where: { id: conversation.id }, data: { unreadCount: 0 } })
   return res.json({ messages: await prisma.inboxMessage.findMany({ where: { conversationId: conversation.id }, orderBy: { createdAt: 'asc' }, take: 500 }) })
 })
-app.post('/api/inbox/:id/reply', requireAuth, async (req, res) => {
+app.post('/api/inbox/:id/reply', requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
   const user = getRequestUser(req)
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
   const organisationId = await getOrganisationId(user.id)
@@ -4702,19 +4702,25 @@ app.post('/api/inbox/:id/reply', requireAuth, async (req, res) => {
   const content = String(req.body?.content ?? '').trim()
   if (!content || content.length > 4000) return res.status(400).json({ message: 'Write a reply up to 4,000 characters.' })
   if (conversation.status === 'CLOSED') return res.status(409).json({ message: 'Reopen this conversation before replying.' })
+  const draftMessageId = typeof req.body?.draftMessageId === 'string' ? req.body.draftMessageId : ''
+  const draftMessage = draftMessageId ? await prisma.inboxMessage.findFirst({ where: { id: draftMessageId, conversationId: conversation.id, direction: 'OUTBOUND', deliveryStatus: 'DRAFT' } }) : null
+  if (draftMessageId && !draftMessage) return res.status(409).json({ message: 'This AI suggestion is no longer available. Refresh the conversation and try again.' })
   if (conversation.channel === 'QUOTE' && conversation.quoteId) {
     const quote = await prisma.quote.findFirst({ where: { id: conversation.quoteId, organisationId: organisationId ?? '__none__' }, include: { owner: { select: { name: true } } } })
     if (!quote || quote.status === 'DRAFT') return res.status(409).json({ message: 'This quote conversation is unavailable.' })
     if (quote.status === 'EXPIRED') return res.status(409).json({ message: 'This quote has expired; messaging is closed.' })
     const message = await prisma.quoteMessage.create({ data: { quoteId: quote.id, organisationId: quote.organisationId, authorUserId: user.id, authorType: 'BUSINESS', authorName: user.name, content } })
-    await prisma.inboxMessage.create({ data: { conversationId: conversation.id, externalId: message.id, direction: 'OUTBOUND', authorName: user.name, content, deliveryStatus: 'SENT', createdAt: message.createdAt } })
+    if (draftMessage) await prisma.inboxMessage.update({ where: { id: draftMessage.id }, data: { externalId: message.id, authorName: user.name, content, deliveryStatus: 'SENT', createdAt: message.createdAt } })
+    else await prisma.inboxMessage.create({ data: { conversationId: conversation.id, externalId: message.id, direction: 'OUTBOUND', authorName: user.name, content, deliveryStatus: 'SENT', createdAt: message.createdAt } })
     await prisma.inboxConversation.update({ where: { id: conversation.id }, data: { lastMessageAt: message.createdAt } })
     return res.status(201).json({ message })
   }
   if (conversation.channel === 'WHATSAPP') {
     try {
       const providerId = await whatsapp.send(organisationId!, conversation.externalKey, content)
-      const message = await prisma.inboxMessage.create({ data: { conversationId: conversation.id, externalId: providerId, direction: 'OUTBOUND', authorName: user.name, content, deliveryStatus: 'SENT' } })
+      const message = draftMessage
+        ? await prisma.inboxMessage.update({ where: { id: draftMessage.id }, data: { externalId: providerId, authorName: user.name, content, deliveryStatus: 'SENT' } })
+        : await prisma.inboxMessage.create({ data: { conversationId: conversation.id, externalId: providerId, direction: 'OUTBOUND', authorName: user.name, content, deliveryStatus: 'SENT' } })
       await prisma.inboxConversation.update({ where: { id: conversation.id }, data: { lastMessageAt: message.createdAt } })
       const thread = await prisma.whatsAppAssistantThread.findUnique({ where: { organisationId_phone: { organisationId: organisationId!, phone: conversation.externalKey } }, select: { messages: true } })
       const history = Array.isArray(thread?.messages) ? thread.messages : []
