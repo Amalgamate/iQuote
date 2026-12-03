@@ -115,7 +115,7 @@ type AiDraftResponse = {
   questions: string[]
   warnings: string[]
 }
-type Page = 'dashboard' | 'quotes' | 'customers' | 'contacts' | 'inbox' | 'services' | 'jobs' | 'invoices' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation' | 'suppliers' | 'marketplace' | 'procurement' | 'price-lists' | 'restocking'
+type Page = 'dashboard' | 'quotes' | 'contacts' | 'inbox' | 'services' | 'jobs' | 'invoices' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation' | 'suppliers' | 'marketplace' | 'procurement' | 'price-lists' | 'restocking'
 type ChartRange = '7D' | '30D' | '90D' | '1Y'
 type CustomerForm = { id: string; name: string; phone: string; email: string }
 type EmailSettings = { provider: 'PLATFORM' | 'CUSTOM'; senderName: string; senderEmail: string; customDomain: string; domainStatus: string; domainRecords: unknown[] | null; apiKeySet: boolean; encryptionReady: boolean; platformSenderAvailable: boolean }
@@ -539,10 +539,6 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
   const [quoteStatusFilter, setQuoteStatusFilter] = useState('ALL')
-  const [customerPage, setCustomerPage] = useState(1)
-  const [customerLimit] = useState(50)
-  const [customerTotal, setCustomerTotal] = useState(0)
-  const [includeArchived, setIncludeArchived] = useState(false)
   const [quotesPage, setQuotesPage] = useState(1)
   const [quotesLimit] = useState(50)
   const [quotesTotal, setQuotesTotal] = useState(0)
@@ -685,7 +681,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       setPriceLists([])
     }
     setQuoteTemplates(templateResponse.templates)
-    await Promise.all([loadCustomers(1, '', false), loadQuotes(1, 'ALL', '')])
+    await Promise.all([loadCustomers(), loadQuotes(1, 'ALL', '')])
     try { setTrialUsage(await apiRequest<TrialUsage>('/api/billing/status')) } catch { /* billing usage is supplemental */ }
     try {
       const emailResponse = await apiRequest<EmailSettings>('/api/settings/email')
@@ -700,16 +696,10 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     } catch { /* payment setup remains optional until its database migration is applied */ }
   }
 
-  const loadCustomers = async (page: number, query: string, archived: boolean) => {
-    const params = new URLSearchParams()
-    params.set('page', String(page))
-    params.set('limit', String(customerLimit))
-    if (query.trim()) params.set('search', query.trim())
-    if (archived) params.set('includeArchived', 'true')
+  const loadCustomers = async () => {
+    const params = new URLSearchParams({ page: '1', limit: '200' })
     const response = await apiRequest<{ customers: Customer[]; totalCount: number; page: number; hasMore: boolean }>(`/api/customers?${params.toString()}`)
     setCustomers(response.customers)
-    setCustomerTotal(response.totalCount)
-    setCustomerPage(response.page)
   }
 
   const loadQuotes = async (page: number, status: string, query: string) => {
@@ -728,16 +718,6 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     loadWorkspace().catch((requestError) => setError(requestError instanceof Error ? requestError.message : 'Unable to load your workspace.'))
       .finally(() => setLoading(false))
   }, [])
-
-  useEffect(() => {
-    if (page !== 'customers') return
-    const timer = window.setTimeout(() => {
-      setLoading(true)
-      loadCustomers(customerPage, search, includeArchived).catch((requestError) => setError(requestError instanceof Error ? requestError.message : 'Unable to load customers.'))
-        .finally(() => setLoading(false))
-    }, 300)
-    return () => window.clearTimeout(timer)
-  }, [page, customerPage, search, includeArchived])
 
   useEffect(() => {
     if (page !== 'quotes') return
@@ -774,7 +754,6 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     return () => { cancelled = true }
   }, [page])
 
-  const filteredCustomers = useMemo(() => customers, [customers])
   const filteredQuotes = useMemo(() => quotes, [quotes])
   const filteredServiceItems = useMemo(() => {
     const query = search.trim().toLowerCase()
@@ -958,8 +937,8 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       return
     }
     if (!customers.length) {
-      setPage('customers')
-      setError('Add a customer first, then create a quote.')
+      setPage('contacts')
+      setError('Add a customer in Contacts first, then create a quote.')
       return
     }
     setEditor({ customerId: customers[0].id, validUntil: '', notes: '', terms: business?.terms ?? '', priceListId: null, lines: [{ description: '', quantity: 1, unit: 'unit', unitPrice: 0, taxRate: Number(business?.defaultTaxRate ?? 0) }] })
@@ -977,8 +956,8 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const startQuoteFromAssistant = (proposal: DraftProposal) => {
     if (!business) return
     if (!customers.length) {
-      setPage('customers')
-      setError('Add a customer first. Your assistant draft is ready, but a quote needs a customer record.')
+      setPage('contacts')
+      setError('Add a customer in Contacts first. Your assistant draft is ready, but a quote needs a customer record.')
       return
     }
     const matchedCustomer = proposal.customerName
@@ -1315,35 +1294,6 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     }
   }
 
-  const deleteCustomer = async (customer: Customer) => {
-    if (!window.confirm(`Delete ${customer.name}?`)) return
-    try {
-      await apiRequest(`/api/customers/${customer.id}`, { method: 'DELETE' })
-      setCustomers((current) => current.filter((item) => item.id !== customer.id))
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to delete customer.')
-    }
-  }
-
-  const archiveCustomer = async (customer: Customer) => {
-    if (!window.confirm(`Archive ${customer.name}? They will be hidden from new quotes until restored.`)) return
-    try {
-      const response = await apiRequest<{ customer: Customer }>(`/api/customers/${customer.id}/archive`, { method: 'POST' })
-      setCustomers((current) => current.map((item) => item.id === response.customer.id ? response.customer : item))
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to archive customer.')
-    }
-  }
-
-  const restoreCustomer = async (customer: Customer) => {
-    try {
-      const response = await apiRequest<{ customer: Customer }>(`/api/customers/${customer.id}/restore`, { method: 'POST' })
-      setCustomers((current) => current.map((item) => item.id === response.customer.id ? response.customer : item))
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to restore customer.')
-    }
-  }
-
   const handleBusinessSave = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setBusinessSaving(true)
@@ -1646,10 +1596,8 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     setError('')
     setPage(next)
     setSearch('')
-    setCustomerPage(1)
     setQuotesPage(1)
     setQuoteStatusFilter('ALL')
-    setIncludeArchived(false)
   }
   useEffect(() => {
     if (business && page === 'procurement' && !modules.includes('procurement')) setPage('dashboard')
@@ -1674,7 +1622,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     changePage('quotes')
     setQuoteStatusFilter('APPROVED')
   }
-  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'customers' ? 'Customers' : page === 'contacts' ? 'Contacts' : page === 'inbox' ? 'Inbox' : page === 'services' || page === 'price-lists' ? 'Catalogue & pricing' : page === 'jobs' ? 'Jobs' : page === 'invoices' ? 'Finance' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'marketplace' ? 'Marketplace' : page === 'procurement' ? 'Procurement' : page === 'restocking' ? 'Restocking' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
+  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'contacts' || page === 'inbox' ? 'Operations Desk' : page === 'services' || page === 'price-lists' ? 'Catalogue & pricing' : page === 'jobs' ? 'Jobs' : page === 'invoices' ? 'Finance' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'marketplace' ? 'Marketplace' : page === 'procurement' ? 'Procurement' : page === 'restocking' ? 'Restocking' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
 
   if (loading) return <main className="workspace-loading">Loading your workspace…</main>
 
@@ -1688,7 +1636,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
           {([
             { title: 'Workspace', items: [
               { key: 'dashboard', label: 'Overview', glyph: '▦' }, { key: 'quotes', label: 'Quotes', glyph: '▤' },
-              { key: 'customers', label: 'Customers', glyph: '♙' }, { key: 'contacts', label: 'Contacts', glyph: '♙' }, { key: 'inbox', label: 'Inbox', glyph: '✉' },
+              { key: 'contacts', label: 'Operations Desk', glyph: '✉' },
               { key: 'services', label: 'Catalogue & pricing', glyph: '◇' },
               { key: 'procurement', label: 'Procurement', glyph: '▧', module: 'procurement' },
               { key: 'suppliers', label: 'Suppliers', glyph: '⊞', module: 'suppliers' },
@@ -1701,17 +1649,13 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
           ] as Array<{ title: string; items: Array<{ key: Page; label: string; glyph: string; module?: string }> }>).map((group) => {
             const visibleItems = group.items.filter((item) => !item.module || modules.includes(item.module))
             if (group.title === 'Workspace' && !growthFeaturesEnabled) {
-              return <div className="sidebar-nav-group" key={group.title}><span className="sidebar-section-label">{group.title}</span>{visibleItems.filter((item) => item.key !== 'restocking').map((item) => <button key={item.key} type="button" className={`app-nav-item ${page === item.key || (item.key === 'services' && page === 'price-lists') ? 'active' : ''}`} onClick={() => item.key === 'services' ? changeCatalogueView(catalogueKindFilter) : changePage(item.key)}><span className="nav-icon nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span>{item.key === 'quotes' && quotes.length > 0 && <small>{quotes.length}</small>}</button>)}</div>
+              return <div className="sidebar-nav-group" key={group.title}><span className="sidebar-section-label">{group.title}</span>{visibleItems.filter((item) => item.key !== 'restocking').map((item) => <button key={item.key} type="button" className={`app-nav-item ${page === item.key || (item.key === 'contacts' && page === 'inbox') || (item.key === 'services' && page === 'price-lists') ? 'active' : ''}`} onClick={() => item.key === 'services' ? changeCatalogueView(catalogueKindFilter) : changePage(item.key)}><span className="nav-icon nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span>{item.key === 'quotes' && quotes.length > 0 && <small>{quotes.length}</small>}</button>)}</div>
             }
-            return <div className={`sidebar-nav-group ${group.title === 'Account' ? 'sidebar-nav-account' : ''}`} key={group.title}><span className="sidebar-section-label">{group.title}</span>{visibleItems.filter((item) => item.key !== 'restocking' || growthFeaturesEnabled).map((item) => <button key={item.key} type="button" className={`app-nav-item ${page === item.key || (item.key === 'services' && page === 'price-lists') ? 'active' : ''}`} onClick={() => item.key === 'services' ? changeCatalogueView(catalogueKindFilter) : changePage(item.key)}><span className="nav-icon nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span>{item.key === 'quotes' && quotes.length > 0 && <small>{quotes.length}</small>}</button>)}</div>
+            return <div className={`sidebar-nav-group ${group.title === 'Account' ? 'sidebar-nav-account' : ''}`} key={group.title}><span className="sidebar-section-label">{group.title}</span>{visibleItems.filter((item) => item.key !== 'restocking' || growthFeaturesEnabled).map((item) => <button key={item.key} type="button" className={`app-nav-item ${page === item.key || (item.key === 'contacts' && page === 'inbox') || (item.key === 'services' && page === 'price-lists') ? 'active' : ''}`} onClick={() => item.key === 'services' ? changeCatalogueView(catalogueKindFilter) : changePage(item.key)}><span className="nav-icon nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span>{item.key === 'quotes' && quotes.length > 0 && <small>{quotes.length}</small>}</button>)}</div>
           })}
           <button type="button" className={`app-nav-item ${page === 'dashboard' ? 'active' : ''}`} onClick={() => changePage('dashboard')}>
             <span className="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></svg></span>
             <span>Dashboard</span>
-          </button>
-          <button type="button" className={`app-nav-item ${page === 'customers' ? 'active' : ''}`} onClick={() => changePage('customers')}>
-            <span className="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg></span>
-            <span>Customers</span>
           </button>
           <button type="button" className={`app-nav-item ${page === 'quotes' ? 'active' : ''}`} onClick={() => changePage('quotes')}>
             <span className="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /></svg></span>
@@ -1760,7 +1704,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
         {error && <div className="workspace-alert" role="alert"><span>{error}</span>{error.toLowerCase().includes('trial includes up to') && <button type="button" className="workspace-alert-action" onClick={() => onOpenBilling('trial-cap')}>View packages</button>}<button type="button" onClick={() => setError('')} aria-label="Dismiss">×</button></div>}
 
-        {page === 'dashboard' && business && <CustomerDashboard user={user} business={business} quotes={quotes} customers={customers} chartRange={chartRange} chartData={chartData} onRangeChange={setChartRange} onNewQuote={startNewQuote} onViewQuotes={() => changePage('quotes')} onViewCustomers={() => changePage('customers')} onOpenQuote={openQuote} onCreateBookshopQuote={startQuoteFromBookshopEnquiry} />}
+        {page === 'dashboard' && business && <CustomerDashboard user={user} business={business} quotes={quotes} customers={customers} chartRange={chartRange} chartData={chartData} onRangeChange={setChartRange} onNewQuote={startNewQuote} onViewQuotes={() => changePage('quotes')} onViewCustomers={() => changePage('contacts')} onOpenQuote={openQuote} onCreateBookshopQuote={startQuoteFromBookshopEnquiry} />}
 
         {page === 'marketplace' && (
           <section className="workspace-content marketplace-page">
@@ -1847,24 +1791,9 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
           </section>
         )}
 
-        {page === 'contacts' && <ContactsModule user={user} />}
+        {(page === 'contacts' || page === 'inbox') && <section className="workspace-content operations-desk-nav"><nav className="operations-desk-tabs" aria-label="Operations Desk sections"><button type="button" className={page === 'contacts' ? 'active' : ''} aria-current={page === 'contacts' ? 'page' : undefined} onClick={() => changePage('contacts')}>People &amp; organisations</button><button type="button" className={page === 'inbox' ? 'active' : ''} aria-current={page === 'inbox' ? 'page' : undefined} onClick={() => changePage('inbox')}>Inbox &amp; conversations</button></nav></section>}
+        {page === 'contacts' && <ContactsModule user={user} onCustomersChanged={() => void loadCustomers()} />}
         {page === 'inbox' && <InboxModule user={user} onOpenQuote={(quoteId) => void openConversation(quoteId)} />}
-        {page === 'customers' && (
-          <section className="workspace-content">
-            <div className="list-toolbar"><div><p className="workspace-eyebrow">Address book</p><h2>Customers</h2></div><div className="catalogue-toolbar-actions"><DataTransferPanel kind="customers" search={search} archived={includeArchived} enabled={user.teamRole === 'OWNER' || user.teamRole === 'ADMIN'} onImported={() => void loadCustomers(customerPage, search, includeArchived)} /><button className="button button-primary" type="button" onClick={() => { setCustomerForm(blankCustomer); setCustomerError(''); setCustomerModal(true) }}>Add customer</button></div></div>
-            <div className="filter-row">
-              <input className="input-control search-control" type="search" placeholder="Search customers" value={search} onChange={(event) => setSearch(event.target.value)} />
-              <label className="filter-toggle"><input type="checkbox" checked={includeArchived} onChange={(event) => setIncludeArchived(event.target.checked)} /><span>Show archived</span></label>
-            </div>
-            <section className="workspace-panel quote-list-panel">
-              <div className="table-scroll"><table className="data-table"><thead><tr><th>Customer</th><th>Phone</th><th>Email</th><th>Status</th><th /></tr></thead><tbody>{filteredCustomers.map((customer) => <tr key={customer.id} className={customer.archivedAt ? 'archived-row' : ''}><td><strong>{customer.name}</strong></td><td>{customer.phone || '—'}</td><td>{customer.email || '—'}</td><td>{customer.archivedAt ? <span className="status-badge status-archived">Archived</span> : 'Active'}</td><td><div className="table-action-group"><button className="quiet-button" type="button" onClick={() => { setCustomerForm({ id: customer.id, name: customer.name, phone: customer.phone ?? '', email: customer.email ?? '' }); setCustomerError(''); setCustomerModal(true) }}>Edit</button>{customer.archivedAt ? <button className="quiet-button" type="button" onClick={() => void restoreCustomer(customer)}>Restore</button> : <button className="quiet-button danger-button" type="button" onClick={() => void archiveCustomer(customer)}>Archive</button>}<button className="quiet-button danger-button" type="button" onClick={() => void deleteCustomer(customer)}>Delete</button></div></td></tr>)}</tbody></table></div>
-              <Pagination page={customerPage} limit={customerLimit} total={customerTotal} onPageChange={setCustomerPage} />
-              {customers.length === 0 && !search && !includeArchived && <div className="panel-empty"><h3>No customers yet</h3><p>Add a customer to start preparing a quote.</p><button className="button button-primary" type="button" onClick={() => { setCustomerForm(blankCustomer); setCustomerModal(true) }}>Add customer</button></div>}
-              {customers.length === 0 && (search || includeArchived) && <div className="panel-empty"><p>No customers match this search.</p></div>}
-            </section>
-          </section>
-        )}
-
         {page === 'services' && (
           <section className="workspace-content">
             <div className="list-toolbar"><div><p className="workspace-eyebrow">Catalogue & pricing</p><h2>{catalogueKindFilter === 'PRODUCT' ? 'Products' : catalogueKindFilter === 'SERVICE' ? 'Services' : 'Products & services'}</h2><p>Manage the items you sell and the prices customers see on quotes.</p></div><div className="catalogue-toolbar-actions"><label className="catalogue-view-control"><span>Inside this module</span><select className="input-control" value={catalogueKindFilter} onChange={(event) => changeCatalogueView(event.target.value as 'ALL' | 'PRODUCT' | 'SERVICE' | 'price-lists')}><option value="ALL">All products &amp; services</option><option value="PRODUCT">Products</option><option value="SERVICE">Services</option><option value="price-lists">Price lists</option></select></label><DataTransferPanel kind="catalogue" search={search} enabled={user.teamRole === 'OWNER' || user.teamRole === 'ADMIN'} onImported={() => void loadWorkspace()} /><button className="button button-primary" type="button" onClick={() => openServiceForm(undefined, catalogueKindFilter === 'PRODUCT' ? 'PRODUCT' : 'SERVICE')}>Add {catalogueKindFilter === 'PRODUCT' ? 'product' : catalogueKindFilter === 'SERVICE' ? 'service' : 'item'}</button></div></div>
@@ -1878,7 +1807,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
         {page === 'settings' && (
           <section className="workspace-content settings-content">
-            <div className="settings-page-heading"><div><p className="workspace-eyebrow">Workspace</p><h2>Settings</h2><p>Manage how {business?.name || 'your business'} works in iQuote.</p></div></div>
+            <nav className="workspace-breadcrumb" aria-label="Breadcrumb"><span>Workspace</span><span aria-hidden="true">›</span><strong>Settings</strong></nav>
             <div className="settings-layout">
               <nav className="settings-group-nav" aria-label="Settings groups">
                 {([
@@ -2514,10 +2443,10 @@ function CustomerDashboard({ user, business, quotes, customers, chartRange, char
       </div>
 
       <div className="customer-dashboard-metrics">
-        <article className="customer-dashboard-metric"><div>Quoted this month <span className="dashboard-metric-icon">↗</span></div><strong>{money(monthQuoted)}</strong><small>Across {monthQuotes.length} {monthQuotes.length === 1 ? 'quote' : 'quotes'} created this month</small></article>
-        <article className="customer-dashboard-metric"><div>Awaiting a response <span className="dashboard-metric-icon dashboard-metric-gold">◷</span></div><strong>{money(awaitingValue)}</strong><small>Across {awaitingQuotes.length} open {awaitingQuotes.length === 1 ? 'quote' : 'quotes'}</small></article>
-        <article className="customer-dashboard-metric"><div>Approved work <span className="dashboard-metric-icon">✓</span></div><strong>{money(approvedValue)}</strong><small>{approvedQuotes.length} approved {approvedQuotes.length === 1 ? 'quote' : 'quotes'}</small></article>
-        <article className="customer-dashboard-metric"><div>Active customers <span className="dashboard-metric-icon dashboard-metric-blue">♙</span></div><strong>{customers.length}</strong><small>In your customer list</small></article>
+        <button type="button" className="customer-dashboard-metric dashboard-metric-link dashboard-metric-solid-green" onClick={onViewQuotes} aria-label={`View quotes created this month, ${money(monthQuoted)}`}><div>Quoted this month <span className="dashboard-metric-icon">↗</span></div><strong>{money(monthQuoted)}</strong><small>Across {monthQuotes.length} {monthQuotes.length === 1 ? 'quote' : 'quotes'} created this month <b>View quotes →</b></small></button>
+        <button type="button" className="customer-dashboard-metric dashboard-metric-link dashboard-metric-solid-amber" onClick={onViewQuotes} aria-label={`View quotes awaiting a response, ${money(awaitingValue)}`}><div>Awaiting a response <span className="dashboard-metric-icon dashboard-metric-gold">◷</span></div><strong>{money(awaitingValue)}</strong><small>Across {awaitingQuotes.length} open {awaitingQuotes.length === 1 ? 'quote' : 'quotes'} <b>View open quotes →</b></small></button>
+        <button type="button" className="customer-dashboard-metric dashboard-metric-link dashboard-metric-solid-blue" onClick={onViewQuotes} aria-label={`View approved work, ${money(approvedValue)}`}><div>Approved work <span className="dashboard-metric-icon">✓</span></div><strong>{money(approvedValue)}</strong><small>{approvedQuotes.length} approved {approvedQuotes.length === 1 ? 'quote' : 'quotes'} <b>View approved quotes →</b></small></button>
+        <button type="button" className="customer-dashboard-metric dashboard-metric-link dashboard-metric-solid-violet" onClick={onViewCustomers} aria-label={`View ${customers.length} contacts`}><div>Active customers <span className="dashboard-metric-icon dashboard-metric-blue">♙</span></div><strong>{customers.length}</strong><small>In your customer list <b>View contacts →</b></small></button>
       </div>
 
       {business.businessType?.toLowerCase().match(/bookshop|book store|stationery/) && <BookshopEnquiriesPanel onCreateQuote={onCreateBookshopQuote} />}

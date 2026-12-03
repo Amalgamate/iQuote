@@ -261,7 +261,7 @@ const whatsapp = createWhatsAppService(prisma as never, { encrypt: encryptWhatsA
         createdQuote = await prisma.$transaction(async (tx) => {
           await reserveTrialSlot(tx, organisationId, 'quotes')
           const customer = existingCustomer ? { id: existingCustomer.id } : await tx.customer.create({
-            data: { organisationId, ownerId: organisation.ownerId, name: inbound.displayName?.trim().slice(0, 200) || `WhatsApp customer +${phone}`, phone },
+            data: { name: inbound.displayName?.trim().slice(0, 200) || `WhatsApp customer +${phone}`, phone, organisation: { connect: { id: organisationId } }, owner: { connect: { id: organisation.ownerId } }, contact: { create: { organisation: { connect: { id: organisationId } }, name: inbound.displayName?.trim().slice(0, 200) || `WhatsApp customer +${phone}`, phone, source: 'WHATSAPP' } } },
             select: { id: true },
           })
           const year = new Date().getFullYear()
@@ -2966,30 +2966,28 @@ app.post('/api/public/bookshop-enquiry', publicRateLimit, async (req, res) => {
   if (!reference) {
     return res.status(500).json({ message: 'Could not generate a unique reference. Please try again.' })
   }
+  const ownerUserId = profile.organisation.ownerId
 
   let attachmentStorageKey: string | null = null
   try {
     if (parsedAttachment && 'value' in parsedAttachment) attachmentStorageKey = await saveMarketplaceAttachmentFile(parsedAttachment.value)
-    await prisma.bookshopEnquiry.create({
-      data: {
-      bookshopOrgId,
-      reference,
-      parentName,
-      phone,
-      schoolName,
-      grade,
-      location,
-      instructions: instructions ?? null,
-      attachmentUrl: attachmentStorageKey,
-      source: source.toUpperCase(),
-      },
+    await prisma.$transaction(async (tx) => {
+      const existingCustomer = await tx.customer.findFirst({ where: { organisationId: bookshopOrgId, phone }, select: { id: true, contactId: true } })
+      const existingContact = await tx.contact.findFirst({ where: { organisationId: bookshopOrgId, phone, archivedAt: null }, select: { id: true } })
+      if (!existingCustomer) {
+        const customerCategory = await tx.contactCategory.findFirst({ where: { organisationId: bookshopOrgId, name: { equals: 'Customer', mode: 'insensitive' } }, select: { id: true } })
+        await tx.customer.create({ data: { name: parentName, phone, organisation: { connect: { id: bookshopOrgId } }, owner: { connect: { id: ownerUserId } }, contact: existingContact ? { connect: { id: existingContact.id } } : { create: { organisation: { connect: { id: bookshopOrgId } }, name: parentName, company: schoolName, phone, source: 'BOOKSHOP_ENQUIRY', notes: instructions ?? null, ...(customerCategory ? { categories: { create: { categoryId: customerCategory.id } } } : {}) } } } })
+      } else if (!existingCustomer.contactId) {
+        const customerCategory = await tx.contactCategory.findFirst({ where: { organisationId: bookshopOrgId, name: { equals: 'Customer', mode: 'insensitive' } }, select: { id: true } })
+        await tx.customer.update({ where: { id: existingCustomer.id }, data: { contact: existingContact ? { connect: { id: existingContact.id } } : { create: { organisation: { connect: { id: bookshopOrgId } }, name: parentName, company: schoolName, phone, source: 'BOOKSHOP_ENQUIRY', notes: instructions ?? null, ...(customerCategory ? { categories: { create: { categoryId: customerCategory.id } } } : {}) } } } })
+      }
+      await tx.bookshopEnquiry.create({ data: { bookshopOrgId, reference, parentName, phone, schoolName, grade, location, instructions: instructions ?? null, attachmentUrl: attachmentStorageKey, source: source.toUpperCase() } })
     })
   } catch {
     if (attachmentStorageKey) await unlink(join(marketplacePrivateUploadsDir, attachmentStorageKey)).catch(() => {})
     return res.status(500).json({ message: 'Could not save the booklist request and attachment.' })
   }
 
-  const ownerUserId = profile.organisation.ownerId
   await prisma.notification.create({
     data: {
       recipientUserId: ownerUserId,
@@ -3051,14 +3049,17 @@ app.get('/api/contacts', requireAuth, async (req, res) => {
   const search = String(req.query.search ?? '').trim()
   const categoryId = String(req.query.categoryId ?? '').trim()
   const archived = req.query.archived === 'true'
+  const page = Math.max(1, Number(req.query.page ?? 1) || 1)
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit ?? 100) || 100))
   const where: PrismaTypes.ContactWhereInput = { organisationId, ...(archived ? {} : { archivedAt: null }) }
   if (search) where.OR = [{ name: { contains: search, mode: 'insensitive' } }, { company: { contains: search, mode: 'insensitive' } }, { email: { contains: search, mode: 'insensitive' } }, { phone: { contains: search, mode: 'insensitive' } }]
   if (categoryId) where.categories = { some: { categoryId } }
-  const [contacts, categories] = await Promise.all([
-    prisma.contact.findMany({ where, orderBy: { updatedAt: 'desc' }, take: 500, include: { customer: { select: { id: true, archivedAt: true } }, supplier: { select: { id: true, archivedAt: true } }, categories: { include: { category: { select: { id: true, name: true, color: true } } } }, _count: { select: { conversations: true } } } }),
+  const [contacts, categories, totalCount] = await Promise.all([
+    prisma.contact.findMany({ where, orderBy: { updatedAt: 'desc' }, skip: (page - 1) * limit, take: limit, include: { customer: { select: { id: true, archivedAt: true } }, supplier: { select: { id: true, archivedAt: true } }, categories: { include: { category: { select: { id: true, name: true, color: true } } } }, _count: { select: { conversations: true } } } }),
     prisma.contactCategory.findMany({ where: { organisationId }, orderBy: { name: 'asc' } }),
+    prisma.contact.count({ where }),
   ])
-  return res.json({ contacts: contacts.map((contact) => ({ ...contact, roles: [contact.customer && 'CUSTOMER', contact.supplier && 'SUPPLIER'].filter(Boolean), categories: contact.categories.map((entry) => entry.category), conversationCount: contact._count.conversations })), categories })
+  return res.json({ contacts: contacts.map((contact) => ({ ...contact, roles: [contact.customer && 'CUSTOMER', contact.supplier && 'SUPPLIER'].filter(Boolean), categories: contact.categories.map((entry) => entry.category), conversationCount: contact._count.conversations })), categories, totalCount, page, limit, hasMore: page * limit < totalCount })
 })
 app.post('/api/contact-categories', requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
   const user = getRequestUser(req)
@@ -3080,29 +3081,39 @@ app.post('/api/contacts', requireTeamRole('OWNER', 'ADMIN'), async (req, res) =>
   const phone = String(req.body?.phone ?? '').trim() || null, company = String(req.body?.company ?? '').trim() || null
   const source = String(req.body?.source ?? '').trim() || null, notes = String(req.body?.notes ?? '').trim() || null
   const categoryIds = Array.isArray(req.body?.categoryIds) ? req.body.categoryIds.map(String) : []
+  const roles = Array.isArray(req.body?.roles) ? [...new Set((req.body.roles as unknown[]).map(String))] : []
+  if (roles.some((role) => !['CUSTOMER', 'SUPPLIER'].includes(role))) return res.status(400).json({ message: 'Contact roles can only be CUSTOMER or SUPPLIER.' })
   if (!name || name.length > 200) return res.status(400).json({ message: 'Contact name is required and must be 200 characters or fewer.' })
   if (email && !isValidEmail(email)) return res.status(400).json({ message: 'Enter a valid email address.' })
-  const categories = await prisma.contactCategory.findMany({ where: { id: { in: categoryIds }, organisationId }, select: { id: true } })
-  if (categories.length !== new Set(categoryIds).size) return res.status(400).json({ message: 'Choose contact categories from this workspace.' })
-  const contact = await prisma.contact.create({ data: { organisationId, name, email, phone, company, source, notes, categories: { create: categories.map((category) => ({ categoryId: category.id })) } }, include: { categories: { include: { category: true } } } })
-  return res.status(201).json({ contact: { ...contact, categories: contact.categories.map((entry) => entry.category), roles: [] } })
+  const roleCategoryNames = roles.map((role) => role === 'CUSTOMER' ? 'Customer' : 'Supplier')
+  const [selectedCategories, roleCategories] = await Promise.all([prisma.contactCategory.findMany({ where: { id: { in: categoryIds }, organisationId }, select: { id: true } }), prisma.contactCategory.findMany({ where: { organisationId, name: { in: roleCategoryNames, mode: 'insensitive' } }, select: { id: true } })])
+  if (selectedCategories.length !== new Set(categoryIds).size) return res.status(400).json({ message: 'Choose contact categories from this workspace.' })
+  const categories = [...new Map([...selectedCategories, ...roleCategories].map((category) => [category.id, category])).values()]
+  const contact = await prisma.contact.create({ data: { organisationId, name, email, phone, company, source, notes, categories: { create: categories.map((category) => ({ categoryId: category.id })) }, ...(roles.includes('CUSTOMER') ? { customer: { create: { organisationId, ownerId: user.id, name, email, phone } } } : {}), ...(roles.includes('SUPPLIER') ? { supplier: { create: { organisationId, name: company || name, contactName: company ? name : null, email, phone, notes } } } : {}) }, include: { customer: { select: { id: true } }, supplier: { select: { id: true } }, categories: { include: { category: true } } } })
+  return res.status(201).json({ contact: { ...contact, categories: contact.categories.map((entry) => entry.category), roles: [contact.customer && 'CUSTOMER', contact.supplier && 'SUPPLIER'].filter(Boolean) } })
 })
 app.put('/api/contacts/:id', requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
   const user = getRequestUser(req)
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
   const organisationId = await getOrganisationId(user.id)
   if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
-  const id = String(req.params.id), existing = await prisma.contact.findFirst({ where: { id, organisationId } })
+  const id = String(req.params.id), existing = await prisma.contact.findFirst({ where: { id, organisationId }, include: { customer: { select: { id: true } }, supplier: { select: { id: true } } } })
   if (!existing) return res.status(404).json({ message: 'Contact not found.' })
   const name = String(req.body?.name ?? '').trim(), email = String(req.body?.email ?? '').trim().toLowerCase() || null
   if (!name || name.length > 200) return res.status(400).json({ message: 'Contact name is required and must be 200 characters or fewer.' })
   if (email && !isValidEmail(email)) return res.status(400).json({ message: 'Enter a valid email address.' })
   const categoryIds: string[] = Array.isArray(req.body?.categoryIds) ? [...new Set((req.body.categoryIds as unknown[]).map((value) => String(value)))] : []
-  const categories = await prisma.contactCategory.findMany({ where: { id: { in: categoryIds }, organisationId }, select: { id: true } })
-  if (categories.length !== categoryIds.length) return res.status(400).json({ message: 'Choose contact categories from this workspace.' })
+  const requestedRoles = Array.isArray(req.body?.roles) ? [...new Set((req.body.roles as unknown[]).map(String))] : []
+  if (requestedRoles.some((role) => !['CUSTOMER', 'SUPPLIER'].includes(role))) return res.status(400).json({ message: 'Contact roles can only be CUSTOMER or SUPPLIER.' })
+  const roles = [...new Set([...requestedRoles, ...(existing.customer ? ['CUSTOMER'] : []), ...(existing.supplier ? ['SUPPLIER'] : [])])]
+  const roleCategoryNames = roles.map((role) => role === 'CUSTOMER' ? 'Customer' : 'Supplier')
+  const [selectedCategories, roleCategories] = await Promise.all([prisma.contactCategory.findMany({ where: { id: { in: categoryIds }, organisationId }, select: { id: true } }), prisma.contactCategory.findMany({ where: { organisationId, name: { in: roleCategoryNames, mode: 'insensitive' } }, select: { id: true } })])
+  if (selectedCategories.length !== categoryIds.length) return res.status(400).json({ message: 'Choose contact categories from this workspace.' })
+  const categories = [...new Map([...selectedCategories, ...roleCategories].map((category) => [category.id, category])).values()]
   const contact = await prisma.$transaction(async (tx) => {
     await tx.contactCategoryMembership.deleteMany({ where: { contactId: id } })
-    return tx.contact.update({ where: { id }, data: { name, email, phone: String(req.body?.phone ?? '').trim() || null, company: String(req.body?.company ?? '').trim() || null, source: String(req.body?.source ?? '').trim() || null, notes: String(req.body?.notes ?? '').trim() || null, categories: { create: categories.map((category) => ({ categoryId: category.id })) } }, include: { customer: { select: { id: true } }, supplier: { select: { id: true } }, categories: { include: { category: true } } } })
+    const phone = String(req.body?.phone ?? '').trim() || null, company = String(req.body?.company ?? '').trim() || null, notes = String(req.body?.notes ?? '').trim() || null
+    return tx.contact.update({ where: { id }, data: { name, email, phone, company, source: String(req.body?.source ?? '').trim() || null, notes, categories: { create: categories.map((category) => ({ categoryId: category.id })) }, ...(!existing.customer && roles.includes('CUSTOMER') ? { customer: { create: { organisationId, ownerId: user.id, name, email, phone } } } : existing.customer ? { customer: { update: { name, email, phone } } } : {}), ...(!existing.supplier && roles.includes('SUPPLIER') ? { supplier: { create: { organisationId, name: company || name, contactName: company ? name : null, email, phone, notes } } } : existing.supplier ? { supplier: { update: { name: company || name, contactName: company ? name : null, email, phone, notes } } } : {}) }, include: { customer: { select: { id: true } }, supplier: { select: { id: true } }, categories: { include: { category: true } } } })
   })
   return res.json({ contact: { ...contact, roles: [contact.customer && 'CUSTOMER', contact.supplier && 'SUPPLIER'].filter(Boolean), categories: contact.categories.map((entry) => entry.category) } })
 })
@@ -3110,8 +3121,28 @@ app.post('/api/contacts/:id/archive', requireTeamRole('OWNER', 'ADMIN'), async (
   const user = getRequestUser(req)
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
   const organisationId = await getOrganisationId(user.id)
-  const result = await prisma.contact.updateMany({ where: { id: String(req.params.id), organisationId: organisationId ?? '__none__' }, data: { archivedAt: new Date() } })
-  return result.count ? res.json({ ok: true }) : res.status(404).json({ message: 'Contact not found.' })
+  const id = String(req.params.id), contact = await prisma.contact.findFirst({ where: { id, organisationId: organisationId ?? '__none__' }, include: { customer: { select: { id: true } }, supplier: { select: { id: true } } } })
+  if (!contact) return res.status(404).json({ message: 'Contact not found.' })
+  const archivedAt = new Date()
+  await prisma.$transaction(async (tx) => {
+    await tx.contact.update({ where: { id }, data: { archivedAt } })
+    if (contact.customer) await tx.customer.update({ where: { id: contact.customer.id }, data: { archivedAt } })
+    if (contact.supplier) await tx.supplier.update({ where: { id: contact.supplier.id }, data: { archivedAt } })
+  })
+  return res.json({ ok: true })
+})
+app.post('/api/contacts/:id/restore', requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  const id = String(req.params.id), contact = await prisma.contact.findFirst({ where: { id, organisationId: organisationId ?? '__none__' }, include: { customer: { select: { id: true } }, supplier: { select: { id: true } } } })
+  if (!contact) return res.status(404).json({ message: 'Contact not found.' })
+  await prisma.$transaction(async (tx) => {
+    await tx.contact.update({ where: { id }, data: { archivedAt: null } })
+    if (contact.customer) await tx.customer.update({ where: { id: contact.customer.id }, data: { archivedAt: null } })
+    if (contact.supplier) await tx.supplier.update({ where: { id: contact.supplier.id }, data: { archivedAt: null } })
+  })
+  return res.json({ ok: true })
 })
 
 app.get('/api/customers', requireAuth, async (req, res) => {
@@ -3176,11 +3207,12 @@ app.post('/api/customers', requireAuth, async (req, res) => {
 
   const customer = await prisma.customer.create({
     data: {
-      organisationId,
-      ownerId: user.id,
       name,
       phone,
       email,
+      organisation: { connect: { id: organisationId } },
+      owner: { connect: { id: user.id } },
+      contact: { create: { organisation: { connect: { id: organisationId } }, name, phone, email, source: 'CUSTOMER' } },
     },
     select: { id: true, name: true, phone: true, email: true },
   })
@@ -3218,7 +3250,7 @@ app.put('/api/customers/:id', requireAuth, async (req, res) => {
 
   const customer = await prisma.customer.update({
     where: { id: customerId },
-    data: { name, phone, email },
+    data: { name, phone, email, contact: existingCustomer.contactId ? { update: { name, phone, email } } : { create: { organisationId, name, phone, email, source: 'CUSTOMER' } } },
     select: { id: true, name: true, phone: true, email: true },
   })
 
@@ -3259,7 +3291,7 @@ app.post('/api/customers/:id/archive', requireAuth, async (req, res) => {
 
   const customer = await prisma.customer.update({
     where: { id: customerId },
-    data: { archivedAt: new Date() },
+    data: { archivedAt: new Date(), contact: existing.contactId ? { update: { archivedAt: new Date() } } : undefined },
     select: { id: true, name: true, phone: true, email: true, archivedAt: true },
   })
 
@@ -3279,7 +3311,7 @@ app.post('/api/customers/:id/restore', requireAuth, async (req, res) => {
 
   const customer = await prisma.customer.update({
     where: { id: customerId },
-    data: { archivedAt: null },
+    data: { archivedAt: null, contact: existing.contactId ? { update: { archivedAt: null } } : undefined },
     select: { id: true, name: true, phone: true, email: true, archivedAt: true },
   })
 
@@ -3348,7 +3380,7 @@ app.post('/api/suppliers', requireAuth, async (req, res) => {
 
   try {
     const supplier = await prisma.supplier.create({
-      data: { organisationId, name, contactName, email, phone, address, website, notes },
+      data: { name, contactName, email, phone, address, website, notes, organisation: { connect: { id: organisationId } }, contact: { create: { organisation: { connect: { id: organisationId } }, name: contactName || name, company: name, email, phone, notes, source: 'SUPPLIER_DIRECTORY' } } },
       select: { id: true, name: true, contactName: true, email: true, phone: true, address: true, website: true, notes: true, active: true, archivedAt: true, createdAt: true, updatedAt: true },
     })
     return res.status(201).json({ supplier })
@@ -3402,7 +3434,7 @@ app.put('/api/suppliers/:id', requireAuth, async (req, res) => {
   try {
     const supplier = await prisma.supplier.update({
       where: { id: supplierId },
-      data: { name, contactName, email, phone, address, website, notes },
+      data: { name, contactName, email, phone, address, website, notes, contact: existing.contactId ? { update: { name: contactName || name, company: name, email, phone, notes } } : { create: { organisationId, name: contactName || name, company: name, email, phone, notes, source: 'SUPPLIER_DIRECTORY' } } },
       select: { id: true, name: true, contactName: true, email: true, phone: true, address: true, website: true, notes: true, active: true, archivedAt: true, createdAt: true, updatedAt: true },
     })
     return res.json({ supplier })
@@ -3432,7 +3464,7 @@ app.post('/api/suppliers/:id/archive', requireAuth, async (req, res) => {
 
   const supplier = await prisma.supplier.update({
     where: { id: supplierId },
-    data: { archivedAt: new Date() },
+    data: { archivedAt: new Date(), contact: existing.contactId ? { update: { archivedAt: new Date() } } : undefined },
     select: { id: true, name: true, contactName: true, email: true, phone: true, address: true, website: true, notes: true, active: true, archivedAt: true, createdAt: true, updatedAt: true },
   })
 
@@ -3451,7 +3483,7 @@ app.post('/api/suppliers/:id/restore', requireAuth, async (req, res) => {
 
   const supplier = await prisma.supplier.update({
     where: { id: supplierId },
-    data: { archivedAt: null },
+    data: { archivedAt: null, contact: existing.contactId ? { update: { archivedAt: null } } : undefined },
     select: { id: true, name: true, contactName: true, email: true, phone: true, address: true, website: true, notes: true, active: true, archivedAt: true, createdAt: true, updatedAt: true },
   })
 
@@ -3885,12 +3917,12 @@ for (const kind of ['customers', 'suppliers', 'catalogue'] as const) {
         if (!row.data) continue
         if (kind === 'customers') {
           const data = { name: String(row.data.name), email: row.data.email as string | null, phone: row.data.phone as string | null }
-          if (row.action === 'SKIP' && row.existingId && duplicateMode === 'update') { await tx.customer.update({ where: { id: row.existingId }, data }); updated += 1 }
-          else { await tx.customer.create({ data: { ...data, organisationId: prepared.organisationId, ownerId: prepared.user.id } }); created += 1 }
+          if (row.action === 'SKIP' && row.existingId && duplicateMode === 'update') { await tx.customer.update({ where: { id: row.existingId }, data: { ...data, contact: { update: { name: data.name, email: data.email, phone: data.phone } } } }); updated += 1 }
+          else { await tx.customer.create({ data: { ...data, organisation: { connect: { id: prepared.organisationId } }, owner: { connect: { id: prepared.user.id } }, contact: { create: { organisation: { connect: { id: prepared.organisationId } }, name: data.name, email: data.email, phone: data.phone, source: 'IMPORT' } } } }); created += 1 }
         } else if (kind === 'suppliers') {
           const data = { name: String(row.data.name), contactName: row.data.contactName as string | null, email: row.data.email as string | null, phone: row.data.phone as string | null, address: row.data.address as string | null, website: row.data.website as string | null, notes: row.data.notes as string | null }
-          if (row.action === 'SKIP' && row.existingId && duplicateMode === 'update') { await tx.supplier.update({ where: { id: row.existingId }, data }); updated += 1 }
-          else { await tx.supplier.create({ data: { ...data, organisationId: prepared.organisationId } }); created += 1 }
+          if (row.action === 'SKIP' && row.existingId && duplicateMode === 'update') { await tx.supplier.update({ where: { id: row.existingId }, data: { ...data, contact: { update: { name: data.contactName || data.name, company: data.name, email: data.email, phone: data.phone, notes: data.notes } } } }); updated += 1 }
+          else { await tx.supplier.create({ data: { ...data, organisation: { connect: { id: prepared.organisationId } }, contact: { create: { organisation: { connect: { id: prepared.organisationId } }, name: data.contactName || data.name, company: data.name, email: data.email, phone: data.phone, notes: data.notes, source: 'SUPPLIER_IMPORT' } } } }); created += 1 }
         } else {
           const data = row.data as any
           if (row.action === 'SKIP' && row.existingId && duplicateMode === 'update') { const updateData = Object.fromEntries(Object.entries(data).filter(([key]) => key !== 'stockQty')); await tx.serviceItem.update({ where: { id: row.existingId }, data: updateData as any }); updated += 1 }
@@ -4628,7 +4660,7 @@ async function ensureQuoteInbox(organisationId: string) {
 async function ensureWhatsAppInbox(organisationId: string) {
   const threads = await prisma.whatsAppAssistantThread.findMany({ where: { organisationId }, orderBy: { updatedAt: 'desc' }, take: 500 })
   for (const thread of threads) {
-    const contact = await prisma.contact.findFirst({ where: { organisationId, phone: thread.phone, archivedAt: null }, select: { id: true } })
+    const contact = await prisma.contact.findFirst({ where: { organisationId, phone: thread.phone, archivedAt: null }, select: { id: true } }) ?? await prisma.contact.create({ data: { organisationId, name: `WhatsApp ${thread.phone}`, phone: thread.phone, source: 'WHATSAPP' }, select: { id: true } })
     const conversation = await prisma.inboxConversation.upsert({ where: { organisationId_channel_externalKey: { organisationId, channel: 'WHATSAPP', externalKey: thread.phone } }, create: { organisationId, channel: 'WHATSAPP', externalKey: thread.phone, subject: thread.phone, contactId: contact?.id ?? null, lastMessageAt: thread.updatedAt }, update: { lastMessageAt: thread.updatedAt, ...(contact ? { contactId: contact.id } : {}) } })
     const history = Array.isArray(thread.messages) ? thread.messages.filter((entry: unknown): entry is { role: string; content: string } => Boolean(entry && typeof entry === 'object' && ['user', 'assistant'].includes(String((entry as { role?: unknown }).role)) && typeof (entry as { content?: unknown }).content === 'string')) : []
     for (const [index, entry] of history.entries()) {
@@ -7633,11 +7665,12 @@ async function createMarketplaceInvoiceDraft(
     select: { id: true },
   }) ?? await tx.customer.create({
     data: {
-      organisationId: supplierOrganisationId,
-      ownerId: supplier.ownerId,
       name: buyer.name ?? 'Marketplace buyer',
       email: buyer.email,
       phone: buyer.phone,
+      organisation: { connect: { id: supplierOrganisationId } },
+      owner: { connect: { id: supplier.ownerId } },
+      contact: { create: { organisation: { connect: { id: supplierOrganisationId } }, name: buyer.name ?? 'Marketplace buyer', email: buyer.email, phone: buyer.phone, source: 'MARKETPLACE' } },
     },
     select: { id: true },
   })
