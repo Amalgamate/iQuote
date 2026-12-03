@@ -516,6 +516,7 @@ export default function QuoteWorkspace({ user, onLogout, onOpenBilling }: { user
 
 function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User; onLogout: () => void; onOpenBilling: (reason: 'manage' | 'trial-cap') => void }) {
   const [page, setPage] = useState<Page>('dashboard')
+  const [settingsGroup, setSettingsGroup] = useState<'business' | 'documents' | 'communications' | 'payments' | 'plan' | 'data' | 'about'>('business')
   const [catalogueKindFilter, setCatalogueKindFilter] = useState<'ALL' | 'PRODUCT' | 'SERVICE'>('ALL')
   const [documentDesignDirty, setDocumentDesignDirty] = useState(false)
   const [business, setBusiness] = useState<Business | null>(null)
@@ -1877,9 +1878,25 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
         {page === 'settings' && (
           <section className="workspace-content settings-content">
-            <div className="list-toolbar"><div><p className="workspace-eyebrow">Workspace</p><h2>Business settings</h2><p>These details appear on your quotations.</p></div></div>
-            {(user.teamRole === 'OWNER' || user.teamRole === 'ADMIN') && <DocumentDesignSettings logoUrl={business?.logoUrl ?? null} name={business?.name ?? 'Business'} onDirtyChange={setDocumentDesignDirty} />}
+            <div className="settings-page-heading"><div><p className="workspace-eyebrow">Workspace</p><h2>Settings</h2><p>Manage how {business?.name || 'your business'} works in iQuote.</p></div></div>
+            <div className="settings-layout">
+              <nav className="settings-group-nav" aria-label="Settings groups">
+                {([
+                  ['business', 'Business profile', 'Details and quote defaults'],
+                  ['documents', 'Documents & branding', 'Logo and document design'],
+                  ['communications', 'Customer channels', 'Email and WhatsApp'],
+                  ['payments', 'Payments', 'Customer M-Pesa collection'],
+                  ['plan', 'Plan & billing', 'Subscription and usage'],
+                  ['data', 'Data & privacy', 'Workspace data export'],
+                  ['about', 'About iQuote', 'App information'],
+                ] as const).filter(([key]) => (key !== 'payments' || user.teamRole === 'OWNER') && (key !== 'data' || user.teamRole !== 'MEMBER') && (key !== 'documents' || user.teamRole === 'OWNER' || user.teamRole === 'ADMIN')).map(([key, label, description]) => <button type="button" key={key} className={settingsGroup === key ? 'active' : ''} aria-current={settingsGroup === key ? 'page' : undefined} onClick={() => { if (settingsGroup === 'documents' && documentDesignDirty && !window.confirm('You have unsaved document design changes. Leave this section and discard them?')) return; setSettingsGroup(key) }}><strong>{label}</strong><small>{description}</small></button>)}
+              </nav>
+              <div className="settings-panels">
+            {settingsGroup === 'documents' && (user.teamRole === 'OWNER' || user.teamRole === 'ADMIN') && <DocumentDesignSettings logoUrl={business?.logoUrl ?? null} name={business?.name ?? 'Business'} onDirtyChange={setDocumentDesignDirty} />}
+            {settingsGroup === 'plan' && <>
             <section className="workspace-panel settings-form subscription-settings-card"><div className="settings-section"><h3>Subscription &amp; packages</h3><p>Review your current plan, trial allowance, and monthly package prices.</p><div className="subscription-settings-summary"><strong>{trialUsage?.plan ?? 'Loading plan…'}</strong><span>{trialUsage?.status === 'TRIALING' && trialUsage.trialEndsAt ? `Trial ends ${new Date(trialUsage.trialEndsAt).toLocaleDateString('en-KE', { dateStyle: 'medium' })}` : trialUsage?.status ?? 'Subscription details unavailable'}</span>{trialUsage?.trialUsage && trialUsage.trialLimits && <small>Trial usage: {trialUsage.trialUsage.quotes}/{trialUsage.trialLimits.quotes} quotes · {trialUsage.trialUsage.invoices}/{trialUsage.trialLimits.invoices} invoices</small>}<button type="button" className="button button-primary" onClick={() => onOpenBilling('manage')}>View packages &amp; pay</button></div></div></section>
+            </>}
+            {settingsGroup === 'business' && <>
             <form className="workspace-panel settings-form" onSubmit={(event) => void handleBusinessSave(event)}>
               <div className="settings-section"><h3>Business profile</h3><p>Contact details and quote numbering</p><div className="settings-grid">
                 <label>Business name<input className="input-control" required value={businessForm.name} onChange={(event) => setBusinessForm((current) => ({ ...current, name: event.target.value }))} /></label>
@@ -1912,6 +1929,8 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
               <div className="settings-section"><h3>Quote details</h3><p>Shown on customer facing documents</p><div className="settings-grid"><label className="span-two">Payment instructions<textarea className="input-control" rows={3} value={businessForm.paymentInstructions ?? ''} onChange={(event) => setBusinessForm((current) => ({ ...current, paymentInstructions: event.target.value }))} placeholder="Bank, account, or payment details" /></label><label className="span-two">Default terms<textarea className="input-control" rows={4} value={businessForm.terms ?? ''} onChange={(event) => setBusinessForm((current) => ({ ...current, terms: event.target.value }))} placeholder="Payment timing, quote validity, delivery conditions" /></label></div></div>
               <div className="settings-footer"><span className="save-feedback">{saveState}</span><button className="button button-primary" type="submit" disabled={businessSaving}>{businessSaving ? 'Saving…' : 'Save settings'}</button></div>
             </form>
+            </>}
+            {settingsGroup === 'communications' && <>
             <form className="workspace-panel settings-form email-settings-panel" onSubmit={handleEmailSettingsSubmit}>
               <div className="settings-section"><h3>Email &amp; sending domain</h3><p>Choose the iQuote managed sender or connect your own Resend account and domain.</p>
                 <div className="email-provider-options"><label className={`email-provider-option ${emailSettingsForm.provider === 'PLATFORM' ? 'selected' : ''}`}><input type="radio" name="emailProvider" checked={emailSettingsForm.provider === 'PLATFORM'} onChange={() => setEmailSettingsForm((current) => ({ ...current, provider: 'PLATFORM' }))} /><span><strong>iQuote managed sender</strong><small>{emailSettings?.platformSenderAvailable ? 'Available with your workspace' : 'Platform email is not configured yet'} · no domain setup</small></span></label><label className={`email-provider-option ${emailSettingsForm.provider === 'CUSTOM' ? 'selected' : ''}`}><input type="radio" name="emailProvider" checked={emailSettingsForm.provider === 'CUSTOM'} onChange={() => setEmailSettingsForm((current) => ({ ...current, provider: 'CUSTOM' }))} /><span><strong>Use my Resend account</strong><small>Your API key and verified sender domain belong to this workspace</small></span></label></div>
@@ -1931,6 +1950,8 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
               {whatsAppMessage && <p className="save-feedback" role="status">{whatsAppMessage}</p>}
               {(user.teamRole === 'OWNER' || user.teamRole === 'ADMIN') && <div className="settings-footer"><span className="save-feedback" />{whatsAppSettings?.status === 'CONNECTED' ? <button className="button button-secondary" type="button" onClick={() => void disconnectWhatsApp()} disabled={whatsAppBusy}>Disconnect this shop’s WhatsApp</button> : <button className="button button-primary" type="button" onClick={() => void connectWhatsApp()} disabled={whatsAppBusy || !whatsAppSettings?.encryptionReady || whatsAppSettings?.status === 'CONNECTING'}>{whatsAppBusy ? 'Starting…' : whatsAppSettings?.status === 'CONNECTING' ? 'Waiting for scan…' : 'Connect this shop’s WhatsApp'}</button>}</div>}
             </div></section>
+            </>}
+            {settingsGroup === 'payments' && user.teamRole === 'OWNER' && <>
             {user.teamRole === 'OWNER' && <form className="workspace-panel settings-form" onSubmit={(event) => void savePaymentSettings(event)}>
               <div className="settings-section"><h3>Customer M-Pesa payments</h3><p>Send an STK Push from your NCBA enabled Till or Paybill to collect an invoice balance. Your merchant credentials remain encrypted in this workspace.</p>
                 <div className="settings-grid">
@@ -1946,8 +1967,15 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                 <div className="settings-footer"><span className="save-feedback" /> <button className="button button-primary" type="submit" disabled={paymentSettingsSaving || !paymentSettings?.encryptionReady}>{paymentSettingsSaving ? 'Saving…' : 'Save M-Pesa settings'}</button></div>
               </div>
             </form>}
+            </>}
+            {settingsGroup === 'data' && user.teamRole !== 'MEMBER' && <>
             {user.teamRole !== 'MEMBER' && <section className="workspace-panel settings-form"><div className="settings-section"><h3>Workspace data</h3><p>Download a versioned JSON snapshot of core workspace records, including customers, quotes, jobs, invoices, payments, catalogue items, templates, and selected settings. This file is for reference and backup; it cannot currently be restored and does not include suppliers, price lists, product variants, restocking, procurement, or message histories. Use each module’s CSV export for operational spreadsheets.</p><a className="button button-secondary" href="/api/export/workspace.json">Download workspace JSON snapshot</a></div></section>}
+            </>}
+            {settingsGroup === 'about' && <>
             <section className="workspace-panel settings-form app-info-panel"><div className="settings-section"><h3>App</h3><div className="app-info-card"><div className="app-info-main"><span className="app-info-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="2" width="14" height="20" rx="2" ry="2" /><line x1="12" y1="18" x2="12.01" y2="18" /></svg></span><div className="app-info-text"><strong>We're on Google Play</strong><span>iQuote app</span></div></div><span className="app-info-badge">Coming soon</span></div><div className="app-info-note"><p>Get iQuote on your Android device once we launch on Google Play.</p><img src={googlePlayBadge} alt="Get it on Google Play" className="app-info-logo" /></div></div></section>
+            </>}
+              </div>
+            </div>
           </section>
         )}
 
