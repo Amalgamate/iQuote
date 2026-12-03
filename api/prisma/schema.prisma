@@ -98,6 +98,8 @@ model User {
   id                    String                   @id @default(cuid())
   name                  String
   email                 String                   @unique
+  phone                 String?                  @unique
+  phoneVerifiedAt       DateTime?
   googleSubject         String?                  @unique
   passwordHash          String
   role                  String                   @default("USER")
@@ -378,6 +380,18 @@ model WhatsAppConnection {
   updatedAt           DateTime     @updatedAt
 }
 
+model PlatformWhatsAppConnection {
+  organisationId      String   @id @default("platform")
+  authStateCiphertext String?
+  status              String   @default("DISCONNECTED")
+  assistantEnabled    Boolean  @default(false)
+  phoneNumber         String?
+  lastError           String?
+  connectedAt         DateTime?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+}
+
 model WhatsAppDelivery {
   id             String   @id @default(cuid())
   organisationId String
@@ -427,13 +441,19 @@ model TenantPaymentSettings {
 }
 
 model SignupVerification {
-  email      String    @id
-  codeHash   String
-  expiresAt  DateTime
-  verifiedAt DateTime?
-  attempts   Int       @default(0)
-  lastSentAt DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
+  email             String    @id
+  codeHash          String
+  expiresAt         DateTime
+  verifiedAt        DateTime?
+  attempts          Int       @default(0)
+  lastSentAt        DateTime  @default(now())
+  phone             String?
+  phoneCodeHash     String?
+  phoneExpiresAt    DateTime?
+  phoneVerifiedAt   DateTime?
+  phoneAttempts     Int       @default(0)
+  phoneLastSentAt   DateTime?
+  updatedAt         DateTime  @updatedAt
 }
 
 model PasswordResetToken {
