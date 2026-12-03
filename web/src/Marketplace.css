@@ -861,6 +861,228 @@
   font-size: 13px;
 }
 
+/* ─── Quick booklist enquiry form ───────────────────────────────── */
+.enquiry-form-quick {
+  max-width: 580px;
+}
+
+.quick-form-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 28px;
+}
+
+.quick-chip {
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: #f2f6f3;
+  color: var(--blue-muted);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.quick-chip-accent {
+  background: #e8f4ee;
+  color: var(--blue-primary);
+}
+
+.req-mark {
+  color: var(--color-danger);
+  font-weight: 700;
+}
+
+.field-label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.field-aside,
+.field-optional {
+  color: var(--blue-muted);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.field-optional {
+  font-weight: 400;
+}
+
+.form-field .field-hint,
+.booklist-tip {
+  margin: 2px 0 0;
+  color: var(--blue-muted);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+/* The booklist box is the hero of the form */
+.form-field textarea.booklist-textarea {
+  min-height: 190px;
+  padding: 14px 16px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.65;
+  resize: vertical;
+}
+
+.booklist-tip {
+  padding: 8px 12px;
+  border: 1px solid #e6ede8;
+  border-radius: 7px;
+  background: #f7faf8;
+}
+
+/* Attachment picker */
+.attachment-dropzone {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  padding: 12px;
+  border: 1.5px dashed #cddcd2;
+  border-radius: 10px;
+  background: #fbfdfb;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.attachment-dropzone.dragging {
+  border-color: var(--blue-primary);
+  background: #f0f8f3;
+}
+
+.attachment-option {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 16px 10px;
+  border: 1px solid #e2eae4;
+  border-radius: 9px;
+  background: #fff;
+  color: var(--blue-ink);
+  cursor: pointer;
+  font-family: var(--font-ui);
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+}
+
+.attachment-option:hover {
+  border-color: var(--blue-primary);
+  background: #f7fbf9;
+  transform: translateY(-1px);
+}
+
+.attachment-option-icon {
+  font-size: 20px;
+  line-height: 1;
+}
+
+.attachment-option strong {
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.attachment-option small {
+  color: var(--blue-muted);
+  font-size: 10.5px;
+  font-weight: 400;
+}
+
+.attachment-drop-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding-top: 2px;
+  color: var(--blue-muted);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  text-align: center;
+}
+
+.attachment-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid #d9e6de;
+  border-radius: 10px;
+  background: #f7fbf9;
+}
+
+.attachment-icon {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  flex: 0 0 auto;
+  border-radius: 9px;
+  background: #e8f4ee;
+  font-size: 18px;
+}
+
+.attachment-copy {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+
+.attachment-copy strong {
+  overflow: hidden;
+  color: var(--blue-ink);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-copy small {
+  color: var(--blue-muted);
+  font-size: 10.5px;
+}
+
+.attachment-remove {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  flex: 0 0 auto;
+  border: 1px solid #e2eae4;
+  border-radius: 7px;
+  background: #fff;
+  color: var(--blue-muted);
+  cursor: pointer;
+  font-size: 13px;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.attachment-remove:hover {
+  border-color: #f3c4c0;
+  color: var(--color-danger);
+}
+
+.form-privacy-note {
+  margin: 10px 0 0;
+  color: var(--blue-muted);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  text-align: center;
+}
+
+@media (max-width: 520px) {
+  .attachment-dropzone {
+    grid-template-columns: 1fr;
+  }
+  .form-field textarea.booklist-textarea {
+    min-height: 160px;
+  }
+}
+
+
 /* ─── Enquiry Confirmation ──────────────────────────────────────── */
 .enquiry-confirmation {
   text-align: center;

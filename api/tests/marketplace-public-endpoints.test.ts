@@ -259,6 +259,32 @@ describe('Public marketplace endpoints', { skip: !TEST_DB && 'No DATABASE_URL �
       expect(response.status).toBe(400)
     })
 
+    it('returns 201 without schoolName or grade (shortened form)', async () => {
+      const response = await request(app)
+        .post('/api/public/bookshop-enquiry')
+        .send({
+          parentName: `Quick Parent ${testId}`,
+          phone: `+254711${randomBytes(3).toString('hex').slice(0, 6)}`,
+          location: 'Westlands, Nairobi',
+          bookshopOrgId: verifiedOrgId,
+          instructions: '1. Kiswahili Dadisi Gredi 4 — 1 copy\n2. Oxford Primary Maths 4 — 2 copies',
+        })
+
+      expect(response.status).toBe(201)
+      expect(response.body.reference).toMatch(/^BQ-\d{8}-[A-Z0-9]{4}$/)
+      enquiryReferences.push(response.body.reference)
+    })
+
+    it('still returns 400 when location is missing', async () => {
+      const body = { ...validBody(), bookshopOrgId: verifiedOrgId }
+      const { location: _removed, ...incomplete } = body
+      const response = await request(app)
+        .post('/api/public/bookshop-enquiry')
+        .send(incomplete)
+
+      expect(response.status).toBe(400)
+    })
+
     it('returns 404 for non-existent bookshopOrgId', async () => {
       const body = { ...validBody(), bookshopOrgId: `nonexistent-${testId}` }
       const response = await request(app)

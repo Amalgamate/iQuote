@@ -3116,8 +3116,6 @@ app.post('/api/public/bookshop-enquiry', publicRateLimit, async (req, res) => {
   const missing: string[] = []
   if (!parentName) missing.push('parentName')
   if (!phone) missing.push('phone')
-  if (!schoolName) missing.push('schoolName')
-  if (!grade) missing.push('grade')
   if (!location) missing.push('location')
   if (!bookshopOrgId) missing.push('bookshopOrgId')
   if (missing.length > 0) {
@@ -3175,7 +3173,7 @@ app.post('/api/public/bookshop-enquiry', publicRateLimit, async (req, res) => {
         const customerCategory = await tx.contactCategory.findFirst({ where: { organisationId: bookshopOrgId, name: { equals: 'Customer', mode: 'insensitive' } }, select: { id: true } })
         await tx.customer.update({ where: { id: existingCustomer.id }, data: { contact: existingContact ? { connect: { id: existingContact.id } } : { create: { organisation: { connect: { id: bookshopOrgId } }, name: parentName, company: schoolName, phone, source: 'BOOKSHOP_ENQUIRY', notes: instructions ?? null, ...(customerCategory ? { categories: { create: { categoryId: customerCategory.id } } } : {}) } } } })
       }
-      await tx.bookshopEnquiry.create({ data: { bookshopOrgId, reference, parentName, phone, schoolName, grade, location, instructions: instructions ?? null, attachmentUrl: attachmentStorageKey, source: source.toUpperCase() } })
+      await tx.bookshopEnquiry.create({ data: { bookshopOrgId, reference, parentName, phone, schoolName: schoolName || '', grade: grade || '', location, instructions: instructions ?? null, attachmentUrl: attachmentStorageKey, source: source.toUpperCase() } })
     })
   } catch {
     if (attachmentStorageKey) await unlink(join(marketplacePrivateUploadsDir, attachmentStorageKey)).catch(() => {})
@@ -3188,7 +3186,7 @@ app.post('/api/public/bookshop-enquiry', publicRateLimit, async (req, res) => {
       organisationId: bookshopOrgId,
       type: 'BOOKSHOP_ENQUIRY',
       title: 'New booklist request',
-      body: `New booklist request from ${parentName} for ${schoolName}`,
+      body: schoolName ? `New booklist request from ${parentName} for ${schoolName}` : `New booklist request from ${parentName}`,
       sourceKey: `bookshop-enquiry:${reference}`,
     },
   })
