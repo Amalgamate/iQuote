@@ -1268,6 +1268,7 @@ function WorkspaceDetailView({ data, actionBusy, paymentMessage, error, onApprov
         <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}><input type="checkbox" checked={paidReopen} onChange={(event) => setPaidReopen(event.target.checked)} /> Reopen the workspace if it is suspended or archived</label>
         <label htmlFor="workspace-paid-reason">Reason required</label>
         <input id="workspace-paid-reason" className="input-control" minLength={5} maxLength={500} required value={paidReason} onChange={(event) => setPaidReason(event.target.value)} placeholder="For example: KES 3,500 received by bank transfer, ref 88214" />
+        {paidReason.length > 0 && paidReason.trim().length < 5 && <p className="workspace-field-error">Reason must be at least 5 characters.</p>}
         <button type="submit" className="quiet-button" disabled={actionBusy || workspace.status === 'ARCHIVED' || !workspace.subscription || paidReason.trim().length < 5}>{actionBusy ? 'Recording…' : 'Record payment and extend access'}</button>
       </form>
       {!workspace.subscription && <p className="workspace-hint">This workspace has no subscription record, so a payment cannot be recorded against it yet.</p>}
