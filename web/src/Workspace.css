@@ -61,10 +61,13 @@
 .inbox-list-pane,.inbox-thread-pane,.inbox-context-pane { min-width: 0; }
 .inbox-list-pane { display: flex; flex-direction: column; border-right: 1px solid #e7ece8; }
 .inbox-list-tools { display: grid; gap: 8px; padding: 12px; }
-.inbox-channel-tabs { display: flex; gap: 4px; overflow-x: auto; padding: 0 10px 10px; border-bottom: 1px solid #edf0ed; }
-.inbox-channel-tabs button { position: relative; flex: 0 0 auto; padding: 7px 9px; border: 0; border-radius: 7px; background: transparent; color: #65756a; font: inherit; font-size: 10px; cursor: pointer; }
-.inbox-channel-tabs button.active { background: #eaf5ef; color: #176b4b; font-weight: 650; }
-.inbox-channel-tabs button i,.inbox-channel-status i { display: inline-block; width: 7px; height: 7px; margin-left: 4px; border-radius: 50%; background: #e4b75d; vertical-align: 1px; }
+.inbox-channel-list { display: grid; gap: 3px; padding: 5px 9px 11px; border-bottom: 1px solid #edf0ed; }
+.inbox-channel-list button { display: flex; min-width: 0; align-items: center; gap: 9px; padding: 7px 9px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #52645a; font: inherit; font-size: 11px; text-align: left; cursor: pointer; }
+.inbox-channel-list button > span:nth-child(2) { flex: 1; }
+.inbox-channel-list button.active { border-color: #d8e9df; background: #eaf5ef; color: #176b4b; font-weight: 650; }
+.inbox-channel-list .inbox-channel-icon { width: 25px; height: 25px; font-size: 11px; }
+.inbox-channel-list button i,.inbox-channel-status i { display: inline-block; width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: #e4b75d; }
+.inbox-channel-list .inbox-all { background: #f0f3f1; color: #65756a; }
 .inbox-conversation-list { flex: 1; overflow-y: auto; }
 .inbox-conversation-item { display: flex; width: 100%; align-items: center; gap: 9px; padding: 12px; border: 0; border-bottom: 1px solid #f0f2f0; background: white; color: inherit; text-align: left; cursor: pointer; }
 .inbox-conversation-item.active,.inbox-conversation-item:hover { background: #f5f9f6; }
