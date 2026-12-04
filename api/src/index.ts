@@ -6489,6 +6489,7 @@ app.get('/api/business/me', requireAuth, async (req, res) => {
       phone: true,
       country: true,
       businessType: true,
+      requestScope: true,
       currency: true,
       defaultTaxRate: true,
       quotePrefix: true,
@@ -6545,6 +6546,13 @@ app.post('/api/business/setup', requireAuth, async (req, res) => {
       ? null
       : undefined
   const website = String(req.body?.website ?? '').trim().slice(0, 200) || null
+  // Pinning the request form to a specific scope. An empty value means "infer it
+  // from the business type", which is the default for every existing workspace.
+  const rawRequestScope = String(req.body?.requestScope ?? '').trim().toLowerCase()
+  if (rawRequestScope && !scopeBySlug(rawRequestScope)) {
+    return res.status(400).json({ message: 'Choose a valid request form type.' })
+  }
+  const requestScope: string | null = rawRequestScope || null
 
   const rawTaxRate = req.body?.defaultTaxRate
   let defaultTaxRate: number | null = null
@@ -6572,6 +6580,7 @@ app.post('/api/business/setup', requireAuth, async (req, res) => {
     phone: true,
     country: true,
     businessType: true,
+    requestScope: true,
     currency: true,
     defaultTaxRate: true,
     quotePrefix: true,
@@ -6595,7 +6604,7 @@ app.post('/api/business/setup', requireAuth, async (req, res) => {
       const subdomain = existing.subdomain ?? await allocateSubdomain(transaction, name)
       return transaction.organisation.update({
         where: { id: organisationId },
-        data: { subdomain, name, email, phone, country, businessType, currency, defaultTaxRate, quotePrefix, logoUrl, website, paymentInstructions, terms },
+        data: { subdomain, name, email, phone, country, businessType, requestScope, currency, defaultTaxRate, quotePrefix, logoUrl, website, paymentInstructions, terms },
         select,
       })
     })
@@ -6612,6 +6621,7 @@ app.post('/api/business/setup', requireAuth, async (req, res) => {
           phone,
           country,
           businessType,
+          requestScope,
           currency,
           defaultTaxRate: defaultTaxRate === null ? undefined : defaultTaxRate,
           quotePrefix,

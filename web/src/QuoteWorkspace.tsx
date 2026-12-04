@@ -22,9 +22,9 @@ import PurchaseOrdersPanel from './PurchaseOrdersPanel'
 import ProcurementPanel from './ProcurementPanel'
 import PriceListsPanel from './PriceListsPanel'
 import RestockingPanel from './RestockingPanel'
-import BookshopEnquiriesPanel, { isBookshopBusiness, type BookshopEnquiry } from './BookshopEnquiriesPanel'
+import BookshopEnquiriesPanel, { type BookshopEnquiry } from './BookshopEnquiriesPanel'
 import ScopeEnquiriesPanel, { type ScopeEnquiry } from './ScopeEnquiriesPanel'
-import { scopeMetaForBusiness } from './scopeMeta'
+import { SCOPE_META, scopeMetaForBusiness } from './scopeMeta'
 import CatalogueQrPanel from './CatalogueQrPanel'
 import BooklistEnquiryQrPanel from './BooklistEnquiryQrPanel'
 import DataTransferPanel from './DataTransferPanel'
@@ -66,6 +66,7 @@ type Business = {
   phone: string | null
   country: string | null
   businessType: string | null
+  requestScope?: string | null
   institutionType?: string | null
   modules?: string[]
   currency: string
@@ -146,7 +147,7 @@ const blankCustomer: CustomerForm = { id: '', name: '', phone: '', email: '' }
 const blankService: ServiceForm = { id: '', name: '', category: '', kind: 'SERVICE', description: '', unit: 'job', defaultPrice: '0', defaultTaxRate: '', sku: '', isbn: '', publisher: '', subcategory: '', supplierName: '', supplierSku: '', costPrice: '', imageUrl: '', gradeLevel: '', variant: '', barcode: '', trackStock: false, stockQty: '', reorderLevel: '' }
 const blankProductVariant: ProductVariantForm = { id: '', name: '', sku: '', defaultPrice: '', attributes: '{}' }
 const emptyBusiness: Omit<Business, 'id'> = {
-  name: '', email: '', phone: '', country: 'Kenya', businessType: '', currency: 'KES', defaultTaxRate: '16',
+  name: '', email: '', phone: '', country: 'Kenya', businessType: '', requestScope: '', currency: 'KES', defaultTaxRate: '16',
   quotePrefix: 'QT', logoUrl: '', website: '', paymentInstructions: '', terms: '', subdomain: null,
 }
 const statusNames: Record<QuoteStatus, string> = {
@@ -813,8 +814,14 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     return { buckets, maxValue, totalQuotes: buckets.reduce((s, b) => s + b.count, 0) }
   }, [quotes, chartRange])
 
-  const isBookshop = isBookshopBusiness(business?.businessType)
-  const currentScope = useMemo(() => scopeMetaForBusiness(business?.businessType), [business?.businessType])
+  const currentScope = useMemo(
+    () => scopeMetaForBusiness(business?.businessType, business?.requestScope),
+    [business?.businessType, business?.requestScope],
+  )
+  // The bookshop keeps its own richer inbox, so it is excluded from the generic
+  // one. Derived from the resolved scope rather than the business type, so an
+  // owner who pins their form to bookshop gets the bookshop inbox too.
+  const isBookshop = currentScope.slug === 'bookshop'
 
   // Requests inbox counts. Every business has one; the bookshop keeps its own
   // richer inbox, so this only counts non-bookshop scopes.
@@ -1979,6 +1986,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                 <label>Website<input className="input-control" type="url" value={businessForm.website ?? ''} onChange={(event) => setBusinessForm((current) => ({ ...current, website: event.target.value }))} placeholder="https://yourbusiness.com" /></label>
                 <label>Country<input className="input-control" value={businessForm.country ?? ''} onChange={(event) => setBusinessForm((current) => ({ ...current, country: event.target.value }))} /></label>
                 <label>Business type<select className="input-control" value={businessForm.businessType ?? ''} onChange={(event) => setBusinessForm((current) => ({ ...current, businessType: event.target.value }))}><option value="">General service business</option>{industryTypes.map((option) => <option key={option.slug} value={option.name}>{option.name}</option>)}</select></label>
+                <label>Customer request form<select className="input-control" value={businessForm.requestScope ?? ''} onChange={(event) => setBusinessForm((current) => ({ ...current, requestScope: event.target.value }))}><option value="">Match my business type automatically</option>{SCOPE_META.map((scope) => <option key={scope.slug} value={scope.slug}>{scope.label} — {scope.requestNoun}</option>)}</select><small className="settings-field-hint">What customers fill in when they ask you for a quote.</small></label>
                 <label>Currency<input className="input-control" maxLength={3} required value={businessForm.currency} onChange={(event) => setBusinessForm((current) => ({ ...current, currency: event.target.value.toUpperCase() }))} /></label>
                 <label>Default tax rate (%)<input className="input-control" type="number" min="0" max="100" step="0.01" value={businessForm.defaultTaxRate ?? ''} onChange={(event) => setBusinessForm((current) => ({ ...current, defaultTaxRate: event.target.value }))} /></label>
                 <label>Quote prefix<input className="input-control" maxLength={8} value={businessForm.quotePrefix ?? 'QT'} onChange={(event) => setBusinessForm((current) => ({ ...current, quotePrefix: event.target.value.toUpperCase() }))} /></label>
@@ -2644,7 +2652,7 @@ function CustomerDashboard({ user, business, quotes, customers, chartRange, char
         </article>
       </div>
 
-      {isBookshopBusiness(business.businessType) && <button type="button" className={`bookshop-new-banner${bookshopNewCount === 0 ? ' bookshop-new-banner-quiet' : ''}`} onClick={onViewBooklistRequests}>
+      {scopeMetaForBusiness(business.businessType, business.requestScope).slug === 'bookshop' && <button type="button" className={`bookshop-new-banner${bookshopNewCount === 0 ? ' bookshop-new-banner-quiet' : ''}`} onClick={onViewBooklistRequests}>
         <span className="bookshop-new-banner-icon" aria-hidden="true">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" /><line x1="8" y1="7" x2="16" y2="7" /></svg>
         </span>
