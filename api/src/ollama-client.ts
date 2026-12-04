@@ -6,10 +6,12 @@ type ToolDefinition = {
 
 type OllamaMessage = { role: 'system' | 'user' | 'assistant'; content: string }
 
+type OllamaToolCall = { function?: { name?: string; arguments?: unknown } }
+
 type OllamaChatResponse = {
   message?: {
     content?: string
-    tool_calls?: Array<{ function?: { name?: string; arguments?: unknown } }>
+    tool_calls?: OllamaToolCall[]
   }
   prompt_eval_count?: number
   eval_count?: number
@@ -89,8 +91,9 @@ export async function callOllamaTool<T>(options: {
   } catch {
     throw new OllamaClientError('The local AI service returned an unreadable response.', 'INVALID_RESPONSE')
   }
-  const call = rawResponse.message?.tool_calls?.find((item) => item.function?.name === options.toolName)
-  if (!call || call.function?.arguments === undefined) {
+  const calls = (rawResponse.message?.tool_calls ?? []).filter((item) => item.function?.name === options.toolName)
+  const parsed = calls.map(parseArguments).filter((value) => value !== undefined)
+  if (parsed.length === 0) {
     // Small local models sometimes answer in prose instead of calling the tool.
     // Treat a prose answer that contains JSON as a call, so a useful draft is
     // not thrown away over formatting.
@@ -100,13 +103,91 @@ export async function callOllamaTool<T>(options: {
     }
     return { result: salvaged as T, rawResponse, tokensUsed: tokenCount(rawResponse) }
   }
-  let result: T
+  return { result: mergeToolCalls(parsed) as T, rawResponse, tokensUsed: tokenCount(rawResponse) }
+}
+
+function parseArguments(call: OllamaToolCall): unknown {
+  const args = call.function?.arguments
+  if (args === undefined) return undefined
+  if (typeof args !== 'string') return args
   try {
-    result = (typeof call.function.arguments === 'string' ? JSON.parse(call.function.arguments) : call.function.arguments) as T
+    return JSON.parse(args)
   } catch {
-    throw new OllamaClientError('The AI returned an invalid quote draft. Please try again.', 'INVALID_RESPONSE')
+    return undefined
   }
-  return { result, rawResponse, tokensUsed: tokenCount(rawResponse) }
+}
+
+/**
+ * Merge the tool calls from one response into a single result.
+ *
+ * Two things small models do that a naive client gets wrong:
+ *
+ * 1. Given a flat object schema they emit ONE TOOL CALL PER ITEM rather than one
+ *    call containing an array. Keeping only the first call silently dropped
+ *    every line after the first.
+ * 2. They rename the array. A 1.5B asked for `lines` will happily answer with
+ *    `order`, `items`, or `list`. The caller validates the shape, so the useful
+ *    thing to do is collect whatever array they produced and let the validator
+ *    decide whether it is acceptable.
+ */
+export function mergeToolCalls(calls: unknown[]): unknown {
+  if (calls.length === 0) return {}
+  if (calls.length === 1) return normaliseArrayKey(calls[0])
+
+  const objects = calls.filter((value): value is Record<string, unknown> =>
+    !!value && typeof value === 'object' && !Array.isArray(value))
+  if (objects.length !== calls.length) return normaliseArrayKey(calls[0])
+
+  // Already a proper shape on the first call: trust it and ignore the noise.
+  const firstArray = findLineArray(objects[0])
+  if (firstArray) return normaliseArrayKey(objects[0])
+
+  // Every call carries the same fields -> each call is one line of one list.
+  const commonKeys = Object.keys(objects[0]).filter((key) => objects.every((object) => key in object))
+  const mergeable = commonKeys.length > 0
+  if (!mergeable) return normaliseArrayKey(objects[0])
+
+  const merged: Record<string, unknown> = {}
+  for (const key of commonKeys) merged[key] = objects[0][key]
+  merged.lines = objects.map((object) => {
+    const copy = { ...object }
+    delete copy.lines
+    return copy
+  })
+  return merged
+}
+
+/** The array of drafted lines, whatever the model decided to call it. */
+function findLineArray(value: unknown): { key: string; rows: unknown[] } | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const object = value as Record<string, unknown>
+  if (Array.isArray(object.lines)) return { key: 'lines', rows: object.lines }
+  const preferred = ['lines', 'items', 'order', 'entries', 'products', 'list', 'jobs', 'services']
+  for (const key of preferred) {
+    if (Array.isArray(object[key])) return { key, rows: object[key] as unknown[] }
+  }
+  // Anything else that is an array of objects is very likely the lines.
+  for (const [key, candidate] of Object.entries(object)) {
+    if (Array.isArray(candidate) && candidate.length > 0 && typeof candidate[0] === 'object') {
+      return { key, rows: candidate }
+    }
+  }
+  return null
+}
+
+/**
+ * Rename whatever array key the model chose to `lines`, which is the only shape
+ * validateProposal accepts. Unknown keys are dropped so a stray field cannot
+ * leak into a quote.
+ */
+function normaliseArrayKey(value: unknown): unknown {
+  const found = findLineArray(value)
+  if (!found) return value
+  if (found.key === 'lines') return value
+  const object = { ...(value as Record<string, unknown>) }
+  delete object[found.key]
+  object.lines = found.rows
+  return object
 }
 
 function tokenCount(rawResponse: OllamaChatResponse): number | null {

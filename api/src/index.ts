@@ -24,7 +24,7 @@ import { applyPlanLimits, defaultDesignFor, resolveDesign, validateDocumentDesig
 import { documentFlags } from './feature-flags.js'
 import { MAX_INPUT_CHARS, PROPOSE_QUOTE_TOOL, validateProposal } from './ai-quote.js'
 import { callOllamaTool, OllamaClientError } from './ollama-client.js'
-import { DocumentIntakeError, documentWordCount, extractTextFromDocument } from './document-intake.js'
+import { DocumentIntakeError, documentWordCount, extractTextFromDocument, ocrConfigured } from './document-intake.js'
 import { freezePdfSnapshot, freezeReceiptBalance, loadPdfLogo, pdfFilename, quotePdfLineAmounts, readReceiptBalance, renderDocumentPdf, resolveEffectiveDesign, resolvePdfSnapshot, withLogo } from './pdf-service.js'
 import { pdfRenderClient } from './pdf-worker-client.js'
 import { preparePdfEmailAttachment } from './pdf-email-attachment.js'
@@ -32,6 +32,9 @@ import type { PdfBusiness, PdfData, PdfLine } from './document-pdf.js'
 import { createWhatsAppService } from './whatsapp-service.js'
 import { runPublicAssistant, runWorkspaceAssistant } from './assistant-engine.js'
 import { draftBookshopQuote, type BookshopAiDraft } from './bookshop-ai.js'
+import { draftScopeQuote, type ScopeAiDraft } from './scope-ai.js'
+import { SCOPES, publicScopeSummary, resolveScopeForBusiness, scopeByRequestSlug, scopeBySlug } from './scope-forms.js'
+import { prepareSourcingRequest } from './marketplace-sourcing-ai.js'
 
 const prisma = new PrismaClient()
 const googleOAuthClient = new OAuth2Client()
@@ -3443,6 +3446,407 @@ app.patch('/api/bookshop-enquiries/:id/ai-draft', requireAuth, async (req, res) 
   return res.json({ ok: true, aiDraft: nextDraft })
 })
 
+// ---------------------------------------------------------------------------
+// Scope requests: one public form and one drafting pipeline for every industry
+// pack. The scope registry decides the fields, the parser and the reply tone.
+// ---------------------------------------------------------------------------
+
+/** The form's own configuration, so the web app can render any scope. */
+app.get('/api/public/scope-request/:requestSlug', publicRateLimit, async (req, res) => {
+  const requested = String(req.params.requestSlug ?? '')
+  // A business can point any of its links at its own scope by passing `business`.
+  const orgId = String(req.query.business ?? '').trim()
+  const business = orgId
+    ? await prisma.marketplaceProfile.findFirst({
+        where: { organisationId: orgId, verificationStatus: 'VERIFIED' },
+        select: {
+          organisationId: true,
+          displayName: true,
+          organisation: { select: { name: true, logoUrl: true, businessType: true, requestScope: true } },
+        },
+      })
+    : null
+
+  const scope = business
+    ? resolveScopeForBusiness({
+        requestScope: business.organisation.requestScope,
+        businessType: business.organisation.businessType,
+        serviceCategories: [requested],
+      })
+    : scopeByRequestSlug(requested)
+  if (!scope) return res.status(404).json({ message: 'That request form does not exist.' })
+
+  return res.json({
+    scope: publicScopeSummary(scope),
+    business: business
+      ? { orgId: business.organisationId, name: business.displayName || business.organisation.name, logoUrl: business.organisation.logoUrl }
+      : null,
+    attachmentReadable: ocrConfigured(),
+  })
+})
+
+/** Every scope, for the directory and the workspace picker. */
+app.get('/api/public/scopes', publicRateLimit, (_req, res) => {
+  return res.json({ scopes: SCOPES.map((scope) => ({ slug: scope.slug, requestSlug: scope.requestSlug, label: scope.label, requestNoun: scope.requestNoun, promise: scope.promise, heroIcon: scope.heroIcon })) })
+})
+
+app.post('/api/public/scope-enquiry', publicRateLimit, async (req, res) => {
+  const scopeSlug = String(req.body?.scope ?? '').trim()
+  const scope = scopeBySlug(scopeSlug)
+  if (!scope) return res.status(400).json({ message: 'Choose a valid request type.' })
+
+  // Read the scope's own field definitions rather than a hard-coded shape, so a
+  // new scope needs no endpoint changes.
+  const values: Record<string, string> = {}
+  for (const field of scope.fields) {
+    values[field.key] = String(req.body?.[field.key] ?? '').trim().slice(0, 500)
+  }
+  const organisationId = String(req.body?.organisationId ?? '').trim()
+  const detail = req.body?.detail ? String(req.body.detail).trim().slice(0, 6000) : ''
+  const extra = req.body?.extra ? String(req.body.extra).trim().slice(0, 500) : ''
+
+  const missing: string[] = []
+  for (const field of scope.fields) {
+    if (field.required && !values[field.key]) missing.push(field.label)
+  }
+  if (!organisationId) missing.push('business')
+  if (scope.detailRequired && !detail) missing.push(scope.detailLabel)
+  if (missing.length > 0) {
+    return res.status(400).json({ message: `Please fill in: ${missing.join(', ')}.` })
+  }
+
+  const parsedAttachment = req.body?.attachment ? parseMarketplaceAttachment(req.body.attachment) : null
+  if (parsedAttachment && 'error' in parsedAttachment) return res.status(parsedAttachment.status).json({ message: parsedAttachment.error })
+
+  // The detail box is optional so the form stays short, but an enquiry still
+  // has to say *something*: typed detail or an attachment, never neither.
+  if (!detail && !parsedAttachment) {
+    return res.status(400).json({ message: scope.emptyRequestMessage })
+  }
+
+  const profile = await prisma.marketplaceProfile.findFirst({
+    where: { organisationId, verificationStatus: 'VERIFIED' },
+    select: { organisationId: true, organisation: { select: { ownerId: true } } },
+  })
+  if (!profile) return res.status(404).json({ message: 'This business could not be found.' })
+
+  const phone = values.phone ?? ''
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000)
+  const recentCount = await prisma.scopeEnquiry.count({ where: { phone, createdAt: { gte: since } } })
+  if (recentCount >= 10) {
+    return res.status(429).json({ message: 'Too many requests from this phone number. Please try again tomorrow.' })
+  }
+
+  const today = new Date()
+  const yyyymmdd = `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0')}${String(today.getDate()).padStart(2, '0')}`
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+  const prefix = scope.slug.slice(0, 2).toUpperCase()
+  const makeReference = () => {
+    let suffix = ''
+    const bytes = randomBytes(4)
+    for (let i = 0; i < 4; i++) suffix += chars[bytes[i] % chars.length]
+    return `${prefix}-${yyyymmdd}-${suffix}`
+  }
+  let reference: string | null = null
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const candidate = makeReference()
+    const existing = await prisma.scopeEnquiry.findUnique({ where: { reference: candidate }, select: { reference: true } })
+    if (!existing) { reference = candidate; break }
+  }
+  if (!reference) return res.status(500).json({ message: 'Could not generate a unique reference. Please try again.' })
+
+  const source = String(req.body?.source ?? 'DIRECT').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40) || 'DIRECT'
+  const contactName = values.contactName ?? ''
+  const ownerUserId = profile.organisation.ownerId
+
+  let attachmentStorageKey: string | null = null
+  try {
+    if (parsedAttachment && 'value' in parsedAttachment) attachmentStorageKey = await saveMarketplaceAttachmentFile(parsedAttachment.value)
+    await prisma.scopeEnquiry.create({
+      data: {
+        organisationId,
+        scope: scope.slug,
+        reference,
+        contactName,
+        phone,
+        location: values.location ?? '',
+        eventDate: values.eventDate || null,
+        detail: detail || null,
+        extra: extra || null,
+        attachmentUrl: attachmentStorageKey,
+        source: source.toUpperCase(),
+      },
+    })
+    // Keep the customer directory in step, the same way bookshop enquiries do.
+    const existingContact = await prisma.contact.findFirst({ where: { organisationId, phone, archivedAt: null }, select: { id: true } })
+    if (!existingContact) {
+      const customerCategory = await prisma.contactCategory.findFirst({ where: { organisationId, name: { equals: 'Customer', mode: 'insensitive' } }, select: { id: true } })
+      await prisma.contact.create({
+        data: {
+          organisationId,
+          name: contactName,
+          phone,
+          source: 'SCOPE_ENQUIRY',
+          notes: detail ? detail.slice(0, 1000) : null,
+          ...(customerCategory ? { categories: { create: { categoryId: customerCategory.id } } } : {}),
+        },
+      }).catch(() => undefined)
+    }
+  } catch {
+    if (attachmentStorageKey) await unlink(join(marketplacePrivateUploadsDir, attachmentStorageKey)).catch(() => undefined)
+    return res.status(500).json({ message: 'Could not save the request and attachment.' })
+  }
+
+  await prisma.notification.create({
+    data: {
+      recipientUserId: ownerUserId,
+      organisationId,
+      type: 'SCOPE_ENQUIRY',
+      title: `New ${scope.requestNoun}`,
+      body: `New ${scope.requestNoun} from ${contactName}${values.location ? ` in ${values.location}` : ''}`,
+      sourceKey: `scope-enquiry:${reference}`,
+    },
+  }).catch(() => undefined)
+
+  const created = await prisma.scopeEnquiry.findUnique({ where: { reference }, select: { id: true } })
+  if (created) void generateScopeAiDraft(created.id, organisationId).catch(() => undefined)
+
+  return res.status(201).json({
+    reference,
+    scope: scope.slug,
+    message: `Your ${scope.requestNoun} has been received. Reference: ${reference}. The business will contact you shortly.`,
+  })
+})
+
+// Shared by the auto-kick after a request lands and the manual regenerate
+// button. Never throws: failures are written to the row so the panel can show
+// exactly what happened.
+async function generateScopeAiDraft(enquiryId: string, organisationId: string) {
+  const enquiry = await prisma.scopeEnquiry.findFirst({
+    where: { id: enquiryId, organisationId },
+    select: { id: true, scope: true, reference: true, contactName: true, phone: true, location: true, eventDate: true, detail: true, extra: true, attachmentUrl: true },
+  })
+  if (!enquiry) return { ok: false as const, message: 'Request not found.' }
+
+  const scope = scopeBySlug(enquiry.scope)
+  if (!scope) return { ok: false as const, message: 'This request type is no longer available.' }
+
+  const organisation = await prisma.organisation.findUnique({
+    where: { id: organisationId },
+    select: { name: true, businessType: true, currency: true, defaultTaxRate: true, ownerId: true },
+  })
+  if (!organisation) return { ok: false as const, message: 'Business workspace not found.' }
+
+  await prisma.scopeEnquiry.update({ where: { id: enquiry.id }, data: { aiStatus: 'DRAFTING', aiDraftError: null } })
+
+  // Read the attachment first: a photo of a list is often the only copy.
+  let attachmentText = ''
+  let attachmentNote: string | null = null
+  if (enquiry.attachmentUrl) {
+    try {
+      const safeKey = basename(enquiry.attachmentUrl)
+      if (safeKey === enquiry.attachmentUrl) {
+        const buffer = await readFile(join(marketplacePrivateUploadsDir, safeKey))
+        const lower = safeKey.toLowerCase()
+        const mimeType = lower.endsWith('.pdf') ? 'application/pdf' : lower.endsWith('.png') ? 'image/png' : lower.endsWith('.webp') ? 'image/webp' : 'image/jpeg'
+        attachmentText = (await extractTextFromDocument(buffer, mimeType, safeKey)).slice(0, 4000)
+      }
+    } catch (error) {
+      // An unreadable attachment is not fatal: the typed detail may be enough.
+      attachmentNote = error instanceof DocumentIntakeError ? error.message : 'the file could not be read'
+      attachmentText = ''
+    }
+  }
+
+  const monthStart = startOfMonthEAT()
+  const reservation = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "Organisation" WHERE "id" = ${organisationId} FOR UPDATE`
+    const used = await tx.aiDraftLog.count({ where: { organisationId, createdAt: { gte: monthStart } } })
+    if (used >= 100) return null
+    return tx.aiDraftLog.create({
+      data: {
+        organisationId,
+        userId: organisation.ownerId,
+        userText: `${scope.label} request ${enquiry.reference}`.slice(0, 2000),
+        rawResponse: { channel: 'SCOPE_ENQUIRY', scope: scope.slug, state: 'PENDING' },
+        validatedOk: false,
+      },
+      select: { id: true },
+    })
+  })
+  if (!reservation) {
+    const message = 'This workspace has used its 100 AI drafts for this month. The allowance resets next month.'
+    await prisma.scopeEnquiry.update({ where: { id: enquiry.id }, data: { aiStatus: 'FAILED', aiDraftError: message } })
+    return { ok: false as const, message }
+  }
+
+  const [serviceItems, contact] = await Promise.all([
+    prisma.serviceItem.findMany({
+      where: { organisationId, active: true },
+      select: { id: true, name: true, unit: true, defaultPrice: true, defaultTaxRate: true, sku: true, isbn: true, gradeLevel: true, publisher: true, barcode: true, variant: true },
+      orderBy: [{ category: 'asc' }, { name: 'asc' }],
+      take: 400,
+    }),
+    prisma.organisation.findUnique({ where: { id: organisationId }, select: { terms: true, phone: true, email: true } }),
+  ])
+
+  try {
+    const result = await draftScopeQuote({
+      scope,
+      enquiry: {
+        reference: enquiry.reference,
+        contactName: enquiry.contactName,
+        phone: enquiry.phone,
+        location: enquiry.location,
+        detail: enquiry.detail,
+        eventDate: enquiry.eventDate,
+        extra: enquiry.extra,
+        attachmentText,
+        attachmentNote,
+      },
+      catalogue: serviceItems.map((item) => ({
+        id: item.id,
+        name: item.name,
+        unit: item.unit,
+        defaultPrice: Number(item.defaultPrice),
+        defaultTaxRate: item.defaultTaxRate === null ? null : Number(item.defaultTaxRate),
+        sku: item.sku,
+        isbn: item.isbn,
+        gradeLevel: item.gradeLevel,
+        publisher: item.publisher,
+        barcode: item.barcode,
+        variant: item.variant,
+      })),
+      context: {
+        businessName: organisation.name ?? `the ${scope.label.toLowerCase()} business`,
+        businessType: organisation.businessType,
+        currency: organisation.currency,
+        defaultTaxRate: Number(organisation.defaultTaxRate ?? 0),
+        deliveryNote: contact?.terms ? String(contact.terms).slice(0, 400) : null,
+        contactNote: contact?.phone ? `Reply on ${contact.phone}` : contact?.email ? `Reply by email to ${contact.email}` : null,
+      },
+    })
+
+    await prisma.aiDraftLog.update({
+      where: { id: reservation.id },
+      data: {
+        rawResponse: (result.rawResponse ?? {}) as PrismaTypes.InputJsonValue,
+        validatedOk: result.ok,
+        tokensUsed: result.ok ? result.tokensUsed : null,
+      },
+    }).catch(() => undefined)
+
+    if (!result.ok) {
+      await prisma.scopeEnquiry.update({
+        where: { id: enquiry.id },
+        data: { aiStatus: 'FAILED', aiDraftError: result.message.slice(0, 500), aiDraftLogId: reservation.id },
+      })
+      return { ok: false as const, message: result.message }
+    }
+
+    await prisma.scopeEnquiry.update({
+      where: { id: enquiry.id },
+      data: {
+        aiStatus: 'READY',
+        aiDraft: result.draft as unknown as PrismaTypes.InputJsonValue,
+        aiDraftError: null,
+        aiDraftLogId: reservation.id,
+        aiDraftedAt: new Date(),
+        aiDraftTokens: result.tokensUsed,
+      },
+    })
+    return { ok: true as const, draft: result.draft }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'AI drafting failed.'
+    const code = error instanceof OllamaClientError ? error.code : 'REQUEST_FAILED'
+    await prisma.aiDraftLog.update({
+      where: { id: reservation.id },
+      data: { rawResponse: { error: { code, message } }, validatedOk: false },
+    }).catch(() => undefined)
+    const friendly = code === 'OFFLINE' || code === 'MODEL_NOT_FOUND'
+      ? 'The AI drafting service is unavailable right now. You can still prepare this quote by hand.'
+      : message.slice(0, 500)
+    await prisma.scopeEnquiry.update({
+      where: { id: enquiry.id },
+      data: { aiStatus: 'FAILED', aiDraftError: friendly, aiDraftLogId: reservation.id },
+    }).catch(() => undefined)
+    return { ok: false as const, message: friendly }
+  }
+}
+
+app.get('/api/scope-enquiries', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  const organisationId = user ? await getOrganisationId(user.id) : null
+  if (!organisationId) return res.status(404).json({ message: 'Business workspace not found.' })
+  const scopeFilter = String(req.query.scope ?? '').trim()
+  const enquiries = await prisma.scopeEnquiry.findMany({
+    where: { organisationId, ...(scopeFilter ? { scope: scopeFilter } : {}) },
+    orderBy: { createdAt: 'desc' },
+    take: 100,
+  })
+  return res.json({
+    enquiries: enquiries.map((item) => ({
+      ...item,
+      attachmentUrl: item.attachmentUrl ? `/api/scope-enquiries/${encodeURIComponent(item.id)}/attachment` : null,
+    })),
+  })
+})
+
+app.get('/api/scope-enquiries/:id/attachment', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  const organisationId = user ? await getOrganisationId(user.id) : null
+  if (!organisationId) return res.status(404).json({ message: 'Business workspace not found.' })
+  const item = await prisma.scopeEnquiry.findFirst({ where: { id: String(req.params.id ?? ''), organisationId }, select: { attachmentUrl: true, reference: true } })
+  if (!item?.attachmentUrl) return res.status(404).json({ message: 'No attachment is available for this request.' })
+  const safeKey = basename(item.attachmentUrl)
+  if (safeKey !== item.attachmentUrl) return res.status(404).json({ message: 'Attachment is not available.' })
+  return res.download(join(marketplacePrivateUploadsDir, safeKey), `${item.reference}-request${extname(safeKey)}`)
+})
+
+app.patch('/api/scope-enquiries/:id', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  const organisationId = user ? await getOrganisationId(user.id) : null
+  if (!organisationId) return res.status(404).json({ message: 'Business workspace not found.' })
+  const status = String(req.body?.status ?? '').toUpperCase()
+  if (!['NEW', 'REVIEWING', 'QUOTED', 'CLOSED'].includes(status)) return res.status(400).json({ message: 'Choose a valid request status.' })
+  const updated = await prisma.scopeEnquiry.updateMany({ where: { id: String(req.params.id ?? ''), organisationId }, data: { status } })
+  if (!updated.count) return res.status(404).json({ message: 'Request not found.' })
+  return res.json({ success: true, status })
+})
+
+app.post('/api/scope-enquiries/:id/ai-draft', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(404).json({ message: 'Business workspace not found.' })
+  const entitlements = await getEntitlements(organisationId)
+  if (!featureAllowed(entitlements, 'aiDraft')) {
+    return res.status(403).json({ message: featureUnavailableMessage('aiDraft', 'AI quote drafting'), code: PLAN_FEATURE_CODE })
+  }
+  const enquiry = await prisma.scopeEnquiry.findFirst({ where: { id: String(req.params.id ?? ''), organisationId }, select: { id: true } })
+  if (!enquiry) return res.status(404).json({ message: 'Request not found.' })
+
+  const result = await generateScopeAiDraft(enquiry.id, organisationId)
+  if (!result.ok) return res.status(422).json({ ok: false, message: result.message })
+  const stored = await prisma.scopeEnquiry.findUnique({ where: { id: enquiry.id }, select: { aiStatus: true, aiDraft: true, aiDraftedAt: true } })
+  return res.json({ ok: true, aiStatus: stored?.aiStatus ?? 'READY', aiDraft: stored?.aiDraft ?? result.draft, aiDraftedAt: stored?.aiDraftedAt ?? null })
+})
+
+app.patch('/api/scope-enquiries/:id/ai-draft', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(404).json({ message: 'Business workspace not found.' })
+  const enquiry = await prisma.scopeEnquiry.findFirst({ where: { id: String(req.params.id ?? ''), organisationId }, select: { id: true, aiDraft: true } })
+  if (!enquiry) return res.status(404).json({ message: 'Request not found.' })
+  const draft = enquiry.aiDraft as unknown as ScopeAiDraft | null
+  if (!draft) return res.status(400).json({ message: 'This request has no AI draft yet.' })
+  const reply = typeof req.body?.reply === 'string' ? req.body.reply.trim().slice(0, 1500) : draft.reply
+  const nextDraft: ScopeAiDraft = { ...draft, reply }
+  await prisma.scopeEnquiry.update({ where: { id: enquiry.id }, data: { aiDraft: nextDraft as unknown as PrismaTypes.InputJsonValue } })
+  return res.json({ ok: true, aiDraft: nextDraft })
+})
+
 app.get('/api/app', requireAuth, (req, res) => {
   const user = (req as Request & { user?: { id: string; name: string; email: string } }).user
   res.json({ ok: true, user })
@@ -4673,6 +5077,53 @@ app.post('/api/quotes/document-draft', requireAuth, requireAiDraftEntitlement, p
       return res.status(status).json({ message: error.message, code: `DOCUMENT_${error.code}` })
     }
     return res.status(422).json({ message: 'Could not extract enough text from document', code: 'DOCUMENT_EXTRACTION_FAILED' })
+  }
+})
+
+app.post('/api/public/marketplace/source-preview', publicRateLimit, parseDocumentUpload, async (req, res) => {
+  const typedText = typeof req.body?.text === 'string' ? req.body.text.trim() : ''
+  if (typedText.length > 12000) return res.status(400).json({ message: 'Keep the typed request under 12,000 characters.' })
+  if (!typedText && !req.file) return res.status(400).json({ message: 'Describe what you need or add a document.' })
+  let attachmentText = ''
+  if (req.file) {
+    try {
+      attachmentText = await extractTextFromDocument(req.file.buffer, req.file.mimetype, req.file.originalname)
+    } catch (error) {
+      if (error instanceof DocumentIntakeError) {
+        const status = error.code === 'OCR_UNAVAILABLE' ? 503 : error.code === 'UNSUPPORTED_TYPE' ? 415 : 422
+        return res.status(status).json({ message: error.message, code: `DOCUMENT_${error.code}` })
+      }
+      return res.status(422).json({ message: 'Could not read this document. Try a clearer image or paste the list.' })
+    }
+  }
+  const sourceText = [typedText, attachmentText ? `Text extracted from ${req.file?.originalname ?? 'the attached document'}:\n${attachmentText}` : ''].filter(Boolean).join('\n\n')
+  if (sourceText.length > 12000) return res.status(400).json({ message: 'This request is too long to process. Shorten the list and try again.' })
+
+  const profiles = await prisma.marketplaceProfile.findMany({
+    where: { verificationStatus: 'VERIFIED', role: { in: ['SUPPLIER', 'BOTH'] }, pilotCohort: true },
+    orderBy: [{ verifiedAt: 'desc' }, { createdAt: 'asc' }],
+    take: 120,
+    select: {
+      organisationId: true, displayName: true, description: true, serviceCategories: true, coverageAreas: true,
+      rfqEmailOptIn: true, rfqWhatsAppOptIn: true, contactEmail: true, contactPhone: true,
+    },
+  })
+  const candidates = profiles.map((profile) => ({
+    supplierOrgId: profile.organisationId,
+    displayName: profile.displayName || 'Verified iQuote supplier',
+    description: profile.description,
+    serviceCategories: marketplaceStringArray(profile.serviceCategories),
+    coverageAreas: marketplaceStringArray(profile.coverageAreas),
+    emailEnabled: profile.rfqEmailOptIn && Boolean(profile.contactEmail),
+    whatsAppEnabled: profile.rfqWhatsAppOptIn && Boolean(profile.contactPhone),
+  }))
+  try {
+    const result = await prepareSourcingRequest(sourceText, candidates)
+    return res.json({ request: result.request, suppliers: result.suppliers, tokensUsed: result.tokensUsed })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'The sourcing assistant could not prepare this request.'
+    const code = error instanceof OllamaClientError ? error.code : 'REQUEST_FAILED'
+    return res.status(code === 'OFFLINE' || code === 'MODEL_NOT_FOUND' ? 503 : 502).json({ message, code: `OLLAMA_${code}` })
   }
 })
 
@@ -6315,6 +6766,8 @@ type MarketplaceProfileInput = {
   coverageAreas: string[]
   contactEmail: string | null
   contactPhone: string | null
+  rfqEmailOptIn: boolean
+  rfqWhatsAppOptIn: boolean
   website: string | null
 }
 
@@ -6338,6 +6791,8 @@ function parseMarketplaceProfileInput(body: unknown): { value: MarketplaceProfil
   const contactEmail = readText('contactEmail', 254)
   const contactPhone = readText('contactPhone', 40)
   const website = readText('website', 500)
+  const rfqEmailOptIn = role !== 'BUYER' && input.rfqEmailOptIn === true
+  const rfqWhatsAppOptIn = role !== 'BUYER' && input.rfqWhatsAppOptIn === true
   if (
     displayName === undefined ||
     description === undefined ||
@@ -6350,6 +6805,8 @@ function parseMarketplaceProfileInput(body: unknown): { value: MarketplaceProfil
   if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
     return { error: 'Enter a valid contact email address.' }
   }
+  if (rfqEmailOptIn && !contactEmail) return { error: 'Add a contact email before opting in to marketplace RFQ emails.' }
+  if (rfqWhatsAppOptIn && !contactPhone) return { error: 'Add a contact phone before opting in to WhatsApp RFQ contact.' }
   if (website) {
     try {
       const parsedWebsite = new URL(website)
@@ -6382,6 +6839,8 @@ function parseMarketplaceProfileInput(body: unknown): { value: MarketplaceProfil
       coverageAreas,
       contactEmail,
       contactPhone,
+      rfqEmailOptIn,
+      rfqWhatsAppOptIn,
       website,
     },
   }
@@ -6395,6 +6854,7 @@ type RfqInput = {
   currency: string
   budgetAmount: string | null
   budgetVisible: boolean
+  buyerEmailNotifications: boolean | null
   deadline: Date | null
   lineItems: Array<{ description: string; quantity: string; unit: string; specification: string | null; sortPosition: number }>
 }
@@ -6426,6 +6886,8 @@ function parseRfqInput(body: unknown): { value: RfqInput } | { error: string } {
 
   const budgetVisible = input.budgetVisible === undefined ? false : input.budgetVisible
   if (typeof budgetVisible !== 'boolean') return { error: 'Budget visibility must be true or false.' }
+  const buyerEmailNotifications = input.buyerEmailNotifications === undefined ? null : input.buyerEmailNotifications
+  if (buyerEmailNotifications !== null && typeof buyerEmailNotifications !== 'boolean') return { error: 'Buyer email notifications must be true or false.' }
 
   let budgetAmount: string | null = null
   if (input.budgetAmount !== undefined && input.budgetAmount !== null && input.budgetAmount !== '') {
@@ -6477,7 +6939,7 @@ function parseRfqInput(body: unknown): { value: RfqInput } | { error: string } {
     lineItems.push({ description: itemDescription, quantity: rawQuantity, unit, specification, sortPosition })
   }
 
-  return { value: { title, description, category, location, currency, budgetAmount, budgetVisible, deadline, lineItems } }
+  return { value: { title, description, category, location, currency, budgetAmount, budgetVisible, buyerEmailNotifications, deadline, lineItems } }
 }
 
 const rfqStatuses = ['DRAFT', 'OPEN', 'CLOSED', 'AWARDED', 'EXPIRED']
@@ -6927,6 +7389,7 @@ app.post('/api/marketplace/rfqs', requireAuth, async (req, res) => {
       data: {
         organisationId,
         ...fields,
+        buyerEmailNotifications: fields.buyerEmailNotifications ?? false,
         priorityMatching: Boolean(account && activeEnterprise && account.priorityMatching),
         status: 'DRAFT',
         lineItems: { create: lineItems },
@@ -7109,7 +7572,17 @@ app.post('/api/marketplace/rfqs/:id/invite', requireAuth, async (req, res) => {
     return res.status(400).json({ message: 'Provide between 1 and 10 unique supplier organisation IDs.' })
   }
   const supplierOrgIds = rawSupplierIds.map((id: string) => id.trim())
-  if (supplierOrgIds.some((id) => !id) || new Set(supplierOrgIds).size !== supplierOrgIds.length) {
+  const rawEmailIds = req.body?.emailSupplierOrgIds ?? []
+  const rawWhatsAppIds = req.body?.whatsAppSupplierOrgIds ?? []
+  if (!Array.isArray(rawEmailIds) || !Array.isArray(rawWhatsAppIds) || rawEmailIds.some((id: unknown) => typeof id !== 'string') || rawWhatsAppIds.some((id: unknown) => typeof id !== 'string')) {
+    return res.status(400).json({ message: 'Contact channel selections are invalid.' })
+  }
+  const emailSupplierOrgIds = (rawEmailIds as string[]).map((id) => id.trim())
+  const whatsAppSupplierOrgIds = (rawWhatsAppIds as string[]).map((id) => id.trim())
+  if ([...emailSupplierOrgIds, ...whatsAppSupplierOrgIds].some((id) => !supplierOrgIds.includes(id))) {
+    return res.status(400).json({ message: 'Contact channels can only be selected for invited suppliers.' })
+  }
+  if (supplierOrgIds.some((id) => !id) || new Set(supplierOrgIds).size !== supplierOrgIds.length || new Set(emailSupplierOrgIds).size !== emailSupplierOrgIds.length || new Set(whatsAppSupplierOrgIds).size !== whatsAppSupplierOrgIds.length) {
     return res.status(400).json({ message: 'Provide between 1 and 10 unique supplier organisation IDs.' })
   }
   if (supplierOrgIds.includes(actor.organisationId)) {
@@ -7132,9 +7605,11 @@ app.post('/api/marketplace/rfqs/:id/invite', requireAuth, async (req, res) => {
         verificationStatus: 'VERIFIED',
         pilotCohort: true,
       },
-      select: { id: true, organisationId: true },
+      select: { id: true, organisationId: true, displayName: true, contactEmail: true, contactPhone: true, rfqEmailOptIn: true, rfqWhatsAppOptIn: true },
     })
     if (profiles.length !== supplierOrgIds.length) return { error: 'invalid-supplier' as const }
+    if (profiles.some((profile) => emailSupplierOrgIds.includes(profile.organisationId) && (!profile.rfqEmailOptIn || !profile.contactEmail))) return { error: 'email-not-enabled' as const }
+    if (profiles.some((profile) => whatsAppSupplierOrgIds.includes(profile.organisationId) && (!profile.rfqWhatsAppOptIn || !profile.contactPhone))) return { error: 'whatsapp-not-enabled' as const }
 
     const invitationCount = await transaction.rFQInvitation.count({ where: { rfqId: rfq.id } })
     if (invitationCount + supplierOrgIds.length > 10) return { error: 'limit' as const }
@@ -7166,7 +7641,7 @@ app.post('/api/marketplace/rfqs/:id/invite', requireAuth, async (req, res) => {
         createdAt: true,
       },
     })
-    return { invitations }
+    return { invitations, profiles }
   })
 
   if ('error' in result && result.error) {
@@ -7174,9 +7649,37 @@ app.post('/api/marketplace/rfqs/:id/invite', requireAuth, async (req, res) => {
     if (result.error === 'not-open') return res.status(409).json({ message: 'Only open RFQs can receive invitations.' })
     if (result.error === 'invalid-supplier') return res.status(400).json({ message: 'Every supplier must have a verified supplier marketplace profile in the pilot cohort.' })
     if (result.error === 'limit') return res.status(409).json({ message: 'An RFQ can have no more than 10 invitations.' })
+    if (result.error === 'email-not-enabled') return res.status(400).json({ message: 'One selected supplier has not opted in to RFQ email contact.' })
+    if (result.error === 'whatsapp-not-enabled') return res.status(400).json({ message: 'One selected supplier has not opted in to WhatsApp RFQ contact.' })
     return res.status(409).json({ message: 'One or more suppliers have already been invited.' })
   }
-  res.status(201).json({ invited: result.invitations.length, invitations: result.invitations })
+  const rfq = await prisma.rFQ.findFirst({
+    where: { id: String(req.params.id), organisationId: actor.organisationId },
+    include: { lineItems: { orderBy: { sortPosition: 'asc' } } },
+  })
+  const selectedProfiles = result.profiles.filter((profile) => emailSupplierOrgIds.includes(profile.organisationId) || whatsAppSupplierOrgIds.includes(profile.organisationId))
+  const messageText = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 1500) : ''
+  const escapeEmail = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!)
+  const emailOutcomes = await Promise.all(selectedProfiles.filter((profile) => emailSupplierOrgIds.includes(profile.organisationId)).map(async (profile) => {
+    if (!rfq || !profile.contactEmail) return false
+    const lines = rfq.lineItems.map((line) => `<li>${escapeEmail(line.description)} — ${escapeEmail(line.quantity.toString())} ${escapeEmail(line.unit)}${line.specification ? ` (${escapeEmail(line.specification)})` : ''}</li>`).join('')
+    const html = `<h2>New request for quotation on iQuote</h2><p>You were invited to quote on <strong>${escapeEmail(rfq.title)}</strong>.</p><p>Category: ${escapeEmail(rfq.category)}${rfq.location ? ` · Location: ${escapeEmail(rfq.location)}` : ''}</p><p>${escapeEmail(rfq.description ?? messageText)}</p><ul>${lines}</ul><p>Sign in to your iQuote supplier workspace to review the request and submit your quotation.</p><p><a href="${escapeEmail((process.env.PLATFORM_URL ?? 'https://iquote.app').replace(/\/$/, '') + '/business?screen=login')}">Open iQuote</a></p>`
+    try { return Boolean(await sendEmail(profile.contactEmail, `iQuote RFQ invitation: ${rfq.title}`, html, `rfq-invitation/${rfq.id}/${profile.organisationId}`, undefined, undefined, undefined, typeof user.email === 'string' ? user.email : undefined)) } catch { return false }
+  }))
+  const whatsAppHandoffs = rfq ? selectedProfiles.filter((profile) => whatsAppSupplierOrgIds.includes(profile.organisationId) && profile.contactPhone).flatMap((profile) => {
+    const rawPhone = String(profile.contactPhone).trim()
+    let phone = rawPhone.replace(/[^0-9]/g, '')
+    if (rawPhone.startsWith('+')) { /* international number already includes its country code */ }
+    else if (rawPhone.startsWith('00')) phone = phone.slice(2)
+    else if (phone.startsWith('0') && phone.length === 10) phone = `254${phone.slice(1)}`
+    else if (phone.length === 9) phone = `254${phone}`
+    if (phone.length < 11 || phone.length > 15) return []
+    const lines = rfq.lineItems.map((line) => `• ${line.description} — ${line.quantity} ${line.unit}${line.specification ? ` (${line.specification})` : ''}`).join('\n')
+    const body = [messageText || 'Please review this request and send your quotation through iQuote.', `RFQ: ${rfq.title}`, `Category: ${rfq.category}`, rfq.location ? `Location: ${rfq.location}` : '', lines].filter(Boolean).join('\n')
+    return [{ supplierOrgId: profile.organisationId, displayName: profile.displayName || 'supplier', url: `https://wa.me/${phone}?text=${encodeURIComponent(body)}` }]
+  }) : []
+  const emailSent = emailOutcomes.filter(Boolean).length
+  res.status(201).json({ invited: result.invitations.length, invitations: result.invitations, emailSent, emailSkipped: Math.max(0, emailSupplierOrgIds.length - emailSent), whatsAppHandoffs })
 })
 
 app.get('/api/marketplace/invitations', requireAuth, async (req, res) => {
@@ -7472,6 +7975,31 @@ function computeProposalTotals(items: ProposalLineItem[]): { subtotal: number; t
   return { subtotal, taxTotal, total: roundMoney(subtotal + taxTotal) }
 }
 
+async function emailBuyerProposalUpdate(proposalId: string, revisionNumber: number) {
+  try {
+    const proposal = await prisma.marketplaceProposal.findUnique({
+      where: { id: proposalId },
+      select: {
+        id: true, currency: true, total: true,
+        rfq: { select: { id: true, title: true, buyerEmailNotifications: true, organisation: { select: { id: true, name: true, owner: { select: { email: true } } } } } },
+        supplierOrgId: true,
+      },
+    })
+    const buyerEmail = proposal?.rfq.organisation.owner.email
+    if (!proposal?.rfq.buyerEmailNotifications || !buyerEmail) return
+    const supplierProfile = await prisma.marketplaceProfile.findUnique({ where: { organisationId: proposal.supplierOrgId }, select: { displayName: true } })
+    const supplierName = supplierProfile?.displayName || 'An iQuote supplier'
+    const safe = (value: string) => value.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character] || character)
+    const appUrl = (process.env.PLATFORM_URL ?? 'https://iquote.app').replace(/\/$/, '')
+    const rfqUrl = `${appUrl}/business?screen=login`
+    const subject = `New supplier quote for ${proposal.rfq.title}`
+    const html = `<p>${safe(supplierName)} submitted or revised a proposal for <strong>${safe(proposal.rfq.title)}</strong>.</p><p>Current total: ${safe(proposal.currency)} ${Number(proposal.total).toLocaleString('en')}</p><p><a href="${rfqUrl}">Sign in to iQuote to review the full proposal and compare supplier responses.</a></p><p>Proposal revision: ${revisionNumber}</p>`
+    await sendEmail(buyerEmail, subject, html, `marketplace-proposal/${proposal.id}/${revisionNumber}`, proposal.rfq.organisation.id)
+  } catch (error) {
+    console.error('[marketplace-proposal] buyer email notification failed', error instanceof Error ? error.message : error)
+  }
+}
+
 // POST /api/marketplace/invitations/:id/proposal — supplier submits first proposal
 app.post('/api/marketplace/invitations/:id/proposal', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
@@ -7529,6 +8057,7 @@ app.post('/api/marketplace/invitations/:id/proposal', requireAuth, async (req, r
     })
   })
 
+  await emailBuyerProposalUpdate(proposal.id, 1)
   res.status(201).json({ proposal })
 })
 
@@ -7593,6 +8122,7 @@ app.put('/api/marketplace/invitations/:id/proposal', requireAuth, async (req, re
     })
   })
 
+  await emailBuyerProposalUpdate(updated.id, nextRevisionNumber)
   res.json({ proposal: updated })
 })
 
@@ -7681,7 +8211,7 @@ app.put('/api/marketplace/rfqs/:id', requireAuth, async (req, res) => {
   const organisationId = await getOrganisationId(user.id)
   if (!organisationId) return res.status(409).json({ message: 'No workspace found.' })
   const id = String(req.params.id)
-  const existing = await prisma.rFQ.findFirst({ where: { id, organisationId }, select: { status: true } })
+  const existing = await prisma.rFQ.findFirst({ where: { id, organisationId }, select: { status: true, buyerEmailNotifications: true } })
   if (!existing) return res.status(404).json({ message: 'RFQ not found.' })
   if (existing.status !== 'DRAFT') return res.status(409).json({ message: 'Only draft RFQs can be edited.' })
   const parsed = parseRfqInput(req.body)
@@ -7690,7 +8220,7 @@ app.put('/api/marketplace/rfqs/:id', requireAuth, async (req, res) => {
   const rfq = await prisma.$transaction(async (transaction) => {
     const updated = await transaction.rFQ.updateMany({
       where: { id, organisationId, status: 'DRAFT' },
-      data: fields,
+      data: { ...fields, buyerEmailNotifications: fields.buyerEmailNotifications ?? existing.buyerEmailNotifications },
     })
     if (!updated.count) return null
     await transaction.rFQLineItem.deleteMany({ where: { rfqId: id } })

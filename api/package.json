@@ -28,6 +28,7 @@
     "image-size": "^2.1.0",
     "multer": "^2.5.0",
     "otplib": "^13.6.0",
+    "pdfjs-dist": "^4.10.38",
     "prisma": "^5.22.0",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",

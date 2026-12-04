@@ -23,6 +23,8 @@ import ProcurementPanel from './ProcurementPanel'
 import PriceListsPanel from './PriceListsPanel'
 import RestockingPanel from './RestockingPanel'
 import BookshopEnquiriesPanel, { isBookshopBusiness, type BookshopEnquiry } from './BookshopEnquiriesPanel'
+import ScopeEnquiriesPanel, { type ScopeEnquiry } from './ScopeEnquiriesPanel'
+import { scopeMetaForBusiness } from './scopeMeta'
 import CatalogueQrPanel from './CatalogueQrPanel'
 import BooklistEnquiryQrPanel from './BooklistEnquiryQrPanel'
 import DataTransferPanel from './DataTransferPanel'
@@ -117,7 +119,7 @@ type AiDraftResponse = {
   questions: string[]
   warnings: string[]
 }
-type Page = 'dashboard' | 'quotes' | 'contacts' | 'inbox' | 'services' | 'jobs' | 'invoices' | 'delivery-notes' | 'receipts' | 'profit-loss' | 'expenses' | 'chart-of-accounts' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation' | 'suppliers' | 'marketplace' | 'procurement' | 'price-lists' | 'restocking' | 'booklist-requests'
+type Page = 'dashboard' | 'quotes' | 'contacts' | 'inbox' | 'services' | 'jobs' | 'invoices' | 'delivery-notes' | 'receipts' | 'profit-loss' | 'expenses' | 'chart-of-accounts' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation' | 'suppliers' | 'marketplace' | 'procurement' | 'price-lists' | 'restocking' | 'booklist-requests' | 'scope-requests'
 type ChartRange = '7D' | '30D' | '90D' | '1Y'
 type CustomerForm = { id: string; name: string; phone: string; email: string }
 type EmailSettings = { provider: 'PLATFORM' | 'CUSTOM'; senderName: string; senderEmail: string; customDomain: string; domainStatus: string; domainRecords: unknown[] | null; apiKeySet: boolean; encryptionReady: boolean; platformSenderAvailable: boolean }
@@ -586,8 +588,13 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const [sendEmail, setSendEmail] = useState('')
   const [sendPhone, setSendPhone] = useState('')
   const [activeBookshopEnquiryId, setActiveBookshopEnquiryId] = useState<string | null>(null)
+  // Scope requests share the editor hand-off, but are tracked separately so the
+  // bookshop flow keeps its own endpoint.
+  const [activeScopeEnquiryId, setActiveScopeEnquiryId] = useState<string | null>(null)
   const [bookshopEnquiryCount, setBookshopEnquiryCount] = useState(0)
   const [bookshopNewCount, setBookshopNewCount] = useState(0)
+  const [scopeEnquiryCount, setScopeEnquiryCount] = useState(0)
+  const [scopeNewCount, setScopeNewCount] = useState(0)
   const [sendCc, setSendCc] = useState('')
   const [sendCustomMessage, setSendCustomMessage] = useState('')
   const [syncCustomerEmail, setSyncCustomerEmail] = useState(false)
@@ -807,6 +814,27 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   }, [quotes, chartRange])
 
   const isBookshop = isBookshopBusiness(business?.businessType)
+  const currentScope = useMemo(() => scopeMetaForBusiness(business?.businessType), [business?.businessType])
+
+  // Requests inbox counts. Every business has one; the bookshop keeps its own
+  // richer inbox, so this only counts non-bookshop scopes.
+  useEffect(() => {
+    if (!business || isBookshop) { setScopeEnquiryCount(0); setScopeNewCount(0); return }
+    let cancelled = false
+    const loadScopeCounts = () => {
+      apiRequest<{ enquiries: ScopeEnquiry[] }>(`/api/scope-enquiries?scope=${encodeURIComponent(currentScope.slug)}`)
+        .then((response) => {
+          if (cancelled) return
+          setScopeEnquiryCount(response.enquiries.filter((item) => item.status !== 'CLOSED').length)
+          setScopeNewCount(response.enquiries.filter((item) => item.status === 'NEW').length)
+        })
+        .catch(() => undefined)
+    }
+    loadScopeCounts()
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') loadScopeCounts() }, 60000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [business, isBookshop, currentScope.slug, page])
+
   useEffect(() => {
     if (!isBookshop) { setBookshopEnquiryCount(0); setBookshopNewCount(0); return }
     let cancelled = false
@@ -1056,6 +1084,58 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
         setError('The AI draft left some titles unpriced. Enter those prices before sending the quote.')
       }
       await apiRequest(`/api/bookshop-enquiries/${encodeURIComponent(enquiry.id)}`, { method: 'PATCH', body: JSON.stringify({ status: 'REVIEWING' }) }).catch(() => undefined)
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Could not start a quote for this request.')
+    }
+  }
+
+  const startQuoteFromScopeEnquiry = async (enquiry: ScopeEnquiry) => {
+    if (!business) return
+    if (trialUsage?.status === 'TRIALING' && trialUsage.trialUsage && trialUsage.trialLimits && trialUsage.trialUsage.quotes >= trialUsage.trialLimits.quotes) {
+      setError(`Your free trial includes up to ${trialUsage.trialLimits.quotes} quotes, and you have used them all. Choose a plan to keep creating quotes.`)
+      return
+    }
+    try {
+      const digits = (value: string) => value.replace(/\D/g, '').replace(/^0/, '254')
+      let customer = customers.find((item) => item.phone && digits(item.phone) === digits(enquiry.phone))
+      if (!customer) {
+        const response = await apiRequest<{ customer: Customer }>('/api/customers', { method: 'POST', body: JSON.stringify({ name: enquiry.contactName, phone: enquiry.phone }) })
+        customer = response.customer
+        setCustomers((current) => [response.customer, ...current])
+      }
+      const meta = currentScope
+      const notes = [
+        `${meta.label} ${meta.requestNoun} ${enquiry.reference}`,
+        enquiry.location ? `Location: ${enquiry.location}` : '',
+        enquiry.eventDate ? `Date needed: ${enquiry.eventDate}` : '',
+        enquiry.detail ? `Customer notes: ${enquiry.detail}` : '',
+      ].filter(Boolean).join('\n')
+      const draftLines = enquiry.aiDraft?.lines ?? []
+      const lines = draftLines.length > 0
+        ? draftLines.map(({ description, quantity, unit, unitPrice, taxRate }) => ({ id: crypto.randomUUID(), description, quantity, unit, unitPrice, taxRate }))
+        : [{ description: enquiry.detail ?? '', quantity: 1, unit: 'unit', unitPrice: 0, taxRate: Number(business.defaultTaxRate ?? 0) }]
+      setEditor({
+        customerId: customer.id,
+        validUntil: '',
+        notes: draftLines.length > 0 && enquiry.aiDraft?.notes ? `${notes}\n\n${enquiry.aiDraft.notes}` : notes,
+        terms: business.terms ?? '',
+        priceListId: null,
+        lines,
+      })
+      offlineDraftKeyRef.current = crypto.randomUUID()
+      setEditorQuoteId(null)
+      setEditorRevisionSource(null)
+      setEditorNumber(`${business.quotePrefix || 'QT'}-${new Date().getFullYear()}-Draft`)
+      setEditorDirty(draftLines.length > 0)
+      setSaveState(draftLines.length > 0 ? 'Review the AI draft before sending' : '')
+      setSharedUrl('')
+      setActiveBookshopEnquiryId(null)
+      setActiveScopeEnquiryId(enquiry.id)
+      setPage('editor')
+      if (draftLines.some((line) => line.needsPrice)) {
+        setError(`The AI draft left some ${meta.lineNoun}s unpriced. Enter those prices before sending the quote.`)
+      }
+      await apiRequest(`/api/scope-enquiries/${encodeURIComponent(enquiry.id)}`, { method: 'PATCH', body: JSON.stringify({ status: 'REVIEWING' }) }).catch(() => undefined)
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Could not start a quote for this request.')
     }
@@ -1538,6 +1618,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       setSendStatus('success')
       setShowSendModal(false)
       if (activeBookshopEnquiryId) await apiRequest(`/api/bookshop-enquiries/${encodeURIComponent(activeBookshopEnquiryId)}`, { method: 'PATCH', body: JSON.stringify({ status: 'QUOTED' }) }).catch(() => undefined)
+      if (activeScopeEnquiryId) await apiRequest(`/api/scope-enquiries/${encodeURIComponent(activeScopeEnquiryId)}`, { method: 'PATCH', body: JSON.stringify({ status: 'QUOTED' }) }).catch(() => undefined)
 
       if (syncCustomerEmail && editor?.customerId) {
         const updatedEmail = sendEmail.trim().toLowerCase()
@@ -1574,6 +1655,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       setSendMessage(response.message)
       setSendStatus('success')
       if (activeBookshopEnquiryId) await apiRequest(`/api/bookshop-enquiries/${encodeURIComponent(activeBookshopEnquiryId)}`, { method: 'PATCH', body: JSON.stringify({ status: 'QUOTED' }) }).catch(() => undefined)
+      if (activeScopeEnquiryId) await apiRequest(`/api/scope-enquiries/${encodeURIComponent(activeScopeEnquiryId)}`, { method: 'PATCH', body: JSON.stringify({ status: 'QUOTED' }) }).catch(() => undefined)
     } catch (requestError) {
       setSendMessage(requestError instanceof Error ? requestError.message : 'Unable to send the quote link over WhatsApp.')
       setSendStatus('error')
@@ -1665,7 +1747,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     changePage('quotes')
     setQuoteStatusFilter('APPROVED')
   }
-  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'booklist-requests' ? 'Booklist requests' : page === 'contacts' || page === 'inbox' ? 'Operations Desk' : page === 'services' || page === 'price-lists' ? 'Catalogue & pricing' : page === 'jobs' ? 'Projects' : page === 'invoices' ? 'Invoices' : page === 'delivery-notes' ? 'Delivery notes' : page === 'receipts' ? 'Receipts' : page === 'profit-loss' ? 'Profit & loss' : page === 'expenses' ? 'Expenses' : page === 'chart-of-accounts' ? 'Chart of accounts' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'marketplace' ? 'Marketplace' : page === 'procurement' ? 'Procurement' : page === 'restocking' ? 'Restocking' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
+  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'booklist-requests' ? 'Booklist requests' : page === 'scope-requests' ? `${currentScope.label} requests` : page === 'contacts' || page === 'inbox' ? 'Operations Desk' : page === 'services' || page === 'price-lists' ? 'Catalogue & pricing' : page === 'jobs' ? 'Projects' : page === 'invoices' ? 'Invoices' : page === 'delivery-notes' ? 'Delivery notes' : page === 'receipts' ? 'Receipts' : page === 'profit-loss' ? 'Profit & loss' : page === 'expenses' ? 'Expenses' : page === 'chart-of-accounts' ? 'Chart of accounts' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'marketplace' ? 'Marketplace' : page === 'procurement' ? 'Procurement' : page === 'restocking' ? 'Restocking' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
 
   if (loading) return <main className="workspace-loading">Loading your workspace…</main>
 
@@ -1715,6 +1797,11 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
             <span>Booklist requests</span>
             {bookshopEnquiryCount > 0 && <small className={bookshopNewCount > 0 ? 'nav-count-new' : ''}>{bookshopEnquiryCount}</small>}
           </button>}
+          {!isBookshop && <button type="button" className={`app-nav-item ${page === 'scope-requests' ? 'active' : ''}`} onClick={() => changePage('scope-requests')}>
+            <span className="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="9" y1="13" x2="15" y2="13" /><line x1="9" y1="17" x2="13" y2="17" /></svg></span>
+            <span>{currentScope.label} requests</span>
+            {scopeEnquiryCount > 0 && <small className={scopeNewCount > 0 ? 'nav-count-new' : ''}>{scopeEnquiryCount}</small>}
+          </button>}
           <button type="button" className={`app-nav-item ${page === 'services' ? 'active' : ''}`} onClick={() => changePage('services')}>
             <span className="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" /><line x1="7" y1="7" x2="7.01" y2="7" /></svg></span>
             <span>Services &amp; Products</span>
@@ -1760,6 +1847,8 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
         {page === 'dashboard' && business && <CustomerDashboard user={user} business={business} quotes={quotes} customers={customers} chartRange={chartRange} chartData={chartData} onRangeChange={setChartRange} onNewQuote={startNewQuote} onViewQuotes={() => changePage('quotes')} onViewCustomers={() => changePage('contacts')} onViewServices={() => changePage('services')} onViewSettings={() => changePage('settings')} onOpenQuote={openQuote} bookshopOpenCount={bookshopEnquiryCount} bookshopNewCount={bookshopNewCount} onViewBooklistRequests={() => changePage('booklist-requests')} />}
 
         {page === 'booklist-requests' && isBookshop && <div className="workspace-content"><BookshopEnquiriesPanel onCreateQuote={(enquiry) => { void startQuoteFromBookshopEnquiry(enquiry) }} /></div>}
+
+        {page === 'scope-requests' && !isBookshop && <div className="workspace-content"><ScopeEnquiriesPanel scope={currentScope} onCreateQuote={(enquiry) => { void startQuoteFromScopeEnquiry(enquiry) }} /></div>}
 
         {page === 'marketplace' && (
           <section className="workspace-content marketplace-page">

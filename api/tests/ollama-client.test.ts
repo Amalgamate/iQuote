@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { callOllamaTool, OllamaClientError } from '../src/ollama-client.js'
+import { callOllamaTool, mergeToolCalls, OllamaClientError } from '../src/ollama-client.js'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -47,5 +47,46 @@ describe('callOllamaTool', () => {
     })
     await expect(promise).rejects.toBeInstanceOf(OllamaClientError)
     await expect(promise).rejects.toMatchObject({ code: 'MODEL_NOT_FOUND' })
+  })
+})
+
+describe('mergeToolCalls', () => {
+  // These lock in two real 1.5B behaviours that silently lost quote lines.
+  it('collects one call per item into a single lines array', () => {
+    const merged = mergeToolCalls([
+      { description: 'Cement 50kg', quantity: 20, priceSource: 'catalogue' },
+      { description: 'Roofing sheets', quantity: 12, priceSource: 'catalogue' },
+      { description: 'Nails', quantity: 2, priceSource: 'unknown' },
+    ]) as { lines: Array<Record<string, unknown>> }
+    expect(merged.lines).toHaveLength(3)
+    expect(merged.lines.map((line) => line.description)).toEqual(['Cement 50kg', 'Roofing sheets', 'Nails'])
+    expect(merged.lines[1].quantity).toBe(12)
+  })
+
+  it('renames whatever array key the model chose to lines', () => {
+    const merged = mergeToolCalls([{ order: [{ description: 'Cement', quantity: 20 }], reply: 'Thanks' }]) as {
+      lines: Array<Record<string, unknown>>; reply?: string; order?: unknown
+    }
+    expect(merged.lines).toHaveLength(1)
+    expect(merged.lines[0].description).toBe('Cement')
+    expect(merged.reply).toBe('Thanks')
+    // The original key must not survive, or the caller sees a phantom field.
+    expect(merged.order).toBeUndefined()
+  })
+
+  it('renames items, entries and products too', () => {
+    for (const key of ['items', 'entries', 'products', 'list', 'jobs']) {
+      const merged = mergeToolCalls([{ [key]: [{ description: 'X', quantity: 1 }] }]) as { lines: unknown[] }
+      expect(merged.lines, key).toHaveLength(1)
+    }
+  })
+
+  it('keeps a well-formed single call untouched', () => {
+    const input = { lines: [{ description: 'Cement', quantity: 20 }], reply: 'Hi' }
+    expect(mergeToolCalls([input])).toEqual(input)
+  })
+
+  it('returns an empty object for no calls', () => {
+    expect(mergeToolCalls([])).toEqual({})
   })
 })

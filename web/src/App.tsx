@@ -8,9 +8,11 @@ import PublicQuote from './PublicQuote'
 import PublicJobProgress from './PublicJobProgress'
 import BillingGate from './BillingGate'
 import MarketplaceHome from './MarketplaceHome'
+import SourcingFlow from './SourcingFlow'
 import MarketplaceCategoryPage from './MarketplaceCategoryPage'
 import BookshopLanding from './BookshopLanding'
 import BooklistEnquiryForm from './BooklistEnquiryForm'
+import ScopeRequestForm from './ScopeRequestForm'
 import SupplierPublicProfile from './SupplierPublicProfile'
 import AcceptInvite from './AcceptInvite'
 
@@ -39,11 +41,14 @@ function App() {
   const mpBooklistRequest = pathname === '/marketplace/bookshops/request' || Boolean(bookshopRequestMatch)
   const mpBookshops       = pathname === '/marketplace/bookshops'
   const supplierProfile   = /^\/suppliers\/([^/]+)\/?$/.test(pathname)
+  // Per-scope public request form: /request/<scope>, e.g. /request/plumbing.
+  const scopeRequestMatch = pathname.match(/^\/request\/([^/]+)\/?$/)
 
   // Routes that render only when user is NOT authenticated (checked after loading)
   const mpMarketplace = pathname === '/marketplace'
+  const mpSource = pathname === '/marketplace/source'
   // Explicit check prevents /marketplace/bookshops being silently swallowed by the category regex
-  const mpCategory    = /^\/marketplace\/[^/]+\/?$/.test(pathname) && !mpBookshops && !mpBooklistRequest
+  const mpCategory    = /^\/marketplace\/[^/]+\/?$/.test(pathname) && !mpBookshops && !mpBooklistRequest && !mpSource
   const isBusinessPage = pathname === '/business'
 
   const [user, setUser] = useState<User | null>(null)
@@ -68,7 +73,7 @@ function App() {
   }, [])
 
   useEffect(() => {
-    if (publicMatch || publicJobMatch || acceptInviteMatch) {
+    if (publicMatch || publicJobMatch || acceptInviteMatch || scopeRequestMatch) {
       setLoading(false)
       return
     }
@@ -136,6 +141,7 @@ function App() {
 
   // Always-public routes — render before auth check
   if (acceptInviteMatch) return <AcceptInvite />
+  if (scopeRequestMatch) return <ScopeRequestForm requestSlug={decodeURIComponent(scopeRequestMatch[1])} />
   if (mpBooklistRequest) return <BooklistEnquiryForm businessId={bookshopRequestMatch ? decodeURIComponent(bookshopRequestMatch[1]) : undefined} />
   if (mpBookshops) return <BookshopLanding />
   if (supplierProfile) return <SupplierPublicProfile />
@@ -150,10 +156,13 @@ function App() {
   }
 
   if (!user) {
+    if (mpSource) return <SourcingFlow signedIn={false} />
     if (pathname === '/' || mpMarketplace) return <MarketplaceHome />
     if (isBusinessPage) return <MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} />
     return <MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} />
   }
+
+  if (mpSource) return <SourcingFlow signedIn />
 
   if (user.role === 'SUPERADMIN' && !actingOrganisation) {
     return <SuperadminDashboard user={user} onLogout={handleLogout} />

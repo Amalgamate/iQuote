@@ -153,6 +153,9 @@ model Organisation {
   phone                   String?
   country                 String?
   businessType            String?
+  /// Industry scope that drives the public request form. Null means infer it
+  /// from businessType via the scope registry.
+  requestScope            String?
   currency                String                   @default("KES")
   defaultTaxRate          Decimal?                 @db.Decimal(5, 2)
   quotePrefix             String?
@@ -253,6 +256,8 @@ model MarketplaceProfile {
   coverageAreas      Json            @default("[]")
   contactEmail       String?
   contactPhone       String?
+  rfqEmailOptIn      Boolean         @default(false)
+  rfqWhatsAppOptIn   Boolean         @default(false)
   website            String?
   logoUrl            String?
   capacityPerMonth   Int?
@@ -281,6 +286,7 @@ model RFQ {
   currency         String                   @default("KES")
   budgetAmount     Decimal?                 @db.Decimal(14, 2)
   budgetVisible    Boolean                  @default(false)
+  buyerEmailNotifications Boolean            @default(false)
   deadline         DateTime?
   status           String                   @default("DRAFT")
   priorityMatching Boolean                  @default(false)
@@ -1812,4 +1818,40 @@ model BookshopEnquiry {
   @@index([bookshopOrgId, createdAt])
   @@index([status, createdAt])
   @@index([bookshopOrgId, aiStatus])
+}
+
+// A public request for any industry scope (plumbing job, hardware order,
+// pharmacy list, print job...). One row shape serves every scope: `scope` picks
+// the behaviour, `detail` holds the pasted list or job description, and the AI
+// columns mirror BookshopEnquiry so the same review panel works everywhere.
+model ScopeEnquiry {
+  id           String   @id @default(cuid())
+  organisationId String
+  scope        String
+  reference    String   @unique
+  contactName  String
+  phone        String
+  location     String   @default("")
+  // ISO date the customer asked for, when the scope collects one.
+  eventDate    String?
+  // Free-text request body: the item list, the job description, the brief.
+  detail       String?
+  // Any short extra field the scope collects.
+  extra        String?
+  attachmentUrl String?
+  source       String   @default("DIRECT")
+  status       String   @default("NEW")
+  // AI drafting. aiStatus is NONE | DRAFTING | READY | FAILED.
+  aiStatus      String   @default("NONE")
+  aiDraft       Json?
+  aiDraftError  String?
+  aiDraftLogId  String?
+  aiDraftedAt   DateTime?
+  aiDraftTokens Int?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([organisationId, createdAt])
+  @@index([organisationId, scope, status])
+  @@index([organisationId, aiStatus])
 }
