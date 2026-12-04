@@ -8,6 +8,7 @@ type OllamaMessage = { role: 'system' | 'user' | 'assistant'; content: string }
 
 type OllamaChatResponse = {
   message?: {
+    content?: string
     tool_calls?: Array<{ function?: { name?: string; arguments?: unknown } }>
   }
   prompt_eval_count?: number
@@ -90,7 +91,14 @@ export async function callOllamaTool<T>(options: {
   }
   const call = rawResponse.message?.tool_calls?.find((item) => item.function?.name === options.toolName)
   if (!call || call.function?.arguments === undefined) {
-    throw new OllamaClientError('The AI could not structure this request as quote lines. Add more detail and try again.', 'INVALID_RESPONSE')
+    // Small local models sometimes answer in prose instead of calling the tool.
+    // Treat a prose answer that contains JSON as a call, so a useful draft is
+    // not thrown away over formatting.
+    const salvaged = salvageJsonFromText(rawResponse.message?.content)
+    if (salvaged === null) {
+      throw new OllamaClientError('The AI could not structure this request as quote lines. Add more detail and try again.', 'INVALID_RESPONSE')
+    }
+    return { result: salvaged as T, rawResponse, tokensUsed: tokenCount(rawResponse) }
   }
   let result: T
   try {
@@ -98,8 +106,34 @@ export async function callOllamaTool<T>(options: {
   } catch {
     throw new OllamaClientError('The AI returned an invalid quote draft. Please try again.', 'INVALID_RESPONSE')
   }
+  return { result, rawResponse, tokensUsed: tokenCount(rawResponse) }
+}
+
+function tokenCount(rawResponse: OllamaChatResponse): number | null {
   const promptTokens = Number(rawResponse.prompt_eval_count ?? 0)
   const outputTokens = Number(rawResponse.eval_count ?? 0)
   const tokenTotal = promptTokens + outputTokens
-  return { result, rawResponse, tokensUsed: Number.isFinite(tokenTotal) && tokenTotal > 0 ? tokenTotal : null }
+  return Number.isFinite(tokenTotal) && tokenTotal > 0 ? tokenTotal : null
+}
+
+/**
+ * Pull the first JSON object out of a prose answer. Only used as a fallback:
+ * the caller still validates the shape, so a stray object cannot become a quote.
+ */
+function salvageJsonFromText(content: unknown): unknown {
+  if (typeof content !== 'string') return null
+  const fenced = content.match(/```(?:json)?\s*([\s\S]*?)```/i)
+  const candidates = [fenced?.[1], content]
+  for (const candidate of candidates) {
+    if (!candidate) continue
+    const start = candidate.indexOf('{')
+    const end = candidate.lastIndexOf('}')
+    if (start === -1 || end <= start) continue
+    try {
+      return JSON.parse(candidate.slice(start, end + 1))
+    } catch {
+      // Try the next candidate.
+    }
+  }
+  return null
 }

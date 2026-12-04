@@ -11,7 +11,7 @@ import multer from 'multer'
 import QRCode from 'qrcode'
 import { generateSecret, generateURI, verifySync } from 'otplib'
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
-import { mkdir, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { basename, join, extname, resolve, sep } from 'node:path'
 import sizeOf from 'image-size'
 import { getIndustryPack, setIndustryPackResolver } from './industry-packs.js'
@@ -31,6 +31,7 @@ import { preparePdfEmailAttachment } from './pdf-email-attachment.js'
 import type { PdfBusiness, PdfData, PdfLine } from './document-pdf.js'
 import { createWhatsAppService } from './whatsapp-service.js'
 import { runPublicAssistant, runWorkspaceAssistant } from './assistant-engine.js'
+import { draftBookshopQuote, type BookshopAiDraft } from './bookshop-ai.js'
 
 const prisma = new PrismaClient()
 const googleOAuthClient = new OAuth2Client()
@@ -3191,18 +3192,185 @@ app.post('/api/public/bookshop-enquiry', publicRateLimit, async (req, res) => {
     },
   })
 
+  // Draft the quote in the background so it is waiting when the shop opens the
+  // request. Deliberately not awaited: the parent must not wait on the model,
+  // and a drafting failure must never fail the submission.
+  const created = await prisma.bookshopEnquiry.findUnique({ where: { reference }, select: { id: true } })
+  if (created) {
+    void generateBookshopAiDraft(created.id, bookshopOrgId).catch(() => undefined)
+  }
+
   return res.status(201).json({
     reference,
     message: `Your request has been received. Reference: ${reference}. The bookshop will contact you within 24 hours.`,
   })
 })
 
+// Shared by the auto-kick after an enquiry lands and the manual regenerate
+// button. Reserves a slot against the workspace's monthly AI allowance, drafts,
+// and stores the result on the enquiry. Never throws: every failure is written
+// to the row as a friendly message so the panel can show what happened.
+async function generateBookshopAiDraft(enquiryId: string, organisationId: string) {
+  const enquiry = await prisma.bookshopEnquiry.findFirst({
+    where: { id: enquiryId, bookshopOrgId: organisationId },
+    select: {
+      id: true, reference: true, parentName: true, phone: true, schoolName: true, grade: true,
+      location: true, instructions: true, attachmentUrl: true,
+    },
+  })
+  if (!enquiry) return { ok: false as const, message: 'Request not found.' }
+
+  const organisation = await prisma.organisation.findUnique({
+    where: { id: organisationId },
+    select: { name: true, businessType: true, currency: true, defaultTaxRate: true, ownerId: true },
+  })
+  if (!organisation) return { ok: false as const, message: 'Business workspace not found.' }
+
+  await prisma.bookshopEnquiry.update({
+    where: { id: enquiry.id },
+    data: { aiStatus: 'DRAFTING', aiDraftError: null },
+  })
+
+  // Read the parent's photo or PDF first; a booklist photo is often the only
+  // copy of the list the shop receives.
+  let attachmentText = ''
+  if (enquiry.attachmentUrl) {
+    try {
+      const safeKey = basename(enquiry.attachmentUrl)
+      if (safeKey === enquiry.attachmentUrl) {
+        const buffer = await readFile(join(marketplacePrivateUploadsDir, safeKey))
+        const mimeType = safeKey.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg'
+        attachmentText = (await extractTextFromDocument(buffer, mimeType, safeKey)).slice(0, 4000)
+      }
+    } catch {
+      // An unreadable photo is not fatal: the typed list may still be enough.
+      attachmentText = ''
+    }
+  }
+
+  const monthStart = startOfMonthEAT()
+  const reservation = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "Organisation" WHERE "id" = ${organisationId} FOR UPDATE`
+    const used = await tx.aiDraftLog.count({ where: { organisationId, createdAt: { gte: monthStart } } })
+    if (used >= 100) return null
+    return tx.aiDraftLog.create({
+      data: {
+        organisationId,
+        userId: organisation.ownerId,
+        userText: `Booklist request ${enquiry.reference}`.slice(0, 2000),
+        rawResponse: { channel: 'BOOKSHOP_ENQUIRY', state: 'PENDING' },
+        validatedOk: false,
+      },
+      select: { id: true },
+    })
+  })
+  if (!reservation) {
+    const message = 'This workspace has used its 100 AI drafts for this month. The allowance resets next month.'
+    await prisma.bookshopEnquiry.update({ where: { id: enquiry.id }, data: { aiStatus: 'FAILED', aiDraftError: message } })
+    return { ok: false as const, message }
+  }
+
+  const [serviceItems, contact] = await Promise.all([
+    prisma.serviceItem.findMany({
+      where: { organisationId, active: true },
+      select: { id: true, name: true, unit: true, defaultPrice: true, defaultTaxRate: true, sku: true, isbn: true, gradeLevel: true, publisher: true },
+      orderBy: [{ category: 'asc' }, { name: 'asc' }],
+      take: 400,
+    }),
+    prisma.organisation.findUnique({ where: { id: organisationId }, select: { terms: true, phone: true, email: true } }),
+  ])
+
+  try {
+    const result = await draftBookshopQuote({
+      enquiry: {
+        reference: enquiry.reference,
+        parentName: enquiry.parentName,
+        phone: enquiry.phone,
+        schoolName: enquiry.schoolName,
+        grade: enquiry.grade,
+        location: enquiry.location,
+        instructions: enquiry.instructions,
+        attachmentText,
+      },
+      catalogue: serviceItems.map((item) => ({
+        id: item.id,
+        name: item.name,
+        unit: item.unit,
+        defaultPrice: Number(item.defaultPrice),
+        defaultTaxRate: item.defaultTaxRate === null ? null : Number(item.defaultTaxRate),
+        sku: item.sku,
+        isbn: item.isbn,
+        gradeLevel: item.gradeLevel,
+        publisher: item.publisher,
+      })),
+      context: {
+        businessName: organisation.name ?? 'the bookshop',
+        businessType: organisation.businessType,
+        currency: organisation.currency,
+        defaultTaxRate: Number(organisation.defaultTaxRate ?? 0),
+        deliveryNote: contact?.terms ? String(contact.terms).slice(0, 400) : null,
+        contactNote: contact?.phone ? `Reply on ${contact.phone}` : contact?.email ? `Reply by email to ${contact.email}` : null,
+      },
+    })
+
+    await prisma.aiDraftLog.update({
+      where: { id: reservation.id },
+      data: {
+        rawResponse: (result.rawResponse ?? {}) as PrismaTypes.InputJsonValue,
+        validatedOk: result.ok,
+        tokensUsed: result.ok ? result.tokensUsed : null,
+      },
+    }).catch(() => undefined)
+
+    if (!result.ok) {
+      await prisma.bookshopEnquiry.update({
+        where: { id: enquiry.id },
+        data: { aiStatus: 'FAILED', aiDraftError: result.message.slice(0, 500), aiDraftLogId: reservation.id },
+      })
+      return { ok: false as const, message: result.message }
+    }
+
+    await prisma.bookshopEnquiry.update({
+      where: { id: enquiry.id },
+      data: {
+        aiStatus: 'READY',
+        aiDraft: result.draft as unknown as PrismaTypes.InputJsonValue,
+        aiDraftError: null,
+        aiDraftLogId: reservation.id,
+        aiDraftedAt: new Date(),
+        aiDraftTokens: result.tokensUsed,
+      },
+    })
+    return { ok: true as const, draft: result.draft }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'AI drafting failed.'
+    const code = error instanceof OllamaClientError ? error.code : 'REQUEST_FAILED'
+    await prisma.aiDraftLog.update({
+      where: { id: reservation.id },
+      data: { rawResponse: { error: { code, message } }, validatedOk: false },
+    }).catch(() => undefined)
+    const friendly = code === 'OFFLINE' || code === 'MODEL_NOT_FOUND'
+      ? 'The AI drafting service is unavailable right now. You can still prepare this quote by hand.'
+      : message.slice(0, 500)
+    await prisma.bookshopEnquiry.update({
+      where: { id: enquiry.id },
+      data: { aiStatus: 'FAILED', aiDraftError: friendly, aiDraftLogId: reservation.id },
+    }).catch(() => undefined)
+    return { ok: false as const, message: friendly }
+  }
+}
+
 app.get('/api/bookshop-enquiries', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
   const organisationId = user ? await getOrganisationId(user.id) : null
   if (!organisationId) return res.status(404).json({ message: 'Business workspace not found.' })
   const enquiries = await prisma.bookshopEnquiry.findMany({ where: { bookshopOrgId: organisationId }, orderBy: { createdAt: 'desc' }, take: 100 })
-  return res.json({ enquiries: enquiries.map((item) => ({ ...item, attachmentUrl: item.attachmentUrl ? `/api/bookshop-enquiries/${encodeURIComponent(item.id)}/attachment` : null })) })
+  return res.json({
+    enquiries: enquiries.map((item) => ({
+      ...item,
+      attachmentUrl: item.attachmentUrl ? `/api/bookshop-enquiries/${encodeURIComponent(item.id)}/attachment` : null,
+    })),
+  })
 })
 
 app.get('/api/bookshop-enquiries/:id/attachment', requireAuth, async (req, res) => {
@@ -3225,6 +3393,54 @@ app.patch('/api/bookshop-enquiries/:id', requireAuth, async (req, res) => {
   const updated = await prisma.bookshopEnquiry.updateMany({ where: { id: String(req.params.id ?? ''), bookshopOrgId: organisationId }, data: { status } })
   if (!updated.count) return res.status(404).json({ message: 'Request not found.' })
   return res.json({ success: true, status })
+})
+
+// Generate (or regenerate) the AI draft for one booklist request.
+app.post('/api/bookshop-enquiries/:id/ai-draft', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(404).json({ message: 'Business workspace not found.' })
+  const entitlements = await getEntitlements(organisationId)
+  if (!featureAllowed(entitlements, 'aiDraft')) {
+    return res.status(403).json({ message: featureUnavailableMessage('aiDraft', 'AI quote drafting'), code: PLAN_FEATURE_CODE })
+  }
+  const enquiry = await prisma.bookshopEnquiry.findFirst({
+    where: { id: String(req.params.id ?? ''), bookshopOrgId: organisationId },
+    select: { id: true },
+  })
+  if (!enquiry) return res.status(404).json({ message: 'Request not found.' })
+
+  const result = await generateBookshopAiDraft(enquiry.id, organisationId)
+  if (!result.ok) return res.status(422).json({ ok: false, message: result.message })
+  const stored = await prisma.bookshopEnquiry.findUnique({
+    where: { id: enquiry.id },
+    select: { aiStatus: true, aiDraft: true, aiDraftedAt: true },
+  })
+  return res.json({ ok: true, aiStatus: stored?.aiStatus ?? 'READY', aiDraft: stored?.aiDraft ?? result.draft, aiDraftedAt: stored?.aiDraftedAt ?? null })
+})
+
+// Accept the shop's edits to the suggested reply, and optionally mark the
+// request as quoted once they have sent the quote.
+app.patch('/api/bookshop-enquiries/:id/ai-draft', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(404).json({ message: 'Business workspace not found.' })
+  const enquiry = await prisma.bookshopEnquiry.findFirst({
+    where: { id: String(req.params.id ?? ''), bookshopOrgId: organisationId },
+    select: { id: true, aiDraft: true },
+  })
+  if (!enquiry) return res.status(404).json({ message: 'Request not found.' })
+  const draft = enquiry.aiDraft as unknown as BookshopAiDraft | null
+  if (!draft) return res.status(400).json({ message: 'This request has no AI draft yet.' })
+  const reply = typeof req.body?.reply === 'string' ? req.body.reply.trim().slice(0, 1500) : draft.reply
+  const nextDraft: BookshopAiDraft = { ...draft, reply }
+  await prisma.bookshopEnquiry.update({
+    where: { id: enquiry.id },
+    data: { aiDraft: nextDraft as unknown as PrismaTypes.InputJsonValue },
+  })
+  return res.json({ ok: true, aiDraft: nextDraft })
 })
 
 app.get('/api/app', requireAuth, (req, res) => {

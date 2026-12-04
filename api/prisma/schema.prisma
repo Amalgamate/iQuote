@@ -1798,9 +1798,18 @@ model BookshopEnquiry {
   attachmentUrl  String?
   source         String   @default("DIRECT")
   status         String   @default("NEW")
+  // AI drafting. aiStatus is NONE | QUEUED | DRAFTING | READY | FAILED.
+  // aiDraft holds the validated quote draft plus the suggested customer reply.
+  aiStatus       String   @default("NONE")
+  aiDraft        Json?
+  aiDraftError   String?
+  aiDraftLogId   String?
+  aiDraftedAt    DateTime?
+  aiDraftTokens  Int?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
   @@index([bookshopOrgId, createdAt])
   @@index([status, createdAt])
+  @@index([bookshopOrgId, aiStatus])
 }

@@ -22,7 +22,7 @@ import PurchaseOrdersPanel from './PurchaseOrdersPanel'
 import ProcurementPanel from './ProcurementPanel'
 import PriceListsPanel from './PriceListsPanel'
 import RestockingPanel from './RestockingPanel'
-import BookshopEnquiriesPanel, { type BookshopEnquiry } from './BookshopEnquiriesPanel'
+import BookshopEnquiriesPanel, { isBookshopBusiness, type BookshopEnquiry } from './BookshopEnquiriesPanel'
 import CatalogueQrPanel from './CatalogueQrPanel'
 import BooklistEnquiryQrPanel from './BooklistEnquiryQrPanel'
 import DataTransferPanel from './DataTransferPanel'
@@ -117,7 +117,7 @@ type AiDraftResponse = {
   questions: string[]
   warnings: string[]
 }
-type Page = 'dashboard' | 'quotes' | 'contacts' | 'inbox' | 'services' | 'jobs' | 'invoices' | 'delivery-notes' | 'receipts' | 'profit-loss' | 'expenses' | 'chart-of-accounts' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation' | 'suppliers' | 'marketplace' | 'procurement' | 'price-lists' | 'restocking'
+type Page = 'dashboard' | 'quotes' | 'contacts' | 'inbox' | 'services' | 'jobs' | 'invoices' | 'delivery-notes' | 'receipts' | 'profit-loss' | 'expenses' | 'chart-of-accounts' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation' | 'suppliers' | 'marketplace' | 'procurement' | 'price-lists' | 'restocking' | 'booklist-requests'
 type ChartRange = '7D' | '30D' | '90D' | '1Y'
 type CustomerForm = { id: string; name: string; phone: string; email: string }
 type EmailSettings = { provider: 'PLATFORM' | 'CUSTOM'; senderName: string; senderEmail: string; customDomain: string; domainStatus: string; domainRecords: unknown[] | null; apiKeySet: boolean; encryptionReady: boolean; platformSenderAvailable: boolean }
@@ -586,6 +586,8 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const [sendEmail, setSendEmail] = useState('')
   const [sendPhone, setSendPhone] = useState('')
   const [activeBookshopEnquiryId, setActiveBookshopEnquiryId] = useState<string | null>(null)
+  const [bookshopEnquiryCount, setBookshopEnquiryCount] = useState(0)
+  const [bookshopNewCount, setBookshopNewCount] = useState(0)
   const [sendCc, setSendCc] = useState('')
   const [sendCustomMessage, setSendCustomMessage] = useState('')
   const [syncCustomerEmail, setSyncCustomerEmail] = useState(false)
@@ -804,6 +806,24 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     return { buckets, maxValue, totalQuotes: buckets.reduce((s, b) => s + b.count, 0) }
   }, [quotes, chartRange])
 
+  const isBookshop = isBookshopBusiness(business?.businessType)
+  useEffect(() => {
+    if (!isBookshop) { setBookshopEnquiryCount(0); setBookshopNewCount(0); return }
+    let cancelled = false
+    const loadEnquiryCounts = () => {
+      apiRequest<{ enquiries: BookshopEnquiry[] }>('/api/bookshop-enquiries')
+        .then((response) => {
+          if (cancelled) return
+          setBookshopEnquiryCount(response.enquiries.filter((item) => item.status !== 'CLOSED').length)
+          setBookshopNewCount(response.enquiries.filter((item) => item.status === 'NEW').length)
+        })
+        .catch(() => undefined)
+    }
+    loadEnquiryCounts()
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') loadEnquiryCounts() }, 60000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [isBookshop, page])
+
   const updateEditor = (patch: Partial<QuoteDraft>) => {
     setEditor((current) => current ? { ...current, ...patch } : current)
     setEditorDirty(true)
@@ -1018,16 +1038,23 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
         setCustomers((current) => [response.customer, ...current])
       }
       const notes = [`Booklist request ${enquiry.reference}`, `${enquiry.schoolName} · ${enquiry.grade}`, `Delivery / collection location: ${enquiry.location}`, enquiry.instructions ? `Customer notes: ${enquiry.instructions}` : ''].filter(Boolean).join('\n')
-      setEditor({ customerId: customer.id, validUntil: '', notes, terms: business.terms ?? '', priceListId: null, lines: [{ description: '', quantity: 1, unit: 'unit', unitPrice: 0, taxRate: Number(business.defaultTaxRate ?? 0) }] })
+      const draftLines = enquiry.aiDraft?.lines ?? []
+      const lines = draftLines.length > 0
+        ? draftLines.map(({ description, quantity, unit, unitPrice, taxRate }) => ({ id: crypto.randomUUID(), description, quantity, unit, unitPrice, taxRate }))
+        : [{ description: '', quantity: 1, unit: 'unit', unitPrice: 0, taxRate: Number(business.defaultTaxRate ?? 0) }]
+      setEditor({ customerId: customer.id, validUntil: '', notes: draftLines.length > 0 && enquiry.aiDraft?.notes ? `${notes}\n\n${enquiry.aiDraft.notes}` : notes, terms: business.terms ?? '', priceListId: null, lines })
       offlineDraftKeyRef.current = crypto.randomUUID()
       setEditorQuoteId(null)
       setEditorRevisionSource(null)
       setEditorNumber(`${business.quotePrefix || 'QT'}-${new Date().getFullYear()}-Draft`)
-      setEditorDirty(false)
-      setSaveState('')
+      setEditorDirty(draftLines.length > 0)
+      setSaveState(draftLines.length > 0 ? 'Review the AI draft before sending' : '')
       setSharedUrl('')
       setActiveBookshopEnquiryId(enquiry.id)
       setPage('editor')
+      if (draftLines.some((line) => line.needsPrice)) {
+        setError('The AI draft left some titles unpriced. Enter those prices before sending the quote.')
+      }
       await apiRequest(`/api/bookshop-enquiries/${encodeURIComponent(enquiry.id)}`, { method: 'PATCH', body: JSON.stringify({ status: 'REVIEWING' }) }).catch(() => undefined)
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Could not start a quote for this request.')
@@ -1638,7 +1665,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     changePage('quotes')
     setQuoteStatusFilter('APPROVED')
   }
-  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'contacts' || page === 'inbox' ? 'Operations Desk' : page === 'services' || page === 'price-lists' ? 'Catalogue & pricing' : page === 'jobs' ? 'Projects' : page === 'invoices' ? 'Invoices' : page === 'delivery-notes' ? 'Delivery notes' : page === 'receipts' ? 'Receipts' : page === 'profit-loss' ? 'Profit & loss' : page === 'expenses' ? 'Expenses' : page === 'chart-of-accounts' ? 'Chart of accounts' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'marketplace' ? 'Marketplace' : page === 'procurement' ? 'Procurement' : page === 'restocking' ? 'Restocking' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
+  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'booklist-requests' ? 'Booklist requests' : page === 'contacts' || page === 'inbox' ? 'Operations Desk' : page === 'services' || page === 'price-lists' ? 'Catalogue & pricing' : page === 'jobs' ? 'Projects' : page === 'invoices' ? 'Invoices' : page === 'delivery-notes' ? 'Delivery notes' : page === 'receipts' ? 'Receipts' : page === 'profit-loss' ? 'Profit & loss' : page === 'expenses' ? 'Expenses' : page === 'chart-of-accounts' ? 'Chart of accounts' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'marketplace' ? 'Marketplace' : page === 'procurement' ? 'Procurement' : page === 'restocking' ? 'Restocking' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
 
   if (loading) return <main className="workspace-loading">Loading your workspace…</main>
 
@@ -1683,6 +1710,11 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
             <span>Quotations</span>
             {quotes.length > 0 && <small>{quotes.length}</small>}
           </button>
+          {isBookshop && <button type="button" className={`app-nav-item ${page === 'booklist-requests' ? 'active' : ''}`} onClick={() => changePage('booklist-requests')}>
+            <span className="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" /><line x1="8" y1="7" x2="16" y2="7" /></svg></span>
+            <span>Booklist requests</span>
+            {bookshopEnquiryCount > 0 && <small className={bookshopNewCount > 0 ? 'nav-count-new' : ''}>{bookshopEnquiryCount}</small>}
+          </button>}
           <button type="button" className={`app-nav-item ${page === 'services' ? 'active' : ''}`} onClick={() => changePage('services')}>
             <span className="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" /><line x1="7" y1="7" x2="7.01" y2="7" /></svg></span>
             <span>Services &amp; Products</span>
@@ -1725,7 +1757,9 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
         {error && <div className="workspace-alert" role="alert"><span>{error}</span>{error.toLowerCase().includes('trial includes up to') && <button type="button" className="workspace-alert-action" onClick={() => onOpenBilling('trial-cap')}>View packages</button>}<button type="button" onClick={() => setError('')} aria-label="Dismiss">×</button></div>}
 
-        {page === 'dashboard' && business && <CustomerDashboard user={user} business={business} quotes={quotes} customers={customers} chartRange={chartRange} chartData={chartData} onRangeChange={setChartRange} onNewQuote={startNewQuote} onViewQuotes={() => changePage('quotes')} onViewCustomers={() => changePage('contacts')} onViewServices={() => changePage('services')} onViewSettings={() => changePage('settings')} onOpenQuote={openQuote} onCreateBookshopQuote={startQuoteFromBookshopEnquiry} />}
+        {page === 'dashboard' && business && <CustomerDashboard user={user} business={business} quotes={quotes} customers={customers} chartRange={chartRange} chartData={chartData} onRangeChange={setChartRange} onNewQuote={startNewQuote} onViewQuotes={() => changePage('quotes')} onViewCustomers={() => changePage('contacts')} onViewServices={() => changePage('services')} onViewSettings={() => changePage('settings')} onOpenQuote={openQuote} bookshopOpenCount={bookshopEnquiryCount} bookshopNewCount={bookshopNewCount} onViewBooklistRequests={() => changePage('booklist-requests')} />}
+
+        {page === 'booklist-requests' && isBookshop && <div className="workspace-content"><BookshopEnquiriesPanel onCreateQuote={(enquiry) => { void startQuoteFromBookshopEnquiry(enquiry) }} /></div>}
 
         {page === 'marketplace' && (
           <section className="workspace-content marketplace-page">
@@ -2410,7 +2444,7 @@ function DashboardQuoteTable({ quotes, currency, onOpen }: { quotes: Quote[]; cu
   )
 }
 
-function CustomerDashboard({ user, business, quotes, customers, chartRange, chartData, onRangeChange, onNewQuote, onViewQuotes, onViewCustomers, onViewServices, onViewSettings, onOpenQuote, onCreateBookshopQuote }: {
+function CustomerDashboard({ user, business, quotes, customers, chartRange, chartData, onRangeChange, onNewQuote, onViewQuotes, onViewCustomers, onViewServices, onViewSettings, onOpenQuote, bookshopOpenCount, bookshopNewCount, onViewBooklistRequests }: {
   user: User
   business: Business
   quotes: Quote[]
@@ -2424,7 +2458,9 @@ function CustomerDashboard({ user, business, quotes, customers, chartRange, char
   onViewServices: () => void
   onViewSettings: () => void
   onOpenQuote: (quote: Quote) => void
-  onCreateBookshopQuote: (enquiry: BookshopEnquiry) => void
+  bookshopOpenCount: number
+  bookshopNewCount: number
+  onViewBooklistRequests: () => void
 }) {
   const now = new Date()
   const totalQuotes = quotes.length
@@ -2519,7 +2555,17 @@ function CustomerDashboard({ user, business, quotes, customers, chartRange, char
         </article>
       </div>
 
-      {business.businessType?.toLowerCase().match(/bookshop|book store|stationery/) && <BookshopEnquiriesPanel onCreateQuote={onCreateBookshopQuote} />}
+      {isBookshopBusiness(business.businessType) && <button type="button" className={`bookshop-new-banner${bookshopNewCount === 0 ? ' bookshop-new-banner-quiet' : ''}`} onClick={onViewBooklistRequests}>
+        <span className="bookshop-new-banner-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" /><line x1="8" y1="7" x2="16" y2="7" /></svg>
+        </span>
+        <span>
+          {bookshopNewCount > 0
+            ? <><strong>{bookshopNewCount} new booklist {bookshopNewCount === 1 ? 'request' : 'requests'} from parents</strong><span>Prepare a quote while it&rsquo;s still fresh.</span></>
+            : <><strong>{bookshopOpenCount > 0 ? `${bookshopOpenCount} open booklist ${bookshopOpenCount === 1 ? 'request' : 'requests'}` : 'Booklist request inbox'}</strong><span>Share your request link or QR code — every parent list lands here.</span></>}
+        </span>
+        <span className="bookshop-new-banner-cta">{bookshopOpenCount > 0 ? 'Open inbox' : 'View inbox'} &rarr;</span>
+      </button>}
 
       <div className="customer-dashboard-grid">
         <div className="customer-dashboard-main-column">
