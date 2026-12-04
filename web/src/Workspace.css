@@ -474,6 +474,13 @@
 .workspace-root .app-navigation .sidebar-nested-group > .sidebar-nested-item { width: calc(100% - 17px); min-height: 31px; margin-left: 17px; padding: 5px 10px 5px 14px; border-left: 1px solid #dfe8e1; border-radius: 0 7px 7px 0; color: #748178; font-size: 11px; }
 .workspace-root .app-navigation .sidebar-nested-group > .sidebar-nested-item.active { background: #f0f7f2; color: #176b4b; font-weight: 650; }
 .workspace-root .app-navigation .sidebar-nested-group > .sidebar-nested-item.active::before { display: none; }
+.workspace-root .sidebar-staff-group { display: grid; gap: 2px; }
+.workspace-root .sidebar-staff-group > .sidebar-nested-item { display: flex; align-items: center; justify-content: space-between; }
+.workspace-root .sidebar-staff-submenu { display: grid; gap: 2px; margin-left: 18px; padding-left: 5px; border-left: 1px solid #dfe8e1; }
+.workspace-root .sidebar-staff-submenu > .sidebar-nested-item { width: calc(100% - 1px); min-height: 29px; padding: 4px 8px 4px 12px; border-radius: 0 7px 7px 0; color: #748178; font-size: 10.5px; }
+.workspace-root .sidebar-staff-submenu > .sidebar-nested-item.active { background: #f0f7f2; color: #176b4b; font-weight: 650; }
+.workspace-root .sidebar-staff-submenu > .sidebar-nested-item.active::before { display: none; }
+.sidebar-submenu-chevron { font-size: 15px; line-height: 1; }
 .sales-document-empty { display: grid; justify-items: start; gap: 10px; padding: 24px; }
 .sales-document-empty h3,.sales-document-empty p { margin: 0; }
 .sales-document-empty h3 { color: #20362b; font-size: 16px; }
@@ -2094,18 +2101,23 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
 .bookshop-filter-chip.filter-closed.active{background:#7a8a81;border-color:#7a8a81}
 
 /* Cards */
-.bookshop-enquiry-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
-.bookshop-enquiry-card{position:relative;overflow:hidden;border:1px solid #e4ece7;border-radius:14px;padding:16px 16px 14px;background:#fff;box-shadow:0 1px 2px rgba(18,48,34,.04);transition:box-shadow .15s ease,transform .15s ease}
-.bookshop-enquiry-card:hover{box-shadow:0 14px 30px -20px rgba(18,48,34,.45);transform:translateY(-1px)}
-.bookshop-enquiry-card::before{content:'';position:absolute;inset:0 auto 0 0;width:4px;background:#c9d2cc}
+.bookshop-enquiry-list{display:flex;flex-direction:column;gap:0;border:1px solid #e4ece7;border-radius:12px;background:#fff;overflow:visible}
+.bookshop-enquiry-card{position:relative;display:grid;grid-template-columns:minmax(200px,1fr) minmax(280px,1.3fr) auto;align-items:center;gap:12px;min-width:0;padding:9px 12px 9px 14px;border:0;border-bottom:1px solid #e8eeea;border-radius:0;background:#fff;cursor:pointer;transition:background .15s ease}
+.bookshop-enquiry-card:last-child{border-bottom:0}.bookshop-enquiry-card:hover,.bookshop-enquiry-card:focus-visible{background:#f7fbf9;outline:none}.bookshop-enquiry-card.is-drawer-open{position:fixed;z-index:1101;top:0;right:0;bottom:0;display:block;width:min(600px,100vw);max-height:100dvh;overflow-y:auto;padding:26px 28px 30px;border:0;border-radius:18px 0 0 18px;background:#fff;box-shadow:0 20px 60px rgba(11,31,21,.24)}
+.bookshop-drawer-backdrop{position:fixed;z-index:1100;inset:0;background:rgba(12,28,20,.42);backdrop-filter:blur(2px)}
+.bookshop-drawer-close{display:grid;place-items:center;width:34px;height:34px;border:1px solid #dfe8e2;border-radius:50%;background:#fff;color:#46584e;font-size:22px;line-height:1;cursor:pointer}
+.bookshop-enquiry-card:not(.is-drawer-open)>:not(.bookshop-enquiry-top):not(.bookshop-enquiry-meta){display:none}
+.bookshop-enquiry-card:not(.is-drawer-open)::before{content:'';position:absolute;inset:0 auto 0 0;width:3px;background:#c9d2cc}
+.bookshop-enquiry-card.is-drawer-open::before{display:none}
 .bookshop-enquiry-card.status-new::before{background:linear-gradient(180deg,#f97316,#c2410c)}
 .bookshop-enquiry-card.status-reviewing::before{background:linear-gradient(180deg,#f2c14e,#b8860b)}
 .bookshop-enquiry-card.status-quoted::before{background:linear-gradient(180deg,#34b37a,#176b4b)}
 .bookshop-enquiry-card.status-closed::before{background:#c9d2cc}
-.bookshop-enquiry-card.status-new{background:linear-gradient(180deg,#fffaf5 0%,#ffffff 42%)}
-.bookshop-enquiry-card.status-closed{opacity:.86}
+.bookshop-enquiry-card:not(.is-drawer-open).status-new{background:#fffaf5}
+.bookshop-enquiry-card:not(.is-drawer-open).status-closed{opacity:.86}
 
 .bookshop-enquiry-top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.bookshop-enquiry-card:not(.is-drawer-open) .bookshop-enquiry-top{align-items:center}
 .bookshop-enquiry-title{display:flex;gap:10px;min-width:0}
 .bookshop-avatar{display:grid;width:36px;height:36px;flex:0 0 auto;place-items:center;border-radius:11px;font-size:14px;font-weight:800;color:#fff;background:linear-gradient(135deg,#2f9c6a,#176b4b)}
 .bookshop-avatar.avatar-new{background:linear-gradient(135deg,#fb923c,#c2410c)}
@@ -2188,4 +2200,7 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
   .bookshop-new-banner{flex-wrap:wrap;gap:8px}
   .bookshop-new-banner-cta{margin-left:0}
   .bookshop-enquiry-list{grid-template-columns:1fr}
+  .bookshop-enquiry-card:not(.is-drawer-open){grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:9px 10px 9px 12px}
+  .bookshop-enquiry-card:not(.is-drawer-open) .bookshop-enquiry-meta{grid-column:1/-1;padding-left:38px;gap:4px}
+  .bookshop-enquiry-card.is-drawer-open{padding:20px 16px 24px;border-radius:0}
 }

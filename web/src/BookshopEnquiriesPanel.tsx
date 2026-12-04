@@ -109,6 +109,7 @@ export default function BookshopEnquiriesPanel({ onCreateQuote, compact = false 
   const [draftingId, setDraftingId] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [sentId, setSentId] = useState<string | null>(null)
+  const [selectedEnquiryId, setSelectedEnquiryId] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -121,6 +122,13 @@ export default function BookshopEnquiriesPanel({ onCreateQuote, compact = false 
   }, [])
 
   useEffect(() => { void load() }, [load])
+
+  useEffect(() => {
+    if (!selectedEnquiryId) return
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setSelectedEnquiryId(null) }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [selectedEnquiryId])
 
   // The server drafts each request in the background the moment it arrives.
   // Poll while anything is still in flight so the card flips to "ready" on its
@@ -219,10 +227,11 @@ export default function BookshopEnquiriesPanel({ onCreateQuote, compact = false 
           <p>Share your booklist request link or QR code — anything a parent sends will land here.</p>
         </div>
       : visible.length === 0 ? <div className="panel-empty"><p>No requests in this view.</p></div>
-      : <div className="bookshop-enquiry-list">{visible.map((item) => {
+      : <div className="bookshop-enquiry-list">{visible.some((item) => item.id === selectedEnquiryId) && <div className="bookshop-drawer-backdrop" onClick={() => setSelectedEnquiryId(null)} aria-hidden="true" />}{visible.map((item) => {
         const headline = item.schoolName || item.parentName
         const subline = [item.schoolName ? item.parentName : '', item.grade].filter(Boolean).join(' · ')
-        return <article className={`bookshop-enquiry-card status-${item.status.toLowerCase()}`} key={item.id}>
+        const selected = selectedEnquiryId === item.id
+        return <article className={`bookshop-enquiry-card status-${item.status.toLowerCase()} ${selected ? 'is-drawer-open' : ''}`} key={item.id} role={selected ? 'dialog' : 'button'} aria-modal={selected || undefined} aria-label={`${headline}, ${STATUS_LABELS[item.status]} request`} tabIndex={0} onClick={() => setSelectedEnquiryId(item.id)} onKeyDown={(event) => { if (!selected && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setSelectedEnquiryId(item.id) } }}>
           <div className="bookshop-enquiry-top">
             <div className="bookshop-enquiry-title">
               <span className={`bookshop-avatar avatar-${item.status.toLowerCase()}`} aria-hidden="true">{headline.slice(0, 1).toUpperCase()}</span>
@@ -232,6 +241,7 @@ export default function BookshopEnquiriesPanel({ onCreateQuote, compact = false 
               </div>
             </div>
             <span className={`status-badge status-${item.status.toLowerCase()}`}>{STATUS_LABELS[item.status]}</span>
+            {selected && <button type="button" className="bookshop-drawer-close" aria-label="Close request details" onClick={(event) => { event.stopPropagation(); setSelectedEnquiryId(null) }}>×</button>}
           </div>
           <div className="bookshop-enquiry-meta">
             <span className="meta-pill"><Icon path="clock" size={11} />{new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(item.createdAt))}</span>
