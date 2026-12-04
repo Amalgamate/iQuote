@@ -91,7 +91,7 @@ export default function MarketplaceCategoryPage() {
         </a>
         <div className="mp-nav-links">
           <a href="/marketplace">Browse</a>
-          <a href="/marketplace/bookshops">Bookshops</a>
+          <a href="/marketplace#categories">Categories</a>
           <a href="/business">For businesses</a>
         </div>
         <a href="/" className="mp-nav-signin">Sign in</a>
@@ -184,7 +184,7 @@ export default function MarketplaceCategoryPage() {
           <div className="mp-footer-links">
             <a href="/business">For businesses</a>
             <a href="/marketplace">Browse suppliers</a>
-            <a href="/marketplace/bookshops">Bookshops</a>
+            <a href="/marketplace#categories">Categories</a>
           </div>
         </div>
       </footer>

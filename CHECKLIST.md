@@ -239,7 +239,7 @@ Each active screen must pass its acceptance criteria before its stage is marked 
 - [x] Preserve explicit development/simulated mode that cannot be mistaken for paid status.
 - [x] Design team membership and invitations for multi-user organisations; define role permissions and workspace switching before implementation.
 - [x] Add invite expiry/revocation, acceptance flow, and authorization tests before enabling team access.
-- [ ] Integrate WhatsApp Business Platform only with consent, approved templates, provider/webhook security, delivery status, and fallback behavior.
+- [ ] Strengthen Baileys-only WhatsApp delivery with retry visibility, connection health alerts, delivery reconciliation, and an operator recovery runbook.
 - [x] Replace cross-currency platform totals with grouped currency reporting or an explicit, sourced conversion policy.
 - [x] Add tenant reports for quote funnel, repeat customers, revenue/receivables, and job profitability where underlying data is reliable.
 - [ ] Add structured logs, error monitoring, alert thresholds, privacy-conscious tracing, support runbooks, and operational release reporting. Structured JSON logging exists; monitoring and alerts do not.

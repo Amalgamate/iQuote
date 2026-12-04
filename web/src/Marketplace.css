@@ -861,224 +861,330 @@
   font-size: 13px;
 }
 
-/* ─── Quick booklist enquiry form ───────────────────────────────── */
+/* ─── Quick booklist enquiry form — colourful card treatment ─────── */
+.enquiry-page {
+  background:
+    radial-gradient(900px 420px at 12% -6%, #e3f4ea 0%, transparent 62%),
+    radial-gradient(760px 380px at 92% 2%, #e8eefb 0%, transparent 58%),
+    linear-gradient(180deg, #f5faf7 0%, #eef5f1 100%);
+}
+
 .enquiry-form-quick {
-  max-width: 580px;
+  max-width: 600px;
+  padding: clamp(22px, 4vw, 34px);
+  border: 1px solid #dce9e1;
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgb(18 48 34 / 4%), 0 18px 44px -18px rgb(18 48 34 / 18%);
+}
+
+.enquiry-form-quick h1 {
+  background: linear-gradient(96deg, #124a34 0%, #1c7d55 62%, #2f9c6a 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.enquiry-form-quick > p {
+  margin-bottom: 16px;
+}
+
+/* Hero strip with gradient + inline SVG book icon */
+.enquiry-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 4px 0 18px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: linear-gradient(120deg, #124a34 0%, #1a6b49 52%, #2b8f61 100%);
+  color: #ffffff;
+  box-shadow: 0 10px 26px -12px rgb(18 74 52 / 55%);
+}
+
+.enquiry-hero-icon {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 16%);
+  color: #d8f6e6;
+}
+
+.enquiry-hero-copy {
+  min-width: 0;
+}
+
+.enquiry-hero-copy strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+}
+
+.enquiry-hero-copy span {
+  display: block;
+  margin-top: 2px;
+  color: #c9ecd9;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
 }
 
 .quick-form-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 14px 0 28px;
+  margin: 0 0 22px;
 }
 
 .quick-chip {
-  padding: 5px 12px;
-  border-radius: 999px;
-  background: #f2f6f3;
-  color: var(--blue-muted);
-  font-family: var(--font-ui);
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid #dbe9e1;
+  background: #f3f9f5;
+  color: #4d6a5b;
+}
+
+.quick-chip svg {
+  flex: 0 0 auto;
+  opacity: 0.85;
 }
 
 .quick-chip-accent {
-  background: #e8f4ee;
-  color: var(--blue-primary);
+  border-color: #bfe3d0;
+  background: #e6f6ee;
+  color: #14724c;
 }
 
-.req-mark {
-  color: var(--color-danger);
-  font-weight: 700;
+/* Each field becomes a tinted card with a coloured icon */
+.form-field {
+  position: relative;
+  margin-bottom: 14px;
+  padding: 14px 16px 14px 56px;
+  border: 1px solid #e6efe9;
+  border-radius: 13px;
+  background: #fbfdfc;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
 
-.field-label-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
+.form-field:focus-within {
+  border-color: #9fd3b8;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgb(23 107 75 / 8%);
 }
 
-.field-aside,
-.field-optional {
-  color: var(--blue-muted);
-  font-family: var(--font-ui);
-  font-size: 11px;
+.form-field-icon {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 9px;
+}
+
+.field-icon-green { background: #e4f6ec; color: #14724c; }
+.field-icon-blue { background: #e7eefc; color: #2a5cad; }
+.field-icon-amber { background: #fdf3df; color: #a4700c; }
+.field-icon-purple { background: #f2ecfd; color: #6a45c2; }
+.field-icon-teal { background: #e2f5f3; color: #10746c; }
+
+.form-field label {
+  font-size: 12px;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  color: #5f7268;
+}
+
+.form-field input,
+.form-field select,
+.form-field textarea {
+  padding: 9px 0 2px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  font-size: 14.5px;
   font-weight: 500;
+  color: #12261c;
 }
 
-.field-optional {
+.form-field input:focus,
+.form-field select:focus,
+.form-field textarea:focus {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.form-field input::placeholder,
+.form-field textarea::placeholder {
+  color: #9aaba2;
   font-weight: 400;
 }
 
-.form-field .field-hint,
-.booklist-tip {
-  margin: 2px 0 0;
-  color: var(--blue-muted);
-  font-family: var(--font-ui);
-  font-size: 11.5px;
-  line-height: 1.5;
+/* Booklist card gets a stronger accent */
+.form-field.booklist-field {
+  border-color: #cfe7db;
+  background: linear-gradient(180deg, #f4fbf7 0%, #ffffff 70%);
 }
 
-/* The booklist box is the hero of the form */
+.form-field.booklist-field:focus-within {
+  border-color: #7cc4a2;
+  box-shadow: 0 0 0 3px rgb(23 107 75 / 9%);
+}
+
 .form-field textarea.booklist-textarea {
-  min-height: 190px;
-  padding: 14px 16px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  min-height: 200px;
+  padding: 8px 0 0;
+  border-radius: 0;
   font-size: 13px;
-  line-height: 1.65;
-  resize: vertical;
 }
 
 .booklist-tip {
-  padding: 8px 12px;
-  border: 1px solid #e6ede8;
-  border-radius: 7px;
-  background: #f7faf8;
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border: 1px solid #d9ebe1;
+  border-left: 3px solid #38a877;
+  border-radius: 8px;
+  background: #f1faf5;
+  color: #47655a;
 }
 
-/* Attachment picker */
+.booklist-tip svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: #2b9169;
+}
+
+/* Attachment: colourful, clearly interactive */
 .attachment-dropzone {
   display: grid;
   grid-template-columns: 1fr 1fr;
+  align-items: stretch;
   gap: 10px;
-  padding: 12px;
-  border: 1.5px dashed #cddcd2;
-  border-radius: 10px;
-  background: #fbfdfb;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  padding: 14px;
+  border: 1.5px dashed #b9dcc9;
+  border-radius: 12px;
+  background: linear-gradient(160deg, #f7fcf9 0%, #eef8f3 100%);
 }
 
-.attachment-dropzone.dragging {
-  border-color: var(--blue-primary);
-  background: #f0f8f3;
+.attachment-dropzone .attachment-drop-hint {
+  grid-column: 1 / -1;
+  margin: 4px 0 0;
+  text-align: center;
 }
 
 .attachment-option {
   display: grid;
   justify-items: center;
-  gap: 4px;
-  padding: 16px 10px;
-  border: 1px solid #e2eae4;
-  border-radius: 9px;
-  background: #fff;
-  color: var(--blue-ink);
-  cursor: pointer;
-  font-family: var(--font-ui);
-  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+  gap: 5px;
+  padding: 16px 8px;
+  border: 1px solid #d8ebe1;
+  border-radius: 10px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgb(18 48 34 / 5%);
 }
 
 .attachment-option:hover {
-  border-color: var(--blue-primary);
-  background: #f7fbf9;
+  border-color: #6bbd97;
+  background: #ffffff;
+  box-shadow: 0 8px 18px -10px rgb(23 107 75 / 40%);
   transform: translateY(-1px);
 }
 
 .attachment-option-icon {
-  font-size: 20px;
-  line-height: 1;
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border-radius: 10px;
+  background: #e6f6ee;
+  color: #14724c;
+}
+
+.attachment-option.attachment-camera .attachment-option-icon {
+  background: #fdf0e3;
+  color: #b8670f;
 }
 
 .attachment-option strong {
   font-size: 12.5px;
-  font-weight: 650;
+  color: #17372a;
 }
 
 .attachment-option small {
-  color: var(--blue-muted);
   font-size: 10.5px;
-  font-weight: 400;
+  color: #6f8378;
 }
 
 .attachment-drop-hint {
-  grid-column: 1 / -1;
-  margin: 0;
-  padding-top: 2px;
-  color: var(--blue-muted);
-  font-family: var(--font-ui);
-  font-size: 10.5px;
-  text-align: center;
-}
-
-.attachment-preview {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
-  border: 1px solid #d9e6de;
-  border-radius: 10px;
-  background: #f7fbf9;
-}
-
-.attachment-icon {
-  display: grid;
-  width: 38px;
-  height: 38px;
-  place-items: center;
-  flex: 0 0 auto;
-  border-radius: 9px;
-  background: #e8f4ee;
-  font-size: 18px;
-}
-
-.attachment-copy {
-  display: grid;
-  min-width: 0;
-  flex: 1;
-  gap: 2px;
-}
-
-.attachment-copy strong {
-  overflow: hidden;
-  color: var(--blue-ink);
-  font-family: var(--font-ui);
-  font-size: 12.5px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.attachment-copy small {
-  color: var(--blue-muted);
-  font-size: 10.5px;
-}
-
-.attachment-remove {
-  display: grid;
-  width: 30px;
-  height: 30px;
-  place-items: center;
-  flex: 0 0 auto;
-  border: 1px solid #e2eae4;
-  border-radius: 7px;
-  background: #fff;
-  color: var(--blue-muted);
-  cursor: pointer;
-  font-size: 13px;
-  transition: color 0.15s ease, border-color 0.15s ease;
-}
-
-.attachment-remove:hover {
-  border-color: #f3c4c0;
-  color: var(--color-danger);
-}
-
-.form-privacy-note {
-  margin: 10px 0 0;
-  color: var(--blue-muted);
-  font-family: var(--font-ui);
-  font-size: 10.5px;
-  text-align: center;
+  color: #8a9c92;
 }
 
 @media (max-width: 520px) {
   .attachment-dropzone {
     grid-template-columns: 1fr;
   }
-  .form-field textarea.booklist-textarea {
-    min-height: 160px;
+}
+
+.attachment-preview {
+  border: 1px solid #c9e5d7;
+  background: linear-gradient(120deg, #f0faf4, #ffffff);
+}
+
+.attachment-icon {
+  background: #dcf3e6;
+  color: #14724c;
+}
+
+/* Submit: gradient, heavier presence */
+.form-submit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  height: 54px;
+  margin-top: 18px;
+  border-radius: 12px;
+  background: linear-gradient(100deg, #124a34 0%, #1c7d55 55%, #2b9c6b 100%);
+  font-size: 15px;
+  letter-spacing: 0.005em;
+  box-shadow: 0 12px 24px -12px rgb(18 74 52 / 65%);
+}
+
+.form-submit-btn:hover:not(:disabled) {
+  background: linear-gradient(100deg, #0f3f2c 0%, #176c49 55%, #248a5e 100%);
+  box-shadow: 0 14px 28px -12px rgb(18 74 52 / 72%);
+}
+
+.form-privacy-note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 12px;
+  color: #7d8f86;
+}
+
+.form-privacy-note svg {
+  color: #4b9c76;
+}
+
+@media (max-width: 520px) {
+  .enquiry-form-quick {
+    padding: 20px 16px;
+    border-radius: 16px;
+  }
+  .form-field {
+    padding-left: 50px;
+  }
+  .form-field-icon {
+    left: 11px;
   }
 }
 
@@ -2934,3 +3040,12 @@
 
 /* Supplier info block */
 .mh-supplier-info { flex: 1; }
+
+.proposal-whatsapp-backdrop { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; padding: 18px; background: rgb(13 27 20 / 48%); }
+.proposal-whatsapp-dialog { position: relative; width: min(440px,100%); padding: 25px; border: 1px solid #dce8df; border-radius: 16px; background: #fff; box-shadow: 0 24px 80px rgb(0 0 0 / 20%); }
+.proposal-whatsapp-dialog h3 { margin: 0 28px 8px 0; font-size: 19px; }
+.proposal-whatsapp-dialog p { color: #64736b; font-size: 13px; line-height: 1.6; }
+.proposal-whatsapp-dialog form { display: grid; gap: 13px; margin-top: 19px; }
+.proposal-whatsapp-dialog label { display: grid; gap: 7px; font-size: 12px; font-weight: 650; }
+.proposal-whatsapp-dialog input { width: 100%; padding: 11px; border: 1px solid #d7e2da; border-radius: 8px; font: inherit; }
+.proposal-whatsapp-close { position: absolute; top: 12px; right: 13px; width: 32px; height: 32px; border: 0; border-radius: 8px; background: #f2f6f2; color: #42564a; font-size: 22px; cursor: pointer; }

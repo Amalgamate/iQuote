@@ -90,7 +90,7 @@ const ICON_PATHS: Record<string, string> = {
   printer: '<polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
 }
 
-function Icon({ path, size = 16 }: { path: string; size?: number }) {
+export function Icon({ path, size = 16 }: { path: string; size?: number }) {
   return (
     <svg
       width={size}
@@ -143,6 +143,7 @@ export default function ScopeRequestForm({ requestSlug }: { requestSlug: string 
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const [reference, setReference] = useState('')
+  const [referenceCopied, setReferenceCopied] = useState(false)
 
   const galleryInputRef = useRef<HTMLInputElement>(null)
   const cameraInputRef = useRef<HTMLInputElement>(null)
@@ -268,7 +269,6 @@ export default function ScopeRequestForm({ requestSlug }: { requestSlug: string 
   }
 
   if (reference) {
-    const waText = encodeURIComponent(`My ${scope.requestNoun} reference is: ${reference}`)
     return (
       <div className="enquiry-page">
         <nav className="mp-nav">
@@ -285,9 +285,7 @@ export default function ScopeRequestForm({ requestSlug }: { requestSlug: string 
             <strong>{reference}</strong>
           </div>
           <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>
-            <a className="mp-btn mp-btn-whatsapp" href={'https://wa.me/?text=' + waText} target="_blank" rel="noopener noreferrer">
-              Share via WhatsApp
-            </a>
+            <button className="mp-btn mp-btn-outline" type="button" onClick={() => { void navigator.clipboard.writeText(reference).then(() => setReferenceCopied(true)) }}>{referenceCopied ? 'Reference copied' : 'Copy reference'}</button>
             <a className="mp-btn mp-btn-outline" href="/marketplace">Back to Marketplace</a>
           </div>
         </div>

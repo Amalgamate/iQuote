@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { apiRequest } from './api'
+import './MarketplaceOptIn.css'
 
 export type MarketplaceRole = 'BUYER' | 'SUPPLIER' | 'BOTH'
 
@@ -14,6 +15,8 @@ export type MarketplaceProfile = {
   coverageAreas: string[]
   contactEmail: string | null
   contactPhone: string | null
+  rfqEmailOptIn: boolean
+  rfqWhatsAppOptIn: boolean
   website: string | null
   pilotCohort: boolean
   verifiedAt: string | null
@@ -38,6 +41,8 @@ type ProfileForm = {
   coverageAreas: string
   contactEmail: string
   contactPhone: string
+  rfqEmailOptIn: boolean
+  rfqWhatsAppOptIn: boolean
   website: string
 }
 
@@ -56,6 +61,8 @@ function initialForm(profile: MarketplaceProfile | null): ProfileForm {
     coverageAreas: profile?.coverageAreas?.join(', ') ?? '',
     contactEmail: profile?.contactEmail ?? '',
     contactPhone: profile?.contactPhone ?? '',
+    rfqEmailOptIn: profile?.rfqEmailOptIn ?? false,
+    rfqWhatsAppOptIn: profile?.rfqWhatsAppOptIn ?? false,
     website: profile?.website ?? '',
   }
 }
@@ -71,7 +78,7 @@ export default function MarketplaceSetup({ profile, onClose, onSaved }: Props) {
   const [error, setError] = useState('')
   const [savedProfile, setSavedProfile] = useState<MarketplaceProfile | null>(null)
 
-  const update = (field: keyof ProfileForm, value: string) => {
+  const update = <K extends keyof ProfileForm,>(field: K, value: ProfileForm[K]) => {
     setForm((current) => ({ ...current, [field]: value }))
   }
 
@@ -87,6 +94,8 @@ export default function MarketplaceSetup({ profile, onClose, onSaved }: Props) {
       coverageAreas: toList(form.coverageAreas),
       contactEmail: form.contactEmail,
       contactPhone: form.contactPhone,
+      rfqEmailOptIn: form.rfqEmailOptIn,
+      rfqWhatsAppOptIn: form.rfqWhatsAppOptIn,
       website: form.website,
     }
 
@@ -167,12 +176,19 @@ export default function MarketplaceSetup({ profile, onClose, onSaved }: Props) {
               )}
               <div className="marketplace-setup-contact">
                 <label className="field-label">Contact email
-                  <input className="input-control" type="email" maxLength={254} value={form.contactEmail} onChange={(event) => update('contactEmail', event.target.value)} />
+                  <input className="input-control" type="email" maxLength={254} value={form.contactEmail} onChange={(event) => { const value = event.target.value; update('contactEmail', value); if (!value.trim()) update('rfqEmailOptIn', false) }} />
                 </label>
                 <label className="field-label">Contact phone
-                  <input className="input-control" type="tel" maxLength={40} value={form.contactPhone} onChange={(event) => update('contactPhone', event.target.value)} />
+                  <input className="input-control" type="tel" maxLength={40} value={form.contactPhone} onChange={(event) => { const value = event.target.value; update('contactPhone', value); if (!value.trim()) update('rfqWhatsAppOptIn', false) }} />
                 </label>
               </div>
+              {(form.role === 'SUPPLIER' || form.role === 'BOTH') && <fieldset className="marketplace-rfq-consent">
+                <legend>Marketplace RFQ contact preferences</legend>
+                <p>Your contact details stay hidden in supplier results. Turn on a channel to receive RFQ email from iQuote or let invited buyers open a WhatsApp message to you.</p>
+                <label><input type="checkbox" checked={form.rfqEmailOptIn} disabled={!form.contactEmail.trim()} onChange={(event) => update('rfqEmailOptIn', event.target.checked)} /> Email me marketplace RFQs at my profile email</label>
+                <label><input type="checkbox" checked={form.rfqWhatsAppOptIn} disabled={!form.contactPhone.trim()} onChange={(event) => update('rfqWhatsAppOptIn', event.target.checked)} /> Let invited buyers contact me on WhatsApp</label>
+                {(!form.contactEmail.trim() || !form.contactPhone.trim()) && <small>Add the matching contact detail above before enabling its channel.</small>}
+              </fieldset>}
               <label className="field-label">Website
                 <input className="input-control" type="url" maxLength={500} value={form.website} onChange={(event) => update('website', event.target.value)} placeholder="https://example.com" />
               </label>

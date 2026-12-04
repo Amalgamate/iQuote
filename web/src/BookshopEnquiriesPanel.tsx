@@ -108,6 +108,7 @@ export default function BookshopEnquiriesPanel({ onCreateQuote, compact = false 
   const [busyId, setBusyId] = useState<string | null>(null)
   const [draftingId, setDraftingId] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [sentId, setSentId] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -160,6 +161,18 @@ export default function BookshopEnquiriesPanel({ onCreateQuote, compact = false 
         ? { ...row, aiStatus: 'FAILED', aiDraftError: message }
         : row))
     } finally { setDraftingId(null) }
+  }
+
+  const sendReplyWithBaileys = async (item: { id: string; phone: string }, reply: string) => {
+    setBusyId(item.id)
+    setError('')
+    try {
+      await apiRequest('/api/whatsapp/send-message', { method: 'POST', body: JSON.stringify({ phone: item.phone, content: reply }) })
+      setSentId(item.id)
+      window.setTimeout(() => setSentId((current) => current === item.id ? null : current), 2500)
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Could not send with Baileys.')
+    } finally { setBusyId(null) }
   }
 
   const copyReply = async (item: BookshopEnquiry, reply: string) => {
@@ -285,14 +298,9 @@ export default function BookshopEnquiriesPanel({ onCreateQuote, compact = false 
                   <button className="bookshop-action" type="button" onClick={() => void copyReply(item, draft.reply)}>
                     <Icon path="copy" size={12} />{copiedId === item.id ? 'Copied' : 'Copy'}
                   </button>
-                  <a
-                    className="bookshop-action bookshop-action-wa"
-                    href={`https://wa.me/${item.phone.replace(/\D/g, '').replace(/^0/, '254')}?text=${encodeURIComponent(draft.reply)}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    <Icon path="whatsapp" size={12} />Send on WhatsApp
-                  </a>
+                  <button className="bookshop-action bookshop-action-wa" type="button" disabled={busyId === item.id} onClick={() => void sendReplyWithBaileys(item, draft.reply)}>
+                    <Icon path="whatsapp" size={12} />{busyId === item.id ? 'Sending…' : sentId === item.id ? 'Sent with Baileys' : 'Send with Baileys'}
+                  </button>
                   <button className="bookshop-action" type="button" onClick={() => void regenerateDraft(item)}>
                     <Icon path="refresh" size={12} />Redraft
                   </button>

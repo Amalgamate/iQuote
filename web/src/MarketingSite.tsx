@@ -2,6 +2,7 @@
 import { apiRequest } from './api'
 import './MarketingSite.css'
 import ChatbotWidget from './ChatbotWidget'
+import { FeaturedIndustryLinks } from './MarketingPages'
 import heroMockup from './assets/hero-mockup.jpg'
 import featConsidered from './assets/feat-considered.jpg'
 import featLink from './assets/feat-link.jpg'
@@ -78,15 +79,9 @@ const earlyAccessPoints = [
 type Step = 1 | 2 | 3 | 4 | 5 | 6
 type Plan = 'STARTER' | 'GROWTH' | 'TEAM'
 type IndustryTypeOption = { slug: string; name: string }
-const fallbackIndustryTypes: IndustryTypeOption[] = [
-  { slug: 'handyman', name: 'Handyman / home repair' }, { slug: 'plumbing', name: 'Plumbing' }, { slug: 'electrical', name: 'Electrical' },
-  { slug: 'cleaning', name: 'Cleaning & maintenance' }, { slug: 'construction', name: 'Construction & contracting' },
-  { slug: 'consulting', name: 'Consulting & professional services' }, { slug: 'creative', name: 'Creative studio' },
-  { slug: 'retail', name: 'Retail & product sales' }, { slug: 'bookshop', name: 'Bookshop / Stationery' }, { slug: 'hardware', name: 'Hardware Store' },
-  { slug: 'pharmacy', name: 'Pharmacy / Chemist' }, { slug: 'restaurant', name: 'Restaurant / Catering' }, { slug: 'auto_repair', name: 'Auto Repair / Garage' },
-  { slug: 'salon', name: 'Salon / Barbershop' }, { slug: 'tailoring', name: 'Tailoring / Fashion' }, { slug: 'printing', name: 'Printing Services' },
-  { slug: 'events', name: 'Event Planning' }, { slug: 'photography', name: 'Photography' }, { slug: 'general', name: 'Other service business' },
-]
+// The signup list is the live set of active packs. "Other business" is the one generic
+// option that is always offered, so signup still works if the list cannot load.
+const otherBusinessType: IndustryTypeOption = { slug: 'general', name: 'Other business' }
 
 const planCards: Array<{ id: Plan; name: string; detail: string }> = [
   { id: 'STARTER', name: 'Starter', detail: 'For independent businesses' },
@@ -114,10 +109,16 @@ function planFeatures(id: Plan, quotes: number, users: number): string[] {
   return ['Everything in Growth', volume, 'Team roles: owner, admin, member', 'Send quotes from your own email domain', 'iQuote Market + Procurement panel', people]
 }
 
-export default function MarketingSite({ initialScreen }: { initialScreen?: 'login' } = {}) {
+function navigateAfterAuthentication() {
+  const next = new URLSearchParams(window.location.search).get('next')
+  if (next === '/marketplace/source') window.location.assign(next)
+  else window.location.reload()
+}
+
+export default function MarketingSite({ initialScreen }: { initialScreen?: 'login' | 'signup' } = {}) {
   const initialScreenFromUrl = new URLSearchParams(window.location.search).get('screen')
   const [screen, setScreen] = useState<'landing' | 'signup' | 'login' | 'market' | 'forgot-password' | 'reset-password'>(
-    (initialScreenFromUrl === 'reset-password' ? 'reset-password' : initialScreenFromUrl === 'login' ? 'login' : (initialScreen ?? (window.location.pathname === '/market' ? 'market' : 'landing'))) as 'landing' | 'signup' | 'login' | 'market' | 'forgot-password' | 'reset-password'
+    (initialScreenFromUrl === 'reset-password' ? 'reset-password' : initialScreenFromUrl === 'login' ? 'login' : initialScreenFromUrl === 'signup' ? 'signup' : (initialScreen ?? (window.location.pathname === '/market' ? 'market' : 'landing'))) as 'landing' | 'signup' | 'login' | 'market' | 'forgot-password' | 'reset-password'
   )
   const [step, setStep] = useState<Step>(1)
   const [resendWait, setResendWait] = useState(0)
@@ -128,7 +129,7 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
   const [localCode, setLocalCode] = useState('')
   const [businessName, setBusinessName] = useState('')
   const [businessType, setBusinessType] = useState('')
-  const [industryTypes, setIndustryTypes] = useState(fallbackIndustryTypes)
+  const [industryTypes, setIndustryTypes] = useState<IndustryTypeOption[]>([otherBusinessType])
   const [country, setCountry] = useState('Kenya')
   const [phone, setPhone] = useState('')
   const [whatsappPhone, setWhatsappPhone] = useState('')
@@ -160,8 +161,7 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
     apiRequest<{ types: IndustryTypeOption[] }>('/api/public/industry-types')
       .then((response) => {
         if (!cancelled && response.types.length) {
-          const generalTypes = fallbackIndustryTypes.filter((option) => ['consulting', 'creative', 'general'].includes(option.slug))
-          setIndustryTypes([...response.types, ...generalTypes])
+          setIndustryTypes([...response.types.filter((type) => type.slug !== otherBusinessType.slug), otherBusinessType])
         }
       })
       .catch(() => {})
@@ -330,7 +330,7 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
         setLoginMfaSecret(setup.secret)
         setLoginMfaSetupRequired(true)
         setBusy(false)
-      } else window.location.reload()
+      } else navigateAfterAuthentication()
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Unable to sign in.')
       setBusy(false)
@@ -397,7 +397,7 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
         setLoginMfaSecret(setup.secret)
         setLoginMfaSetupRequired(true)
         setBusy(false)
-      } else window.location.reload()
+      } else navigateAfterAuthentication()
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Unable to sign in with Google.')
       setBusy(false)
@@ -454,7 +454,7 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
     try {
       if (loginMfaSetupRequired) await apiRequest('/api/superadmin/mfa/verify', { method: 'POST', body: JSON.stringify({ code: loginMfaCode }) })
       else await apiRequest('/api/auth/superadmin-mfa/verify', { method: 'POST', body: JSON.stringify({ code: loginMfaCode }) })
-      window.location.reload()
+      navigateAfterAuthentication()
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Unable to verify code.')
       setBusy(false)
@@ -468,10 +468,10 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
   }
 
   if (screen === 'landing') {
-    return <div className="site-page">
+    return <div className="site-page marketing-home">
       <header className="site-header">
         <a href="#top" className="site-brand" aria-label="iQuote home"><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></a>
-        <nav className="site-nav"><a href="#how">How it works</a><a href="#features">Features</a><a href="/market">Marketplace</a><a href="#plans">Plans</a></nav>
+        <nav className="site-nav"><a href="/industries">Industries</a><a href="/features">Features</a><a href="/how-it-works">How it works</a><a href="/marketplace">iQuote Market</a><a href="#plans">Plans</a></nav>
         <div className="site-header-actions"><button className="site-login" onClick={() => { setScreen('login'); setError('') }}>Sign in</button><button className="site-cta site-cta-small" onClick={startSignup}>Start your trial <span>↗</span></button></div>
       </header>
       <main id="top">
@@ -479,7 +479,7 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
           <div className="hero-copy">
             <p className="site-kicker"><span className="kicker-rule" /> QUOTING, WITH ROOM TO GROW</p>
             <h1>Good work deserves a <em>clear</em> quote.</h1>
-            <p className="hero-lede">Quote for any kind of work — from school booklists to building projects. Send a link, track approval, and collect payment by M-Pesa.</p>
+            <p className="hero-lede">Create clear quotes for products, services, and project work — from plumbing and construction to consulting, retail, technology, and more.</p>
             <div className="hero-actions"><button className="site-cta" onClick={startSignup}>Create your workspace <span>↗</span></button><a className="hero-secondary" href="#how">See how it works <span>↓</span></a></div>
             <div className="hero-reassurance"><span className="reassurance-icon">✓</span><span>14-day free trial · no card needed · pay monthly by M-Pesa after</span></div>
           </div>
@@ -571,7 +571,7 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
               </div>
               <i />
               <div className="persona-chip" style={{ padding: '4px 10px' }}>
-                <span>Bookshops &amp; Schools</span>
+                <span>Education &amp; Supply</span>
               </div>
               <i />
               <div className="persona-chip" style={{ padding: '4px 10px' }}>
@@ -602,6 +602,10 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
               </div>
             </div>
           </div>
+        </section>
+        <section className="site-industries-preview" id="industries">
+          <div><p className="site-kicker">QUOTE FOR THE WORK YOU DO</p><h2>One workspace.<br /><em>Many kinds of business.</em></h2><p>Use flexible line items and customer links for trade jobs, professional services, product orders, supply lists, and more.</p><a href="/industries">Explore industries and examples ↗</a></div>
+          <FeaturedIndustryLinks />
         </section>
         <section className="site-testimonials">
           <div className="testimonials-header">
@@ -699,7 +703,7 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
                 <div><span>02</span><div><b>Relevant businesses are invited</b><small>Private invitations keep each proposal confidential.</small></div></div>
                 <div><span>03</span><div><b>Chosen proposal moves forward</b><small>Continue the conversation in the provider workspace.</small></div></div>
               </div>
-              <p className="market-status-note"><span /> iQuote Market is live. Sign up to post a request as a buyer or list your services as a verified supplier.</p><a className="market-explore-link" href="/market">Open iQuote Market <span>↗</span></a>
+              <p className="market-status-note"><span /> iQuote Market is live. Sign up to post a request as a buyer or list your services as a verified supplier.</p><a className="market-explore-link" href="/marketplace">Open iQuote Market <span>↗</span></a>
             </aside>
           </div>
         </section>
@@ -734,7 +738,7 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
       {step === 3 && <><p className="site-kicker">STEP 03 · YOUR BUSINESS</p><h1>Tell us about<br />your business.</h1><p className="onboarding-copy">Choose what you do. We’ll start your workspace with relevant service categories and quote templates. You can change everything later.</p><form onSubmit={event => void requestPhoneCode(event)} className="onboarding-form"><label>Business name<input required autoComplete="organization" value={businessName} onChange={event => setBusinessName(event.target.value)} placeholder="e.g. North Studio" /></label><label>Business type<select required value={businessType} onChange={event => setBusinessType(event.target.value)}><option value="" disabled>Choose a business type</option>{industryTypes.map((option) => <option key={option.slug} value={option.name}>{option.name}</option>)}</select></label><div className="onboarding-two"><label>Country<select value={country} onChange={event => setCountry(event.target.value)}>{africanMarkets.map((market) => <option key={market.country}>{market.country}</option>)}<option>United Kingdom</option><option>United States</option><option>Other</option></select></label><label>Business phone <span className="optional-label">optional</span><input type="tel" autoComplete="tel" value={phone} onChange={event => setPhone(event.target.value)} placeholder="+254 700 000 000" /></label></div><label>Account WhatsApp number<input type="tel" required autoComplete="tel" inputMode="tel" value={whatsappPhone} onChange={event => setWhatsappPhone(event.target.value)} placeholder="+254 700 000 000" /><small className="terms-note">Include the country code. We’ll send a one-time code to verify it.</small></label>{notice && <p className="onboarding-notice">{notice}</p>}{error && <p className="onboarding-error">{error}</p>}<button className="site-cta onboarding-submit" disabled={busy}>{busy ? 'Sending WhatsApp code…' : 'Verify WhatsApp number'} <span>↗</span></button></form><button className="back-link" onClick={back}>← Back</button></>}
       {step === 4 && <><p className="site-kicker">STEP 04 · VERIFY WHATSAPP</p><h1>Check your<br />WhatsApp.</h1><p className="onboarding-copy">We sent a six-digit code to <b>{whatsappPhone}</b>. Enter it below to verify the account number.</p>{notice && <p className="onboarding-notice">{notice}</p>}<form onSubmit={verifyPhoneCode} className="onboarding-form"><label>Six-digit code<input className="code-input" required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" value={whatsappCode} onChange={event => setWhatsappCode(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" /></label>{error && <p className="onboarding-error">{error}</p>}<button className="site-cta onboarding-submit" disabled={busy}>{busy ? 'Verifying…' : 'Verify and continue'} <span>↗</span></button><button type="button" className="resend-code" disabled={busy || resendWait > 0} onClick={() => { setError(''); void requestPhoneCode(new Event('submit') as unknown as FormEvent<HTMLFormElement>) }}>{resendWait > 0 ? `Resend in ${resendWait}s` : 'Resend WhatsApp code'}</button></form><button className="back-link" onClick={back}>← Change WhatsApp number</button></>}
       {step === 5 && <><p className="site-kicker">STEP 05 · CHOOSE A PLAN</p><h1>Choose your<br />workspace plan.</h1><p className="onboarding-copy">Your business and WhatsApp number are ready. Choose a plan to continue.</p><button className="back-link" onClick={back}>← Back</button></>}
-    <p className="login-footer-link">Already have an account? <button className="inline-action" onClick={() => { setScreen('login'); setError('') }}>Sign in</button></p></div> : <div className="onboarding-form-wrap completion-wrap"><div className="login-brand-row"><button className="site-brand" onClick={() => setScreen('landing')}><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></button></div><div className="completion-check">✓</div><p className="site-kicker">YOUR TRIAL WORKSPACE IS READY</p><h1>Welcome to<br />{businessName}.</h1><p className="onboarding-copy">Your 14-day free trial is active, with Growth features included. You chose <b>{planCards.find(item => item.id === plan)?.name}</b> for after the trial. No payment details were collected.</p>{notice && <p className="onboarding-notice">{notice}</p>}<div className="completion-summary"><span>Business</span><b>{businessName}</b><span>Plan</span><b>{planCards.find(item => item.id === plan)?.name} · 14-day trial</b><span>Account</span><b>{email}</b></div><button className="site-cta onboarding-submit" onClick={() => window.location.reload()}>Open your workspace <span>↗</span></button></div>}
+    <p className="login-footer-link">Already have an account? <button className="inline-action" onClick={() => { setScreen('login'); setError('') }}>Sign in</button></p></div> : <div className="onboarding-form-wrap completion-wrap"><div className="login-brand-row"><button className="site-brand" onClick={() => setScreen('landing')}><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></button></div><div className="completion-check">✓</div><p className="site-kicker">YOUR TRIAL WORKSPACE IS READY</p><h1>Welcome to<br />{businessName}.</h1><p className="onboarding-copy">Your 14-day free trial is active, with Growth features included. You chose <b>{planCards.find(item => item.id === plan)?.name}</b> for after the trial. No payment details were collected.</p>{notice && <p className="onboarding-notice">{notice}</p>}<div className="completion-summary"><span>Business</span><b>{businessName}</b><span>Plan</span><b>{planCards.find(item => item.id === plan)?.name} · 14-day trial</b><span>Account</span><b>{email}</b></div><button className="site-cta onboarding-submit" onClick={navigateAfterAuthentication}>Open your workspace <span>↗</span></button></div>}
   </section><OnboardingAside />{step === 5 && <div className="plan-picker" role="dialog" aria-label="Choose a trial plan"><div className="plan-picker-inner"><p className="site-kicker">STEP 05 · CHOOSE A TRIAL PLAN</p><h2>Choose your workspace shape.</h2><p className="plan-picker-copy">No card needed. Your 14-day trial includes Growth features and up to {trialLimits.quotes} quotes and {trialLimits.invoices} invoices. After that, you pay monthly by M-Pesa for the plan you choose.</p><div className="signup-plan-list">{planCards.map(item => <button type="button" key={item.id} onClick={() => setPlan(item.id)} className={plan === item.id ? 'signup-plan selected' : 'signup-plan'}><span className="radio-dot">{plan === item.id && <i />}</span><span className="signup-plan-text"><b>{item.name}</b><small>{item.detail}{planDisplay(item.id).amount !== null ? ` · ${formatPlanPrice(planDisplay(item.id).amount)} / month after the trial` : ''}</small><em>{planFeatures(item.id, planDisplay(item.id).quotes, planDisplay(item.id).users).join(' · ')}</em></span><span className="trial-pill">14-day trial</span></button>)}</div>{error && <p className="onboarding-error">{error}</p>}<div className="plan-picker-actions"><button className="back-link" onClick={back}>← Back</button><button className="site-cta" disabled={busy} onClick={event => { event.preventDefault(); void completeSignup(new Event('submit') as unknown as FormEvent<HTMLFormElement>) }}>{busy ? 'Creating workspace…' : 'Create trial workspace'} <span>↗</span></button></div></div></div>}</div></div>
 }
 

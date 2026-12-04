@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import './Marketplace.css'
+import { Icon } from './ScopeRequestForm'
 
 /* ─── Types ─────────────────────────────────────────────────────── */
 interface SupplierCard {
@@ -14,7 +15,15 @@ interface SupplierCard {
   verified?: boolean
 }
 
-type SourcingState = 'idle' | 'searching' | 'result'
+/** One tile per scope, read from /api/public/scopes so the server list is the single source of truth. */
+interface ScopeTile {
+  slug: string
+  requestSlug: string
+  label: string
+  heroIcon: string
+}
+
+type SourcingState = 'idle' | 'searching'
 
 interface AssistantMessage {
   role: 'agent' | 'user'
@@ -25,32 +34,15 @@ interface AssistantMessage {
 const DEMO_SUPPLIERS: SupplierCard[] = [
   { orgId: 'demo-1', displayName: 'Greenleaf Office Supplies', businessType: 'Office & Technology', country: 'Nairobi, Kenya', logoUrl: null, description: 'Office furniture, stationery and ICT equipment.', serviceCategories: [], verified: false },
   { orgId: 'demo-2', displayName: 'Buildright Hardware', businessType: 'Construction', country: 'Mombasa, Kenya', logoUrl: null, description: 'Building materials, tools and hardware supplies.', serviceCategories: [], verified: false },
-  { orgId: 'demo-3', displayName: 'EduBooks Africa', businessType: 'Education & Books', country: 'Kampala, Uganda', logoUrl: null, description: 'Textbooks, stationery and school supplies.', serviceCategories: [], verified: false },
+  { orgId: 'demo-3', displayName: 'Brightprint Studio', businessType: 'Printing & Branding', country: 'Kampala, Uganda', logoUrl: null, description: 'Printing, signage and branded merchandise.', serviceCategories: [], verified: false },
 ]
 
-/* ─── Categories ─────────────────────────────────────────────────── */
-const CATEGORIES = [
-  { slug: 'construction', name: 'Construction', icon: <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="12" width="18" height="9" rx="1"/><rect x="7" y="7" width="10" height="5"/><path d="M9 7V5h6v2"/></svg> },
-  { slug: 'medical', name: 'Healthcare', icon: <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 8v8M8 12h8"/></svg> },
-  { slug: 'bookshops', name: 'Education', icon: <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="3" width="12" height="18" rx="1"/><path d="M8 3v18M16 7h4M16 11h4M16 15h4"/></svg> },
-  { slug: 'office', name: 'Office & Tech', icon: <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="3" width="20" height="14" rx="1"/><path d="M8 21h8M12 17v4"/></svg> },
-  { slug: 'food', name: 'Hospitality', icon: <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3v7a4 4 0 008 0V3M12 14v7M18 3v14"/></svg> },
-  { slug: 'retail', name: 'Manufacturing', icon: <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M2 20l4-8 5 4 4-10 7 14H2z"/></svg> },
-]
 
-/* ─── Trust categories ───────────────────────────────────────────── */
-const TRUST_CATEGORIES = [
-  { name: 'Construction', icon: <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="12" width="18" height="9" rx="1"/><rect x="7" y="7" width="10" height="5"/><path d="M9 7V5h6v2"/></svg> },
-  { name: 'Healthcare', icon: <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></svg> },
-  { name: 'Education', icon: <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M2 10l10-7 10 7-10 7-10-7z"/><path d="M6 12v5a6 6 0 0012 0v-5"/></svg> },
-  { name: 'Manufacturing', icon: <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg> },
-  { name: 'Retail', icon: <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4zM3 6h18"/><path d="M16 10a4 4 0 01-8 0"/></svg> },
-  { name: 'Hospitality', icon: <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3v7a4 4 0 008 0V3M12 14v7M18 3v14"/></svg> },
-]
+/* ─── Tiles load from /api/public/scopes ───────────────────────────────────────────── */
 
 /* ─── Example prompts ────────────────────────────────────────────── */
 const EXAMPLE_PROMPTS = [
-  'Source school textbooks for Grade 5',
+  'Get quotations for printing and branding',
   'Compare a construction BOQ',
   'Find office equipment suppliers',
   'Get quotations for medical supplies',
@@ -85,19 +77,7 @@ const PROCESS_STEPS = [
 ]
 
 /* ─── Assistant helpers ──────────────────────────────────────────── */
-function getAssistantReply(input: string): string {
-  const lower = input.toLowerCase()
-  if (lower.includes('textbook') || lower.includes('book') || lower.includes('school')) {
-    return "School textbooks are a great use case. Upload your booklist from the sourcing panel above, or browse our verified bookshops. Want me to point you there?"
-  }
-  if (lower.includes('construction') || lower.includes('hardware') || lower.includes('boq')) {
-    return "For construction supplies, I can help you find hardware suppliers and compare BOQ quotations. Try uploading your BOQ from the sourcing panel."
-  }
-  if (lower.includes('medical') || lower.includes('clinic') || lower.includes('health')) {
-    return "Medical supplies can be sourced through our verified healthcare suppliers. Describe what you need or upload a requirements list."
-  }
-  return "That sounds like something our marketplace can help with. Use the sourcing panel above — describe your requirements or upload a document to get started."
-}
+
 
 /* ─── Component ──────────────────────────────────────────────────── */
 interface Props { onNavigateToAuth?: () => void }
@@ -106,11 +86,13 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
   const [inputText, setInputText] = useState('')
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [sourcingState, setSourcingState] = useState<SourcingState>('idle')
+  const [sourcingError, setSourcingError] = useState('')
   const [assistantOpen, setAssistantOpen] = useState(false)
   const [assistantMessages, setAssistantMessages] = useState<AssistantMessage[]>([])
   const [assistantInput, setAssistantInput] = useState('')
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [suppliers, setSuppliers] = useState<SupplierCard[]>([])
+  const [scopeTiles, setScopeTiles] = useState<ScopeTile[]>([])
   const [suppliersLoaded, setSuppliersLoaded] = useState(false)
   const [navSearchQuery, setNavSearchQuery] = useState('')
 
@@ -124,6 +106,15 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
       .then(r => r.json())
       .then((d: { suppliers?: SupplierCard[] }) => { if (!cancelled) { setSuppliers(d.suppliers ?? []); setSuppliersLoaded(true) } })
       .catch(() => { if (!cancelled) setSuppliersLoaded(true) })
+    return () => { cancelled = true }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/public/scopes')
+      .then((response) => response.json())
+      .then((data: { scopes?: ScopeTile[] }) => { if (!cancelled) setScopeTiles(data.scopes ?? []) })
+      .catch(() => { if (!cancelled) setScopeTiles([]) })
     return () => { cancelled = true }
   }, [])
 
@@ -144,18 +135,26 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
     if (navSearchQuery.trim()) window.location.href = '/marketplace/search?q=' + encodeURIComponent(navSearchQuery.trim())
   }
 
-  const handleStartSourcing = () => {
+  const handleStartSourcing = async () => {
     if (!inputText.trim() && !selectedFile) {
       textareaRef.current?.focus()
       return
     }
-    if (selectedFile) {
-      setSourcingState('searching')
-      setTimeout(() => setSourcingState('result'), 2000)
-      return
+    setSourcingError('')
+    setSourcingState('searching')
+    try {
+      const body = new FormData()
+      if (inputText.trim()) body.append('text', inputText.trim())
+      if (selectedFile) body.append('document', selectedFile)
+      const response = await fetch('/api/public/marketplace/source-preview', { method: 'POST', body, credentials: 'include' })
+      const result = await response.json().catch(() => ({})) as { message?: string }
+      if (!response.ok) throw new Error(result.message || 'Could not read this sourcing request.')
+      sessionStorage.setItem('iquote_pending_sourcing_request', JSON.stringify(result))
+      window.location.href = '/marketplace/source'
+    } catch (error) {
+      setSourcingError(error instanceof Error ? error.message : 'Could not prepare this request. Try again or paste the list.')
+      setSourcingState('idle')
     }
-    const params = new URLSearchParams({ description: inputText.trim() })
-    window.location.href = '/marketplace/bookshops/request?' + params.toString()
   }
 
   const handlePasteList = () => {
@@ -172,13 +171,8 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
     if (!msg.trim()) return
     setAssistantMessages(prev => [...prev, { role: 'user', text: msg }])
     setAssistantInput('')
-    setTimeout(() => {
-      setAssistantMessages(prev => [
-        ...prev,
-        { role: 'agent', text: getAssistantReply(msg) },
-        { role: 'agent', text: 'To receive actual quotations, create a free account.' },
-      ])
-    }, 800)
+    setInputText(msg)
+    setAssistantMessages(prev => [...prev, { role: 'agent', text: 'I’ve added that to your sourcing request. Start sourcing to have iQuote structure the details and find matching verified suppliers on the platform.' }])
   }
 
   const handleScrollToPanel = () => {
@@ -207,7 +201,7 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
 
         <nav className="mh-nav-links">
           <a href="/marketplace">Explore</a>
-          <a href="/marketplace/bookshops">Categories</a>
+          <a href="/marketplace#categories">Categories</a>
           <a href="/marketplace">Suppliers</a>
           <a href="/business">For businesses</a>
         </nav>
@@ -233,7 +227,7 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
               <input type="search" placeholder="Search..." value={navSearchQuery} onChange={e => setNavSearchQuery(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Enter' && navSearchQuery.trim()) window.location.href = '/marketplace/search?q=' + encodeURIComponent(navSearchQuery.trim()) }} />
             </div>
-            {['Explore|/marketplace','Categories|/marketplace/bookshops','Suppliers|/marketplace','For businesses|/business','Sign in|/business?screen=login'].map(item => {
+            {['Explore|/marketplace','Categories|/marketplace#categories','Suppliers|/marketplace','For businesses|/business','Sign in|/business?screen=login'].map(item => {
               const [label, href] = item.split('|')
               return <a key={label} href={href} className="mh-mobile-link" onClick={() => setMobileMenuOpen(false)}>{label}</a>
             })}
@@ -278,7 +272,7 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
               <textarea
                 ref={textareaRef}
                 className="mh-sourcing-textarea"
-                placeholder="Describe what you need (e.g. office chairs, school textbooks, construction materials...)"
+                placeholder="Describe what you need (e.g. office chairs, building materials, clinic supplies, printing...)"
                 value={inputText}
                 onChange={e => setInputText(e.target.value)}
                 rows={4}
@@ -312,6 +306,7 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
                 </button>
               </div>
               {selectedFile && <div className="mh-sourcing-file-name">📎 {selectedFile.name}</div>}
+              {sourcingError && <p className="mh-sourcing-error" role="alert" style={{ color: '#a33131', fontSize: 12 }}>{sourcingError}</p>}
             </>)}
 
             {sourcingState === 'searching' && (
@@ -321,19 +316,10 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
               </div>
             )}
 
-            {sourcingState === 'result' && (
-              <div className="mh-sourcing-result">
-                <div className="mh-result-icon">✓</div>
-                <p>Your request has been prepared. Create a free account to send it to suppliers and receive quotations.</p>
-                <div className="mh-result-actions">
-                  <a href="/business" className="mh-cta-btn-primary">Create free account →</a>
-                  <a href="/marketplace" className="mh-cta-btn-outline">Browse suppliers</a>
-                </div>
-              </div>
-            )}
+
           </div>
 
-          <p className="mh-sourcing-hint">PDF, Excel, Word, images and more · Start without creating an account.</p>
+          <p className="mh-sourcing-hint">PDF, Excel, CSV, and clear photos · Preview suppliers before signing in.</p>
 
           <div className="mh-prompts">
             <span className="mh-prompts-label">Try:</span>
@@ -368,10 +354,10 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
         <div className="mh-trust-inner">
           <p className="mh-trust-headline">Trusted by businesses and organisations across Africa and beyond.</p>
           <div className="mh-trust-grid">
-            {TRUST_CATEGORIES.map(cat => (
-              <div key={cat.name} className="mh-trust-item">
-                <span className="mh-trust-icon">{cat.icon}</span>
-                <span className="mh-trust-name">{cat.name}</span>
+            {scopeTiles.slice(0, 6).map((scope) => (
+              <div key={scope.slug} className="mh-trust-item">
+                <span className="mh-trust-icon"><Icon path={scope.heroIcon} size={26} /></span>
+                <span className="mh-trust-name">{scope.label}</span>
               </div>
             ))}
           </div>
@@ -379,16 +365,16 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
       </section>
 
       {/* ══ CATEGORY GRID ════════════════════════════════════════════ */}
-      <section className="mh-categories-section">
+      <section className="mh-categories-section" id="categories">
         <div className="mh-section-header">
           <h2 className="mh-section-title">Explore by industry</h2>
           <a className="mh-section-link" href="/marketplace">View all →</a>
         </div>
         <div className="mh-category-grid">
-          {CATEGORIES.map(cat => (
-            <a key={cat.slug} className="mh-category-card" href={'/marketplace/' + cat.slug}>
-              <span className="mh-category-icon">{cat.icon}</span>
-              <span className="mh-category-name">{cat.name}</span>
+          {scopeTiles.map((scope) => (
+            <a key={scope.slug} className="mh-category-card" href={'/marketplace/' + scope.slug}>
+              <span className="mh-category-icon"><Icon path={scope.heroIcon} size={22} /></span>
+              <span className="mh-category-name">{scope.label}</span>
             </a>
           ))}
         </div>
@@ -493,7 +479,7 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
           </div>
           {assistantMessages.every(m => m.role === 'agent') && (
             <div className="mh-quick-replies">
-              {['School textbooks', 'Construction materials', 'Medical supplies', 'Something else'].map(qr => (
+              {['Office equipment', 'Construction materials', 'Medical supplies', 'Something else'].map(qr => (
                 <button key={qr} type="button" className="mh-quick-reply" onClick={() => handleAssistantSend(qr)}>{qr}</button>
               ))}
             </div>

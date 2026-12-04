@@ -34,6 +34,7 @@ import { runPublicAssistant, runWorkspaceAssistant } from './assistant-engine.js
 import { draftBookshopQuote, type BookshopAiDraft } from './bookshop-ai.js'
 import { draftScopeQuote, type ScopeAiDraft } from './scope-ai.js'
 import { SCOPES, publicScopeSummary, resolveScopeForBusiness, scopeByRequestSlug, scopeBySlug } from './scope-forms.js'
+import { LEGACY_INDUSTRY_SLUGS, publicScopeCatalogue } from './scope-marketing.js'
 import { prepareSourcingRequest } from './marketplace-sourcing-ai.js'
 
 const prisma = new PrismaClient()
@@ -321,6 +322,38 @@ function normalizeInternationalWhatsAppPhone(input: unknown) {
   const digits = raw.replace(/[\s().-]/g, '').replace(/^00/, '+')
   const normalized = digits.startsWith('+') ? digits.slice(1) : digits
   return /^[1-9]\d{7,14}$/.test(normalized) ? normalized : null
+}
+
+function normalizeBusinessWhatsAppRecipient(input: unknown) {
+  const raw = String(input ?? '').trim()
+  const digits = raw.replace(/\D/g, '')
+  if (/^0[17]\d{8}$/.test(digits)) return `254${digits.slice(1)}`
+  if (/^[17]\d{8}$/.test(digits)) return `254${digits}`
+  if (/^00[1-9]\d{7,13}$/.test(digits)) return digits.slice(2)
+  if (/^[1-9]\d{7,14}$/.test(digits)) return digits
+  return null
+}
+
+async function sendBusinessWhatsAppMessage(organisationId: string, rawPhone: unknown, content: string, displayName?: string) {
+  const phone = normalizeBusinessWhatsAppRecipient(rawPhone)
+  if (!phone) throw new Error('Enter a valid WhatsApp number with country code.')
+  const state = await whatsapp.status(organisationId)
+  if (state.status !== 'CONNECTED') throw new Error('Connect this business WhatsApp number in Settings before sending with Baileys.')
+  const priorConversation = await prisma.inboxConversation.findUnique({ where: { organisationId_channel_externalKey: { organisationId, channel: 'WHATSAPP', externalKey: phone } }, select: { id: true } })
+  if (priorConversation) {
+    const recent = await prisma.inboxMessage.findFirst({ where: { conversationId: priorConversation.id, direction: 'OUTBOUND', createdAt: { gte: new Date(Date.now() - 30_000) } }, select: { id: true } })
+    if (recent) throw new Error('A WhatsApp message was just sent to this number. Wait a moment before sending again.')
+  }
+  const providerId = await whatsapp.send(organisationId, phone, content)
+  const contact = await prisma.contact.findFirst({ where: { organisationId, phone, archivedAt: null }, select: { id: true } })
+    ?? await prisma.contact.create({ data: { organisationId, name: displayName || phone, phone, source: 'WHATSAPP' }, select: { id: true } })
+  const conversation = await prisma.inboxConversation.upsert({
+    where: { organisationId_channel_externalKey: { organisationId, channel: 'WHATSAPP', externalKey: phone } },
+    create: { organisationId, channel: 'WHATSAPP', externalKey: phone, subject: displayName || phone, contactId: contact.id, lastMessageAt: new Date() },
+    update: { contactId: contact.id, lastMessageAt: new Date() },
+  })
+  const message = await prisma.inboxMessage.create({ data: { conversationId: conversation.id, externalId: providerId, direction: 'OUTBOUND', authorName: 'You', content, deliveryStatus: 'SENT' } })
+  return { phone, providerId, conversationId: conversation.id, messageId: message.id }
 }
 
 function encryptPlatformNcbaSecret(value: string) {
@@ -2948,6 +2981,14 @@ app.get('/api/billing/payments/:id', requireAuth, async (req, res) => {
 app.get('/api/public/industry-types', publicRateLimit, async (_req, res) => {
   const packs = await prisma.industryPack.findMany({ where: { active: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], select: { slug: true, name: true } })
   res.json({ types: packs })
+})
+
+// The website's industry tiles and /industries pages. The list is the live set of
+// active packs (so the admin controls it); scope-marketing.ts only adds the words.
+app.get('/api/public/scopes', publicRateLimit, async (_req, res) => {
+  const packs = await prisma.industryPack.findMany({ where: { active: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], select: { slug: true, name: true } })
+  res.set('Cache-Control', 'public, max-age=300')
+  res.json({ scopes: publicScopeCatalogue(packs), legacySlugs: LEGACY_INDUSTRY_SLUGS })
 })
 
 app.get('/api/public/plans', publicRateLimit, async (_req, res) => {
@@ -5592,6 +5633,22 @@ app.post('/api/inbox/:id/reply', requireTeamRole('OWNER', 'ADMIN'), async (req, 
   }
   return res.status(400).json({ message: 'This channel does not support replies yet.' })
 })
+app.post('/api/whatsapp/send-message', requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const content = typeof req.body?.content === 'string' ? req.body.content.trim() : ''
+  if (!content || content.length > 4000) return res.status(400).json({ message: 'Write a WhatsApp message up to 4,000 characters.' })
+  try {
+    const sent = await sendBusinessWhatsAppMessage(organisationId, req.body?.phone, content)
+    return res.status(201).json({ message: 'WhatsApp message sent with Baileys.', phone: sent.phone })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Baileys could not send this WhatsApp message.'
+    return res.status(message.includes('wait a moment') ? 429 : message.startsWith('Connect this business') ? 409 : message.startsWith('Enter a valid') ? 400 : 502).json({ message })
+  }
+})
+
 app.patch('/api/inbox/:id', requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
   const user = getRequestUser(req)
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
@@ -7598,6 +7655,9 @@ app.post('/api/marketplace/rfqs/:id/invite', requireAuth, async (req, res) => {
   if (supplierOrgIds.includes(actor.organisationId)) {
     return res.status(400).json({ message: 'You cannot invite your own organisation.' })
   }
+  if (whatsAppSupplierOrgIds.length && (await whatsapp.status(actor.organisationId)).status !== 'CONNECTED') {
+    return res.status(409).json({ message: 'Connect your business WhatsApp in Settings before sending supplier invitations with Baileys.' })
+  }
 
   const result = await prisma.$transaction(async (transaction) => {
     await transaction.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "RFQ" WHERE "id" = ${String(req.params.id)} FOR UPDATE`
@@ -7676,20 +7736,23 @@ app.post('/api/marketplace/rfqs/:id/invite', requireAuth, async (req, res) => {
     const html = `<h2>New request for quotation on iQuote</h2><p>You were invited to quote on <strong>${escapeEmail(rfq.title)}</strong>.</p><p>Category: ${escapeEmail(rfq.category)}${rfq.location ? ` · Location: ${escapeEmail(rfq.location)}` : ''}</p><p>${escapeEmail(rfq.description ?? messageText)}</p><ul>${lines}</ul><p>Sign in to your iQuote supplier workspace to review the request and submit your quotation.</p><p><a href="${escapeEmail((process.env.PLATFORM_URL ?? 'https://iquote.app').replace(/\/$/, '') + '/business?screen=login')}">Open iQuote</a></p>`
     try { return Boolean(await sendEmail(profile.contactEmail, `iQuote RFQ invitation: ${rfq.title}`, html, `rfq-invitation/${rfq.id}/${profile.organisationId}`, undefined, undefined, undefined, typeof user.email === 'string' ? user.email : undefined)) } catch { return false }
   }))
-  const whatsAppHandoffs = rfq ? selectedProfiles.filter((profile) => whatsAppSupplierOrgIds.includes(profile.organisationId) && profile.contactPhone).flatMap((profile) => {
-    const rawPhone = String(profile.contactPhone).trim()
-    let phone = rawPhone.replace(/[^0-9]/g, '')
-    if (rawPhone.startsWith('+')) { /* international number already includes its country code */ }
-    else if (rawPhone.startsWith('00')) phone = phone.slice(2)
-    else if (phone.startsWith('0') && phone.length === 10) phone = `254${phone.slice(1)}`
-    else if (phone.length === 9) phone = `254${phone}`
-    if (phone.length < 11 || phone.length > 15) return []
-    const lines = rfq.lineItems.map((line) => `• ${line.description} — ${line.quantity} ${line.unit}${line.specification ? ` (${line.specification})` : ''}`).join('\n')
-    const body = [messageText || 'Please review this request and send your quotation through iQuote.', `RFQ: ${rfq.title}`, `Category: ${rfq.category}`, rfq.location ? `Location: ${rfq.location}` : '', lines].filter(Boolean).join('\n')
-    return [{ supplierOrgId: profile.organisationId, displayName: profile.displayName || 'supplier', url: `https://wa.me/${phone}?text=${encodeURIComponent(body)}` }]
-  }) : []
   const emailSent = emailOutcomes.filter(Boolean).length
-  res.status(201).json({ invited: result.invitations.length, invitations: result.invitations, emailSent, emailSkipped: Math.max(0, emailSupplierOrgIds.length - emailSent), whatsAppHandoffs })
+  let whatsAppSent = 0
+  let whatsAppFailed = 0
+  if (rfq) {
+    for (const profile of selectedProfiles.filter((candidate) => whatsAppSupplierOrgIds.includes(candidate.organisationId) && candidate.contactPhone)) {
+      const lines = rfq.lineItems.slice(0, 35).map((line) => `• ${line.description} — ${line.quantity} ${line.unit}${line.specification ? ` (${line.specification})` : ''}`).join('\n')
+      const body = [messageText || 'Please review this request and send your quotation through iQuote.', `RFQ: ${rfq.title}`, `Category: ${rfq.category}`, rfq.location ? `Location: ${rfq.location}` : '', lines, `Sign in to iQuote: ${(process.env.PLATFORM_URL ?? 'https://iquote.app').replace(/\/$/, '')}/business?screen=login`].filter(Boolean).join('\n').slice(0, 3900)
+      try {
+        await sendBusinessWhatsAppMessage(actor.organisationId, profile.contactPhone, body, profile.displayName || 'Supplier')
+        whatsAppSent += 1
+      } catch (error) {
+        whatsAppFailed += 1
+        console.warn('[marketplace-rfq] Baileys supplier invitation failed', profile.organisationId, error instanceof Error ? error.message : error)
+      }
+    }
+  }
+  res.status(201).json({ invited: result.invitations.length, invitations: result.invitations, emailSent, emailSkipped: Math.max(0, emailSupplierOrgIds.length - emailSent), whatsAppSent, whatsAppFailed })
 })
 
 app.get('/api/marketplace/invitations', requireAuth, async (req, res) => {

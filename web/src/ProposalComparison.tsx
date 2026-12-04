@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { apiRequest, formatMoney } from './api'
 
 type AwardedSupplier = {
@@ -25,6 +25,7 @@ type Proposal = {
   status: string
   timeline: string | null
   currency: string
+  lineItems: Array<{ description: string; quantity: number; unit: string; unitPrice: number }>
   subtotal: string
   taxTotal: string
   total: string
@@ -33,9 +34,18 @@ type Proposal = {
 
 type Props = {
   rfqId: string
-  rfq: { id: string; status: string }
+  rfq: { id: string; title?: string; status: string }
   onAwarded: (rfq: { id: string; status: string }) => void
   onOpenPurchaseOrders: () => void
+}
+
+function whatsAppMessage(proposal: Proposal, rfqTitle?: string) {
+  return [
+    `Supplier quotation: ${proposal.supplierDisplayName ?? 'iQuote supplier'}`,
+    rfqTitle ? `For: ${rfqTitle}` : 'From my iQuote sourcing request',
+    `Total: ${formatMoney(Number(proposal.total), proposal.currency)}`,
+    'Full proposal and supplier comparison are available in iQuote.',
+  ].join('\n')
 }
 
 export default function ProposalComparison({ rfqId, rfq, onAwarded, onOpenPurchaseOrders }: Props) {
@@ -47,6 +57,11 @@ export default function ProposalComparison({ rfqId, rfq, onAwarded, onOpenPurcha
   const [loading, setLoading] = useState(true)
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrderSummary[]>([])
   const [poBusy, setPoBusy] = useState(false)
+  const [whatsAppProposal, setWhatsAppProposal] = useState<Proposal | null>(null)
+  const [whatsAppPhone, setWhatsAppPhone] = useState('')
+  const [whatsAppSending, setWhatsAppSending] = useState(false)
+  const [whatsAppError, setWhatsAppError] = useState('')
+  const [whatsAppNotice, setWhatsAppNotice] = useState('')
 
   const loadProposals = useCallback(async () => {
     setLoading(true)
@@ -117,6 +132,19 @@ export default function ProposalComparison({ rfqId, rfq, onAwarded, onOpenPurcha
     finally { setPoBusy(false) }
   }
 
+  const sendProposalWithBaileys = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!whatsAppProposal || !whatsAppPhone.trim()) return
+    setWhatsAppSending(true); setWhatsAppError(''); setWhatsAppNotice('')
+    try {
+      await apiRequest('/api/whatsapp/send-message', { method: 'POST', body: JSON.stringify({ phone: whatsAppPhone, content: whatsAppMessage(whatsAppProposal, rfq.title) }) })
+      setWhatsAppNotice('Quote summary sent from your connected Baileys number.')
+      setWhatsAppProposal(null); setWhatsAppPhone('')
+    } catch (requestError) {
+      setWhatsAppError(requestError instanceof Error ? requestError.message : 'Could not send with Baileys.')
+    } finally { setWhatsAppSending(false) }
+  }
+
   return (
     <section className="proposal-comparison" aria-labelledby="proposal-comparison-title">
       <div className="list-toolbar">
@@ -178,6 +206,7 @@ export default function ProposalComparison({ rfqId, rfq, onAwarded, onOpenPurcha
                 <th>Tax</th>
                 <th>Total</th>
                 <th>Revisions</th>
+                <th>WhatsApp</th>
                 {canInteract && !awardResult && <th>Select</th>}
               </tr>
             </thead>
@@ -191,6 +220,7 @@ export default function ProposalComparison({ rfqId, rfq, onAwarded, onOpenPurcha
                   <td>{formatMoney(Number(proposal.taxTotal), proposal.currency)}</td>
                   <td>{formatMoney(Number(proposal.total), proposal.currency)}</td>
                   <td>{proposal.revisions.length}</td>
+                  <td><button type="button" className="quiet-button proposal-wa-share" onClick={() => { setWhatsAppProposal(proposal); setWhatsAppError(''); setWhatsAppNotice('') }}>Send with Baileys</button></td>
                   {canInteract && !awardResult && (
                     <td>
                       <input
@@ -213,6 +243,19 @@ export default function ProposalComparison({ rfqId, rfq, onAwarded, onOpenPurcha
           <p>Suppliers who accepted your invitation will submit their proposals here.</p>
         </div>
       )}
+      {whatsAppNotice && <p className="rfq-success" role="status">{whatsAppNotice}</p>}
+      {whatsAppProposal && <div className="proposal-whatsapp-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !whatsAppSending) setWhatsAppProposal(null) }}>
+        <section className="proposal-whatsapp-dialog" role="dialog" aria-modal="true" aria-labelledby="proposal-whatsapp-title">
+          <button type="button" className="proposal-whatsapp-close" aria-label="Close" disabled={whatsAppSending} onClick={() => setWhatsAppProposal(null)}>×</button>
+          <h3 id="proposal-whatsapp-title">Send quote summary</h3>
+          <p>This message will be sent by your connected Baileys WhatsApp number. The full proposal stays in iQuote.</p>
+          <form onSubmit={(event) => void sendProposalWithBaileys(event)}>
+            <label>Recipient WhatsApp number<input type="tel" required value={whatsAppPhone} onChange={(event) => setWhatsAppPhone(event.target.value)} placeholder="+254 700 000 000" /></label>
+            {whatsAppError && <p className="form-error" role="alert">{whatsAppError}</p>}
+            <button type="submit" className="button button-primary" disabled={whatsAppSending}>{whatsAppSending ? 'Sending…' : 'Send using Baileys'}</button>
+          </form>
+        </section>
+      </div>}
     </section>
   )
 }

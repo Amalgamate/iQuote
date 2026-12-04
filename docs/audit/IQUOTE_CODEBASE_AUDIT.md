@@ -99,7 +99,7 @@ This shows the repository-declared topology. The public site and production runt
 | Payments / financials | Quote totals only; workspace payment instructions are display text. | No payment, invoice, receipt, deposit, refund, balance, tax filing, ledger, or reconciliation implementation. |
 | Production / job management | None found. | No job conversion, production stages, job card, schedule/deadline, attachments, supplier, delivery, or completion records. |
 | Expenses / profitability | None found. | No expense/cost data, material/labour allocation, estimate-vs-actual, or profit reporting. |
-| WhatsApp | WhatsApp share URL from the quote link in the browser. | WhatsApp Business API/Cloud API is not implemented; the env placeholders are unused. The current link opens a user-operated WhatsApp share flow, not platform delivery. |
+| WhatsApp | Baileys-linked platform and tenant sessions send quote links, inbox replies, RFQ invitations and proposal summaries; messages are stored in the inbox. | Requires a connected Baileys session; improve retry, connection-health and delivery reconciliation. |
 
 ## 5. Super-admin assessment
 
@@ -208,6 +208,6 @@ Create quote-to-job conversion, job stage/history, materials and labor costing, 
 
 ### Phase 5 — Introduce SaaS subscriptions, integrations and advanced reporting
 
-Connect a billing provider and webhooks, add team invitations/roles, administration/suspension/audit logs, WhatsApp Business Platform under consent/templates, business reports, and operational monitoring/backups. Complexity: **Large**.
+Connect a billing provider and webhooks, add team invitations/roles, administration/suspension/audit logs, strengthen Baileys-only WhatsApp reliability, business reports, and operational monitoring/backups. Complexity: **Large**.
 
 See `IQUOTE_TECHNICAL_ROADMAP.md` for recommendation details, dependencies, files and estimates; see the database/security/feature reports for supporting evidence.

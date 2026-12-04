@@ -38,7 +38,7 @@
 | Payments, deposits, receipts, refunds | Planned but not implemented | No model/API/UI found; README states payment collection is not connected | Define payment ledger and allocations before relying on balances/reports. | High |
 | Job/production workflow | Planned but not implemented | No job/production models/routes/components found | Quote-to-job conversion, stages, job cards, schedule, attachments, supplier/installation/delivery. | High |
 | Expenses and job costing | Planned but not implemented | No expense/cost/profit models/routes/components found | Materials/labor/transport allocation and estimated-vs-actual reporting. | High |
-| WhatsApp Business API | Planned but not implemented | Env placeholders only; browser `wa.me` link is present | Consent, Cloud API/provider integration, approved templates, webhook and delivery status. | Medium |
+| WhatsApp (Baileys) | Implemented for connected workspaces | QR-linked Baileys sessions send quote links, inbox replies, supplier RFQ invitations, and proposal summaries; outbound messages are recorded in the inbox. | Improve connection health, retries, and delivery reconciliation while preserving opt-in and explicit send actions. | Medium |
 | CI workflow | Not present | No `.github/workflows` files found | Add PR gates for typecheck/lint/tests/build and controlled deploy artifact promotion. | High |
 | Database migration workflow | Not present | No `api/prisma/migrations`; deployment uses `prisma db push` | Versioned migrations, backup before changes, review and recovery procedure. | Critical |
 | Test suite | Not present | No test/spec files and no `test` script in either package | API unit/integration tests, tenant-isolation tests, quote math, auth and public decision flows. | Critical |

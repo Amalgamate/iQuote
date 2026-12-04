@@ -92,7 +92,7 @@ Use provider adapters behind one interface: `verifyWebhook`, `normalizeInbound`,
 ### Channel rollout
 
 1. **Quote conversations**: import `QuoteMessage` threads into the inbox projection and send through the existing quote-message endpoint.
-2. **WhatsApp**: create durable message rows and threads first; save every inbound message even when the AI assistant is off. Keep the current QR/Baileys path behind a channel adapter while evaluating the official WhatsApp Business Platform path for production. Baileys uses the WhatsApp Web protocol rather than Meta's supported Business Platform API, so do not make it the only long-term inbox transport.
+2. **WhatsApp**: use Baileys exclusively through QR-linked platform and tenant sessions. Save every inbound and outbound message even when the AI assistant is off; require an explicit human send action and honor recorded supplier opt-ins. Do not add WhatsApp Business Platform or Cloud API delivery.
 3. **Marketplace requests**: show RFQ invitations, proposals, disputes, and purchase-order events as contextual work items. Preserve them as typed events; do not pretend they are direct-message conversations.
 4. **Facebook Messenger and Instagram messages/comments**: add provider connections and webhooks only after the Meta app, OAuth permissions, review, and business asset setup are ready.
 5. **Email and web chat**: add after identity resolution, threading, delivery state, and consent are working across the first channels.
@@ -132,7 +132,7 @@ There is no Meta app or social account connection in the current iQuote code. Li
 
 The Ads Insights API returns aggregate performance reporting by ad account, campaign, ad set, or ad. Pair it with iQuote's own UTM/referral capture to connect a click path to a submitted RFQ or quote; do not claim Ads Insights alone identifies which named person converted.
 
-WhatsApp's Business Platform terms and allowed automation are provider-controlled and may change. Keep channel adapters swappable and validate the precise customer-service use before enabling automated AI replies through a Meta-hosted transport.
+Baileys sessions can disconnect or require re-linking. Keep the Baileys service boundary clear, surface connection health and delivery failures, and never send AI-generated replies without an explicit human action.
 
 ## References
 
@@ -140,6 +140,4 @@ WhatsApp's Business Platform terms and allowed automation are provider-controlle
 - [Meta Instagram webhooks and access requirements](https://developers.facebook.com/docs/graph-api/webhooks/getting-started/webhooks-for-instagram)
 - [Meta Ads Insights API](https://developers.facebook.com/docs/marketing-api/insights/)
 - [Meta Insights API access overview](https://developers.facebook.com/docs/insights/overview/)
-- [WhatsApp Business Platform](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview/)
-- [WhatsApp Business Solution Terms](https://www.whatsapp.com/legal/business-solution-terms/)
 - [Baileys project documentation](https://github.com/WhiskeySockets/Baileys)

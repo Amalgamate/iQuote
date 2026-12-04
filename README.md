@@ -43,7 +43,7 @@ Subscription billing uses NCBA M-Pesa STK Push. When a trial or paid period expi
 
 ### WhatsApp onboarding messages
 
-WhatsApp delivery is not implemented yet. For production OTP and onboarding messages, use the official WhatsApp Business Platform (Cloud API) or an approved provider such as Twilio. You need a Meta business portfolio, a WhatsApp Business Account and sender phone number, an access token with the WhatsApp messaging permission, a webhook endpoint/token for delivery and inbound status, and approved message templates for business-initiated messages outside the customer-service window. Keep the platform WhatsApp token in API-side environment/secrets, never in the web app. The app will also need a normalized phone number (including country code) and a fallback policy when a number is missing or WhatsApp delivery fails. Do not send OTP by WhatsApp until consent, template approval, rate limiting, and abuse controls are in place.
+iQuote uses Baileys exclusively for WhatsApp messaging. The platform signup number and each business workspace connect by scanning a QR code; business messages are sent through that workspace's linked WhatsApp session. Keep the production `JWT_SECRET` stable because Baileys session encryption keys are derived from it, require explicit user action before business messages are sent, honor supplier contact opt-ins, rate-limit repeats, and retain message status in the workspace inbox. Do not add WhatsApp Business Platform or Cloud API delivery.
 
 ## Docker
 

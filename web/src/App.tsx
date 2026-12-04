@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import './App.css'
 import { apiRequest, setSessionExpiredHandler, setSubscriptionPaymentRequiredHandler } from './api'
 import MarketingSite from './MarketingSite'
+import MarketingPages from './MarketingPages'
 import QuoteWorkspace from './QuoteWorkspace'
 import SuperadminDashboard from './SuperadminDashboard'
 import PublicQuote from './PublicQuote'
@@ -35,6 +36,7 @@ function App() {
   const publicMatch = pathname.match(/^\/quote\/([^/]+)\/?$/)
   const publicJobMatch = pathname.match(/^\/job-progress\/([^/]+)\/?$/)
   const acceptInviteMatch = pathname === '/accept-invite'
+  const marketingPagePath = (pathname === '/industries' || pathname === '/industries/') || pathname === '/features' || pathname === '/how-it-works' || /^\/industries\/[^/]+\/?$/.test(pathname)
 
   // Public routes that render regardless of auth state
   const bookshopRequestMatch = pathname.match(/^\/suppliers\/([^/]+)\/request\/?$/)
@@ -73,7 +75,7 @@ function App() {
   }, [])
 
   useEffect(() => {
-    if (publicMatch || publicJobMatch || acceptInviteMatch || scopeRequestMatch) {
+    if (publicMatch || publicJobMatch || acceptInviteMatch || scopeRequestMatch || marketingPagePath) {
       setLoading(false)
       return
     }
@@ -141,6 +143,7 @@ function App() {
 
   // Always-public routes — render before auth check
   if (acceptInviteMatch) return <AcceptInvite />
+  if (marketingPagePath) return <MarketingPages pathname={pathname.replace(/\/+$/, '')} />
   if (scopeRequestMatch) return <ScopeRequestForm requestSlug={decodeURIComponent(scopeRequestMatch[1])} />
   if (mpBooklistRequest) return <BooklistEnquiryForm businessId={bookshopRequestMatch ? decodeURIComponent(bookshopRequestMatch[1]) : undefined} />
   if (mpBookshops) return <BookshopLanding />
@@ -157,7 +160,8 @@ function App() {
 
   if (!user) {
     if (mpSource) return <SourcingFlow signedIn={false} />
-    if (pathname === '/' || mpMarketplace) return <MarketplaceHome />
+    if (pathname === '/') return <MarketingSite />
+    if (mpMarketplace) return <MarketplaceHome />
     if (isBusinessPage) return <MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} />
     return <MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} />
   }

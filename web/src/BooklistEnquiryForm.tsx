@@ -1,11 +1,6 @@
 import { useState, useEffect, useRef, type FormEvent, type DragEvent } from 'react'
 import './Marketplace.css'
 
-interface BookshopOption {
-  orgId: string
-  displayName: string
-}
-
 interface EnquiryPayload {
   parentName: string
   phone: string
@@ -35,6 +30,41 @@ interface SupplierSummary {
 const SUPPORTED_TYPES = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp']
 const MAX_ATTACHMENT_BYTES = 6 * 1024 * 1024
 
+const ICON_PATHS: Record<string, string> = {
+  user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/>',
+  pin: '<path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>',
+  list: '<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  bulb: '<path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/>',
+  camera: '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
+  file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
+  book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
+  lock: '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  send: '<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>',
+  paperclip: '<path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+}
+
+function Icon({ path, size = 16 }: { path: keyof typeof ICON_PATHS | string; size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      dangerouslySetInnerHTML={{ __html: ICON_PATHS[path] ?? '' }}
+    />
+  )
+}
+
 function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
@@ -47,18 +77,16 @@ function countListItems(text: string) {
 
 export default function BooklistEnquiryForm({ businessId }: { businessId?: string }) {
   const params = new URLSearchParams(window.location.search)
-  const preselectedShop = businessId ?? params.get('shop') ?? ''
+  const shopFromUrl = businessId ?? params.get('shop') ?? ''
   const descFromUrl = params.get('description') ?? ''
   const source = params.get('utm_source') ?? params.get('source') ?? (businessId ? 'marketplace-profile' : 'bookshop-directory')
 
-  const [bookshops, setBookshops] = useState<BookshopOption[]>([])
-  const [bookshopsLoaded, setBookshopsLoaded] = useState(false)
   const [selectedSupplier, setSelectedSupplier] = useState<SupplierSummary | null>(null)
 
   const [parentName, setParentName] = useState('')
   const [phone, setPhone] = useState('')
   const [location, setLocation] = useState('')
-  const [bookshopOrgId, setBookshopOrgId] = useState(preselectedShop)
+  const bookshopOrgId = shopFromUrl
   const [booklist, setBooklist] = useState(descFromUrl)
   const [attachment, setAttachment] = useState<File | null>(null)
   const [dragging, setDragging] = useState(false)
@@ -66,45 +94,22 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const [referenceNumber, setReferenceNumber] = useState('')
+  const [referenceCopied, setReferenceCopied] = useState(false)
 
   const galleryInputRef = useRef<HTMLInputElement>(null)
   const cameraInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    if (!businessId) return
+    if (!shopFromUrl) return
     let cancelled = false
-    fetch(`/api/public/marketplace/suppliers/${encodeURIComponent(businessId)}`)
+    fetch(`/api/public/marketplace/suppliers/${encodeURIComponent(shopFromUrl)}`)
       .then((r) => r.json())
       .then((data: SupplierSummary) => {
         if (!cancelled) setSelectedSupplier(data)
       })
       .catch(() => { if (!cancelled) setSelectedSupplier(null) })
     return () => { cancelled = true }
-  }, [businessId])
-
-  useEffect(() => {
-    let cancelled = false
-    fetch('/api/public/marketplace/suppliers?category=Bookshop%20%2F%20Stationery&limit=50')
-      .then((r) => r.json())
-      .then((data: { suppliers?: BookshopOption[] }) => {
-        if (!cancelled) {
-          const list = (data.suppliers ?? []).map((s) => ({
-            orgId: s.orgId,
-            displayName: s.displayName,
-          }))
-          setBookshops(list)
-          setBookshopsLoaded(true)
-          if (preselectedShop && !bookshopOrgId) {
-            setBookshopOrgId(preselectedShop)
-          }
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setBookshopsLoaded(true)
-      })
-    return () => { cancelled = true }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [shopFromUrl])
 
   const acceptFile = (file: File | null) => {
     setError('')
@@ -133,7 +138,7 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
     if (!parentName.trim()) { setError('Please add your name.'); return }
     if (!phone.trim()) { setError('Please add a phone number so the bookshop can reply.'); return }
     if (!location.trim()) { setError('Please add your location.'); return }
-    if (!bookshopOrgId) { setError('Please choose a bookshop.'); return }
+    if (!bookshopOrgId) { setError('This link is missing its bookshop. Ask the shop for their booklist link or QR code.'); return }
     if (!booklist.trim() && !attachment) {
       setError('Paste your booklist, or attach a photo or PDF of it.')
       return
@@ -184,7 +189,6 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
   }
 
   if (referenceNumber) {
-    const waText = encodeURIComponent('My booklist request reference is: ' + referenceNumber)
     return (
       <div className="enquiry-page">
         <nav className="mp-nav">
@@ -207,14 +211,9 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
             <strong>{referenceNumber}</strong>
           </div>
           <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>
-            <a
-              className="mp-btn mp-btn-whatsapp"
-              href={'https://wa.me/?text=' + waText}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Share via WhatsApp
-            </a>
+            <button className="mp-btn mp-btn-outline" type="button" onClick={() => { void navigator.clipboard.writeText(referenceNumber).then(() => setReferenceCopied(true)) }}>
+              {referenceCopied ? 'Reference copied' : 'Copy reference'}
+            </button>
             <a className="mp-btn mp-btn-outline" href="/marketplace/bookshops">
               Back to Bookshops
             </a>
@@ -262,15 +261,30 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
 
         {!selectedSupplier && <>
         <h1>Send your booklist</h1>
-        <p>Four quick fields. Paste your list or snap a photo — we'll do the rest.</p>
+        <p>Three quick fields. Paste your list or snap a photo — we'll do the rest.</p>
         </>}
 
+        <div className="enquiry-hero">
+          <span className="enquiry-hero-icon"><Icon path="book" size={22} /></span>
+          <span className="enquiry-hero-copy">
+            <strong>One list, one quote</strong>
+            <span>We price every title and send it straight back to you.</span>
+          </span>
+        </div>
+
         <div className="quick-form-chips">
-          <span className="quick-chip quick-chip-accent">≈ 1 minute</span>
-          <span className="quick-chip">No account needed</span>
+          <span className="quick-chip quick-chip-accent">
+            <Icon path="clock" />
+            ≈ 1 minute
+          </span>
+          <span className="quick-chip">
+            <Icon path="shield" />
+            No account needed
+          </span>
         </div>
 
         <div className="form-field">
+          <span className="form-field-icon field-icon-green" aria-hidden="true"><Icon path="user" /></span>
           <label htmlFor="parentName">Your name <span className="req-mark">*</span></label>
           <input
             id="parentName"
@@ -284,6 +298,7 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
         </div>
 
         <div className="form-field">
+          <span className="form-field-icon field-icon-blue" aria-hidden="true"><Icon path="phone" /></span>
           <label htmlFor="phone">Phone number <span className="req-mark">*</span></label>
           <input
             id="phone"
@@ -299,6 +314,7 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
         </div>
 
         <div className="form-field">
+          <span className="form-field-icon field-icon-amber" aria-hidden="true"><Icon path="pin" /></span>
           <label htmlFor="location">Location <span className="req-mark">*</span></label>
           <input
             id="location"
@@ -311,25 +327,8 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
           />
         </div>
 
-        <div className="form-field">
-          <label htmlFor="bookshopOrgId">Bookshop <span className="req-mark">*</span></label>
-          <select
-            id="bookshopOrgId"
-            required
-            value={bookshopOrgId}
-            onChange={(e) => setBookshopOrgId(e.target.value)}
-            disabled={!bookshopsLoaded || Boolean(preselectedShop)}
-          >
-            <option value="">
-              {bookshopsLoaded ? 'Select a bookshop…' : 'Loading bookshops…'}
-            </option>
-            {bookshops.map((b) => (
-              <option key={b.orgId} value={b.orgId}>{b.displayName}</option>
-            ))}
-          </select>
-        </div>
-
         <div className="form-field booklist-field">
+          <span className="form-field-icon field-icon-purple" aria-hidden="true"><Icon path="list" /></span>
           <div className="field-label-row">
             <label htmlFor="booklist">Your booklist <span className="req-mark">*</span></label>
             <span className="field-aside">{listItemCount > 0 ? `${listItemCount} ${listItemCount === 1 ? 'item' : 'items'}` : 'Paste or type'}</span>
@@ -343,11 +342,13 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
             rows={9}
           />
           <div className="booklist-tip">
-            Tip: copy straight from WhatsApp, Excel or a school list — one item per line.
+            <Icon path="bulb" />
+            <span>Copy straight from WhatsApp, Excel or a school list — one item per line.</span>
           </div>
         </div>
 
         <div className="form-field">
+          <span className="form-field-icon field-icon-teal" aria-hidden="true"><Icon path="paperclip" /></span>
           <div className="field-label-row">
             <label>Photo or PDF <span className="field-optional">optional</span></label>
           </div>
@@ -355,7 +356,7 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
           {attachment ? (
             <div className="attachment-preview">
               <span className="attachment-icon" aria-hidden="true">
-                {attachment.type === 'application/pdf' ? '📄' : '🖼'}
+                <Icon path={attachment.type === 'application/pdf' ? 'file' : 'image'} />
               </span>
               <span className="attachment-copy">
                 <strong>{attachment.name}</strong>
@@ -370,13 +371,13 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
               onDragLeave={() => setDragging(false)}
               onDrop={handleDrop}
             >
-              <button type="button" className="attachment-option" onClick={() => cameraInputRef.current?.click()}>
-                <span className="attachment-option-icon">📷</span>
+              <button type="button" className="attachment-option attachment-camera" onClick={() => cameraInputRef.current?.click()}>
+                <span className="attachment-option-icon"><Icon path="camera" /></span>
                 <strong>Take a photo</strong>
                 <small>Opens your camera</small>
               </button>
               <button type="button" className="attachment-option" onClick={() => galleryInputRef.current?.click()}>
-                <span className="attachment-option-icon">🖼</span>
+                <span className="attachment-option-icon"><Icon path="upload" /></span>
                 <strong>From gallery / PC</strong>
                 <small>JPG, PNG, PDF · 6 MB</small>
               </button>
@@ -406,10 +407,13 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
           className="form-submit-btn"
           disabled={submitting}
         >
-          {submitting ? 'Sending…' : 'Send my booklist →'}
+          {submitting ? 'Sending…' : <>Send my booklist <Icon path="send" /></>}
         </button>
 
-        <p className="form-privacy-note">Only the bookshop you choose can see your list.</p>
+        <p className="form-privacy-note">
+          <Icon path="lock" size={12} />
+          {shopName ? `Only ${shopName} can see your list.` : 'Only the bookshop you send this to can see your list.'}
+        </p>
 
         {error && <div className="form-error">{error}</div>}
       </form>
