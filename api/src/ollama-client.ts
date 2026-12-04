@@ -216,5 +216,80 @@ function salvageJsonFromText(content: unknown): unknown {
       // Try the next candidate.
     }
   }
-  return null
+  // A small model that ignored the tool will often answer with a bulleted
+  // outline instead of JSON. Recover the list items rather than discarding an
+  // answer that plainly contains them.
+  return salvageBulletList(content)
+}
+
+/**
+ * Recover line items from a bulleted prose answer.
+ *
+ * Observed shapes from qwen2.5:1.5b-instruct when it ignores the tool schema:
+ *
+ *   - Line Items:
+ *     - Description: Kenya Primary Atlas
+ *       - Quantity: 1
+ *
+ *   - Product: Kenya Primary Atlas (Reference Books)
+ *   - Product: Kiswahili-English Dictionary (Reference Books)
+ *
+ * The model also renames the key on almost every run ("Description", "Product",
+ * "Item", "Title"), so a fixed key cannot be relied on. Only descriptions are
+ * collected; quantity is left empty unless the prose states a positive number
+ * for the same item, because a wrong quantity is worse than a blank one.
+ * Returns null when nothing list-shaped is present, so callers can still report
+ * a genuine failure.
+ */
+function salvageBulletList(content: string): unknown {
+  const lines = content.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+  // A prose answer often restates the request at the top and then repeats it
+  // under a real "Line Items:" heading. Prefer the explicit section so items
+  // are not collected twice.
+  const startIndex = lines.findIndex((line) => /^(?:[-*•\u2022]\s*)?(?:line\s*items?|items?|products?|requirements?)\s*[:\-]?\s*$/i.test(line))
+  const scoped = startIndex === -1 ? lines : lines.slice(startIndex + 1)
+  const items: Array<{ description: string; quantity: string; unit: string; specification: string }> = []
+  let pending: { description: string; quantity: string } | null = null
+
+  const flush = () => {
+    if (pending && pending.description) {
+      items.push({ description: pending.description, quantity: pending.quantity, unit: 'unit', specification: '' })
+    }
+    pending = null
+  }
+
+  for (const line of scoped) {
+    const body = line.replace(/^[-*•\u2022]\s*/, '').replace(/^\d+[.)]\s*/, '').trim()
+    if (!body) continue
+    // Any "key: value" pair where the key names a thing rather than metadata.
+    const pair = body.match(/^([A-Za-z][A-Za-z ]{1,24})\s*[:\-]\s*(.+)$/)
+    if (!pair) {
+      if (/^[A-Za-z ]{2,30}\s*[:\-]\s*$/.test(body)) flush()
+      continue
+    }
+    const key = pair[1].trim().toLocaleLowerCase()
+    const value = pair[2].trim()
+    if (/^(quantit(?:y|ies)|qty)$/.test(key)) {
+      if (pending && /^\d{1,9}(?:\.\d{1,3})?$/.test(value) && Number(value) > 0) pending.quantity = value
+      continue
+    }
+    if (/^(description|product|item|book|service|good)$/.test(key)) {
+      flush()
+      pending = { description: value, quantity: '' }
+      continue
+    }
+    // Location, category, assumptions, questions, matches, etc. end the item.
+    flush()
+  }
+  flush()
+  if (!items.length) return null
+  // The model sometimes repeats a line; keep the first occurrence of each name.
+  const seen = new Set<string>()
+  const unique = items.filter((item) => {
+    const key = item.description.toLocaleLowerCase()
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  return { lineItems: unique }
 }

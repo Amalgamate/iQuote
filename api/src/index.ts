@@ -5149,6 +5149,24 @@ app.post('/api/public/marketplace/source-preview', publicRateLimit, parseDocumen
       rfqEmailOptIn: true, rfqWhatsAppOptIn: true, contactEmail: true, contactPhone: true,
     },
   })
+  // Suppliers' existing products are what make a sourcing request recognisable:
+  // without them the AI cannot tell that "Kenya Primary Atlas" is something a
+  // verified supplier already sells. One query for all pilot suppliers.
+  const supplierIds = profiles.map((profile) => profile.organisationId)
+  const catalogueRows = supplierIds.length
+    ? await prisma.serviceItem.findMany({
+        where: { organisationId: { in: supplierIds }, active: true, kind: 'PRODUCT' },
+        select: { organisationId: true, name: true, category: true, defaultPrice: true },
+        orderBy: [{ category: 'asc' }, { name: 'asc' }],
+        take: 4000,
+      })
+    : []
+  const catalogueBySupplier = new Map<string, Array<{ name: string; category: string | null; defaultPrice: number | null }>>()
+  for (const row of catalogueRows) {
+    const list = catalogueBySupplier.get(row.organisationId) ?? []
+    list.push({ name: row.name, category: row.category, defaultPrice: row.defaultPrice === null ? null : Number(row.defaultPrice) })
+    catalogueBySupplier.set(row.organisationId, list)
+  }
   const candidates = profiles.map((profile) => ({
     supplierOrgId: profile.organisationId,
     displayName: profile.displayName || 'Verified iQuote supplier',
@@ -5157,6 +5175,7 @@ app.post('/api/public/marketplace/source-preview', publicRateLimit, parseDocumen
     coverageAreas: marketplaceStringArray(profile.coverageAreas),
     emailEnabled: profile.rfqEmailOptIn && Boolean(profile.contactEmail),
     whatsAppEnabled: profile.rfqWhatsAppOptIn && Boolean(profile.contactPhone),
+    catalogue: catalogueBySupplier.get(profile.organisationId) ?? [],
   }))
   try {
     const result = await prepareSourcingRequest(sourceText, candidates)

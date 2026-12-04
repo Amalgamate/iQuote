@@ -48,6 +48,98 @@ describe('callOllamaTool', () => {
     await expect(promise).rejects.toBeInstanceOf(OllamaClientError)
     await expect(promise).rejects.toMatchObject({ code: 'MODEL_NOT_FOUND' })
   })
+
+  it('salvages a bulleted prose answer that never called the tool', async () => {
+    // This is the exact shape qwen2.5:1.5b-instruct returned for a two-book
+    // sourcing request in production. It has no braces, so the JSON salvage
+    // path missed it and the buyer saw "No usable items were found."
+    const prose = [
+      'Prepare a sourcing request for the buyer’s requirements:',
+      '- Category: Books and stationery',
+      '- Description: Kenya Primary Atlas',
+      '- Description: Kiswahili-English Dictionary',
+      '- Location: Kenya',
+      '- Line Items:',
+      '  - Description: Kenya Primary Atlas',
+      '    - Quantity: 1',
+      '  - Description: Kiswahili-English Dictionary',
+      '    - Quantity: 1',
+      '- Title: Kenya Primary Atlas and Kiswahili-English Dictionary',
+    ].join('\n')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      message: { content: prose },
+      prompt_eval_count: 10,
+      eval_count: 40,
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })))
+
+    const response = await callOllamaTool<{ lineItems: Array<{ description: string; quantity: string }> }>({
+      model: 'llama3',
+      messages: [{ role: 'user', content: 'Kenya Primary Atlas, Kiswahili-English Dictionary' }],
+      tools: [{ name: 'prepare_sourcing_request', input_schema: { type: 'object' } }],
+      toolName: 'prepare_sourcing_request',
+    })
+
+    expect(response.result.lineItems.map((item) => item.description))
+      .toEqual(['Kenya Primary Atlas', 'Kiswahili-English Dictionary'])
+    expect(response.result.lineItems.map((item) => item.quantity)).toEqual(['1', '1'])
+  })
+
+  it('salvages prose that renames the key to Product', async () => {
+    // Verbatim from production: the same prompt that called the tool on one run
+    // answered in prose on the next. A fixed "Description:" key would miss this.
+    const prose = [
+      "Prepare a sourcing request for the buyer's requirements:",
+      '- Product: Kenya Primary Atlas (Reference Books)',
+      '- Product: Kiswahili-English Dictionary (Reference Books)',
+      '- Location: Isiolo',
+      '- Category: Boks and Stationery',
+      '- Assumption: Quantity is 1',
+      '- Questions: None',
+      '- Matches: Helelo bookshop enterprise',
+    ].join('\n')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      message: { content: prose },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })))
+
+    const response = await callOllamaTool<{ lineItems: Array<{ description: string }> }>({
+      model: 'llama3',
+      messages: [{ role: 'user', content: 'Kenya Primary Atlas, Kiswahili-English Dictionary' }],
+      tools: [{ name: 'prepare_sourcing_request', input_schema: { type: 'object' } }],
+      toolName: 'prepare_sourcing_request',
+    })
+
+    expect(response.result.lineItems.map((item) => item.description)).toEqual([
+      'Kenya Primary Atlas (Reference Books)',
+      'Kiswahili-English Dictionary (Reference Books)',
+    ])
+  })
+
+  it('never trusts a non-numeric quantity from prose', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      message: { content: '- Description: Cement\n  - Quantity: a few bags' },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })))
+
+    const response = await callOllamaTool<{ lineItems: Array<{ description: string; quantity: string }> }>({
+      model: 'llama3',
+      messages: [{ role: 'user', content: 'cement' }],
+      tools: [{ name: 'prepare_sourcing_request', input_schema: { type: 'object' } }],
+      toolName: 'prepare_sourcing_request',
+    })
+
+    expect(response.result.lineItems[0]).toMatchObject({ description: 'Cement', quantity: '' })
+  })
+
+  it('still fails when the prose contains no list at all', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      message: { content: 'I am not sure what you need. Could you clarify?' },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })))
+    await expect(callOllamaTool({
+      model: 'llama3',
+      messages: [{ role: 'user', content: 'hello' }],
+      tools: [{ name: 'prepare_sourcing_request', input_schema: { type: 'object' } }],
+      toolName: 'prepare_sourcing_request',
+    })).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+  })
 })
 
 describe('mergeToolCalls', () => {

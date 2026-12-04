@@ -7,8 +7,13 @@ import { prepareSourcingRequest, type SourcingCandidate } from '../src/marketpla
 
 const mocked = vi.mocked(callOllamaTool)
 
-function supplier(id: string, categories: string[], coverageAreas: string[] = ['Nairobi']): SourcingCandidate {
-  return { supplierOrgId: id, displayName: `Supplier ${id}`, description: null, serviceCategories: categories, coverageAreas, emailEnabled: true, whatsAppEnabled: false }
+function supplier(
+  id: string,
+  categories: string[],
+  coverageAreas: string[] = ['Nairobi'],
+  catalogue: Array<{ name: string; category: string | null; defaultPrice?: number | null }> = [],
+): SourcingCandidate {
+  return { supplierOrgId: id, displayName: `Supplier ${id}`, description: null, serviceCategories: categories, coverageAreas, emailEnabled: true, whatsAppEnabled: false, catalogue }
 }
 
 const candidates = [
@@ -23,85 +28,181 @@ function aiReturns(result: unknown) {
   mocked.mockResolvedValueOnce({ result, tokensUsed: 42 } as never)
 }
 
+function aiFails() {
+  mocked.mockRejectedValueOnce(new Error('The AI could not structure this request as quote lines.'))
+}
+
 beforeEach(() => mocked.mockReset())
 
-describe('prepareSourcingRequest works for non-book sectors', () => {
+describe('line items are extracted in code, not by the model', () => {
   const scenarios = [
-    { name: 'construction BOQ', text: '200 bags cement 50kg, 5 tonnes y12 steel, delivered to Kiambu', category: 'Construction & Building Materials', location: 'Kiambu', supplier: 's-build', line: 'Portland cement 50kg', qty: 200 },
-    { name: 'clinic supplies', text: '20 boxes examination gloves, 10 BP monitors', category: 'Medical & Clinic Supplies', location: 'Kisumu', supplier: 's-med', line: 'Examination gloves', qty: 20 },
-    { name: 'catering', text: 'Lunch for 150 delegates on 12 March', category: 'Catering & Events', location: 'Mombasa', supplier: 's-cater', line: 'Delegate lunch', qty: 150 },
-    { name: 'printing', text: '500 branded T-shirts and 2 roll-up banners', category: 'Printing & Branding', location: 'Nairobi', supplier: 's-print', line: 'Branded T-shirts', qty: 500 },
-    { name: 'office fit-out', text: '30 ergonomic chairs and 15 desks', category: 'Office Furniture & Equipment', location: 'Nairobi', supplier: 's-office', line: 'Ergonomic office chairs', qty: 30 },
+    { name: 'construction BOQ', text: '200 bags cement 50kg\n5 tonnes y12 steel', category: 'Construction & Building Materials', location: 'Kiambu', supplier: 's-build', firstLine: 'cement 50kg', firstQty: '200' },
+    { name: 'clinic supplies', text: '20 boxes examination gloves\n10 BP monitors', category: 'Medical & Clinic Supplies', location: 'Kisumu', supplier: 's-med', firstLine: 'examination gloves', firstQty: '20' },
+    { name: 'catering', text: 'Lunch for 150 delegates on 12 March', category: 'Catering & Events', location: 'Mombasa', supplier: 's-cater', firstLine: 'Lunch for 150 delegates on 12 March', firstQty: '' },
+    { name: 'printing', text: '500 branded T-shirts\n2 roll-up banners', category: 'Printing & Branding', location: 'Nairobi', supplier: 's-print', firstLine: 'branded T-shirts', firstQty: '500' },
+    { name: 'office fit-out', text: '30 ergonomic chairs\n15 desks', category: 'Office Furniture & Equipment', location: 'Nairobi', supplier: 's-office', firstLine: 'ergonomic chairs', firstQty: '30' },
   ]
 
   for (const s of scenarios) {
     it(`handles ${s.name}`, async () => {
       aiReturns({
         title: s.name, description: s.text, category: s.category, location: s.location,
-        lineItems: [{ description: s.line, quantity: s.qty, unit: 'unit', specification: '' }],
-        questions: [], assumptions: [],
+        lineItems: [], questions: [], assumptions: [],
         matches: [{ supplierOrgId: s.supplier, reason: 'Lists this category.' }],
       })
       const out = await prepareSourcingRequest(s.text, candidates)
       expect(out.request.category).toBe(s.category)
-      expect(out.request.lineItems[0]).toMatchObject({ description: s.line, quantity: String(s.qty) })
+      expect(out.request.lineItems[0]).toMatchObject({ description: s.firstLine, quantity: s.firstQty })
       expect(out.suppliers.map((x) => x.supplierOrgId)).toEqual([s.supplier])
       expect(out.tokensUsed).toBe(42)
     })
   }
 
+  it('returns every book in a pasted list', async () => {
+    aiReturns({ title: '', description: '', category: '', location: '', lineItems: [], questions: [], assumptions: [], matches: [] })
+    const out = await prepareSourcingRequest('Kenya Primary Atlas\nKiswahili-English Dictionary', candidates)
+    expect(out.request.lineItems.map((line) => line.description))
+      .toEqual(['Kenya Primary Atlas', 'Kiswahili-English Dictionary'])
+  })
+
   it('sends the candidate categories, not a fixed book list, to the model', async () => {
-    aiReturns({ title: 't', description: '', category: '', location: '', lineItems: [{ description: 'x' }], questions: [], assumptions: [], matches: [] })
-    await prepareSourcingRequest('anything', candidates)
+    aiReturns({ title: 't', description: '', category: '', location: '', lineItems: [], questions: [], assumptions: [], matches: [] })
+    await prepareSourcingRequest('anything at all', candidates)
     const prompt = JSON.stringify(mocked.mock.calls[0][0])
     expect(prompt).toContain('Construction & Building Materials')
     expect(prompt).not.toMatch(/textbook|bookshop/i)
   })
 })
 
+describe('the model cannot break the request', () => {
+  it('still returns line items when the AI call fails', async () => {
+    aiFails()
+    const out = await prepareSourcingRequest('Kenya Primary Atlas\nKiswahili-English Dictionary', candidates)
+    expect(out.request.lineItems).toHaveLength(2)
+    expect(out.tokensUsed).toBeNull()
+  })
+
+  it('ignores line items the model tries to add or change', async () => {
+    aiReturns({
+      title: 'Books', description: '', category: '', location: '',
+      lineItems: [{ description: 'Something the buyer never asked for', quantity: 99 }],
+      questions: [], assumptions: [], matches: [],
+    })
+    const out = await prepareSourcingRequest('Kenya Primary Atlas', candidates)
+    expect(out.request.lineItems.map((line) => line.description)).toEqual(['Kenya Primary Atlas'])
+  })
+
+  it('falls back to the first items for a title when the model gives none', async () => {
+    aiFails()
+    const out = await prepareSourcingRequest('Kenya Primary Atlas\nKiswahili-English Dictionary', candidates)
+    expect(out.request.title).toBe('Kenya Primary Atlas, Kiswahili-English Dictionary')
+  })
+
+  it('throws only when the buyer text has no item at all', async () => {
+    aiReturns({ title: '', description: '', category: '', location: '', lineItems: [], questions: [], assumptions: [], matches: [] })
+    await expect(prepareSourcingRequest('hello there', candidates)).rejects.toThrow('No usable items were found')
+  })
+})
+
 describe('prepareSourcingRequest safety filters', () => {
-  const base = { title: 'T', description: '', location: '', lineItems: [{ description: 'Item', quantity: 1 }], questions: [], assumptions: [] }
+  const base = { title: 'T', description: '', location: '', lineItems: [], questions: [], assumptions: [] }
 
   it('drops a category that is not one of the supplier labels', async () => {
     aiReturns({ ...base, category: 'Building', matches: [{ supplierOrgId: 's-build', reason: 'ok' }] })
-    const out = await prepareSourcingRequest('x', candidates)
+    const out = await prepareSourcingRequest('cement', candidates)
     expect(out.request.category).toBe('')
     expect(out.suppliers).toEqual([])
   })
 
   it('ignores invented supplier ids', async () => {
     aiReturns({ ...base, category: 'Printing & Branding', matches: [{ supplierOrgId: 'ghost', reason: 'made up' }] })
-    expect((await prepareSourcingRequest('x', candidates)).suppliers).toEqual([])
+    expect((await prepareSourcingRequest('banners', candidates)).suppliers).toEqual([])
   })
 
   it('does not match a supplier from another category', async () => {
     aiReturns({ ...base, category: 'Printing & Branding', matches: [{ supplierOrgId: 's-med', reason: 'wrong sector' }] })
-    expect((await prepareSourcingRequest('x', candidates)).suppliers).toEqual([])
+    expect((await prepareSourcingRequest('banners', candidates)).suppliers).toEqual([])
   })
 
   it('does not match a supplier outside the requested location', async () => {
     aiReturns({ ...base, category: 'Catering & Events', location: 'Nairobi', matches: [{ supplierOrgId: 's-cater', reason: 'far away' }] })
-    expect((await prepareSourcingRequest('x', candidates)).suppliers).toEqual([])
+    expect((await prepareSourcingRequest('lunch', candidates)).suppliers).toEqual([])
   })
 
   it('accepts nationwide suppliers for any location', async () => {
     aiReturns({ ...base, category: 'Medical & Clinic Supplies', location: 'Eldoret', matches: [{ supplierOrgId: 's-med', reason: 'covers Kenya' }] })
-    expect((await prepareSourcingRequest('x', candidates)).suppliers).toHaveLength(1)
+    expect((await prepareSourcingRequest('gloves', candidates)).suppliers).toHaveLength(1)
+  })
+})
+
+describe('hand-typed supplier category labels', () => {
+  const base = { title: 'T', description: '', location: '', lineItems: [], questions: [], assumptions: [] }
+
+  it('matches a misspelled supplier label against the clean one', async () => {
+    // Helelo bookshop stores "Boks and Stationery" for "Books and Stationery".
+    const bookshop = [supplier('s-book', ['Boks and Stationery'], ['Isiolo'])]
+    aiReturns({ ...base, category: 'Books and Stationery', location: 'Isiolo', matches: [{ supplierOrgId: 's-book', reason: 'sells reference books' }] })
+    const out = await prepareSourcingRequest('Kenya Primary Atlas', bookshop)
+    expect(out.request.category).toBe('Boks and Stationery')
+    expect(out.suppliers.map((x) => x.supplierOrgId)).toEqual(['s-book'])
   })
 
-  it('blanks unusable quantities and never invents one', async () => {
-    aiReturns({ ...base, category: '', lineItems: [{ description: 'Paint', quantity: 'a few' }, { description: 'Brushes', quantity: -3 }], matches: [] })
-    const out = await prepareSourcingRequest('x', candidates)
-    expect(out.request.lineItems.map((l) => l.quantity)).toEqual(['', ''])
+  it('matches when only casing and the ampersand differ', async () => {
+    const shop = [supplier('s-print', ['print'], ['kenya'])]
+    aiReturns({ ...base, category: 'Print & Branding', location: 'Nairobi', matches: [{ supplierOrgId: 's-print', reason: 'prints' }] })
+    const out = await prepareSourcingRequest('banners', shop)
+    expect(out.suppliers.map((x) => x.supplierOrgId)).toEqual(['s-print'])
   })
 
-  it('throws when no line items are found', async () => {
-    aiReturns({ ...base, category: '', lineItems: [], matches: [] })
-    await expect(prepareSourcingRequest('hello', candidates)).rejects.toThrow('No usable items were found')
+  it('keeps no category and no suppliers when the label matches nothing', async () => {
+    aiReturns({ ...base, category: 'Aerospace Tooling', matches: [{ supplierOrgId: 's-build', reason: 'made up' }] })
+    const out = await prepareSourcingRequest('cement', candidates)
+    expect(out.request.category).toBe('')
+    expect(out.suppliers).toEqual([])
+  })
+})
+
+describe('catalogue matching', () => {
+  const bookshop = [supplier('s-book', ['Reference Books'], ['Isiolo'], [
+    { name: 'Kenya Primary Atlas', category: 'Reference Books', defaultPrice: 720 },
+    { name: 'Kiswahili-English Dictionary', category: 'Reference Books', defaultPrice: 580 },
+    { name: 'Concise Thesaurus', category: 'Reference Books', defaultPrice: 500 },
+  ])]
+
+  it('links a requested item to the catalogue product and its price', async () => {
+    aiFails()
+    const out = await prepareSourcingRequest('Kenya Primary Atlas\nKiswahili-English Dictionary', bookshop)
+    expect(out.request.lineItems[0].catalogueItem).toMatchObject({
+      supplierOrgId: 's-book', name: 'Kenya Primary Atlas', price: 720,
+    })
+    expect(out.request.lineItems[1].catalogueItem).toMatchObject({ name: 'Kiswahili-English Dictionary', price: 580 })
   })
 
-  it('throws on a non-object response', async () => {
-    aiReturns(null)
-    await expect(prepareSourcingRequest('x', candidates)).rejects.toThrow('invalid sourcing request')
+  it('suggests the supplier even when the model suggested nobody', async () => {
+    aiFails()
+    const out = await prepareSourcingRequest('Kenya Primary Atlas', bookshop)
+    expect(out.suppliers.map((x) => x.supplierOrgId)).toEqual(['s-book'])
+    expect(out.suppliers[0].reason).toMatch(/already lists Kenya Primary Atlas/i)
+  })
+
+  it('does not link an item the catalogue does not stock', async () => {
+    aiFails()
+    const out = await prepareSourcingRequest('Kenya Primary Atlas\nLonghorn Biology Form 4', bookshop)
+    expect(out.request.lineItems[0].catalogueItem?.name).toBe('Kenya Primary Atlas')
+    expect(out.request.lineItems[1].catalogueItem).toBeNull()
+  })
+
+  it('does not match on a single weak word', async () => {
+    aiFails()
+    const out = await prepareSourcingRequest('Atlas', bookshop)
+    // "Atlas" alone is too weak to claim the Kenya Primary Atlas.
+    expect(out.request.lineItems[0].catalogueItem).toBeNull()
+  })
+
+  it('includes the products a supplier already stocks in the prompt', async () => {
+    aiReturns({ title: 't', description: '', category: '', location: '', lineItems: [], questions: [], assumptions: [], matches: [] })
+    await prepareSourcingRequest('Kenya Primary Atlas', bookshop)
+    const prompt = JSON.stringify(mocked.mock.calls[0][0])
+    expect(prompt).toContain('Kenya Primary Atlas (Reference Books)')
   })
 })
