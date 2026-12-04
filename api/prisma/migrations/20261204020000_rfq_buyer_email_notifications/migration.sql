@@ -1,0 +1,1 @@
+ALTER TABLE "RFQ" ADD COLUMN "buyerEmailNotifications" BOOLEAN NOT NULL DEFAULT false;

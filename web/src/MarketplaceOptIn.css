@@ -1,0 +1,5 @@
+.marketplace-rfq-consent { display: grid; gap: 10px; margin: 14px 0; padding: 14px; border: 1px solid #dce8df; border-radius: 10px; background: #f8fbf9; }
+.marketplace-rfq-consent legend { padding: 0 5px; color: #234e39; font-size: 12px; font-weight: 700; }
+.marketplace-rfq-consent p, .marketplace-rfq-consent small { margin: 0; color: #687b70; font-size: 11px; line-height: 1.5; }
+.marketplace-rfq-consent label { display: flex; align-items: center; gap: 8px; color: #304b3b; font-size: 12px; }
+.marketplace-rfq-consent input { accent-color: #16734e; }
