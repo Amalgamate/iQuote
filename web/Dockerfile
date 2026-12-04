@@ -51,10 +51,20 @@ RUN printf '%s\n' \
     '        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;' \
     '        proxy_set_header X-Forwarded-Proto $scheme;' \
     '        proxy_read_timeout 60s;' \
-    '        # Server-sent events (live notifications). Nginx buffers proxied' \
-    '        # responses by default, which would hold events back until the' \
-    '        # buffer filled, so buffering is turned off for this route and the' \
-    '        # read timeout is raised past the server heartbeat interval.' \
+    '    }' \
+    '' \
+    '    # Live notification stream (server-sent events).' \
+    '    # Nginx buffers proxied responses by default, which would hold events' \
+    '    # back until the buffer filled, so buffering is off for this route and' \
+    '    # the read timeout is raised past the 25s server heartbeat.' \
+    '    location = /api/notifications/stream {' \
+    '        proxy_pass http://api:4000/api/notifications/stream;' \
+    '        proxy_http_version 1.1;' \
+    '        proxy_set_header Host $host;' \
+    '        proxy_set_header X-Real-IP $remote_addr;' \
+    '        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;' \
+    '        proxy_set_header X-Forwarded-Proto $scheme;' \
+    '        proxy_set_header Connection "";' \
     '        proxy_buffering off;' \
     '        proxy_cache off;' \
     '        proxy_read_timeout 3600s;' \
