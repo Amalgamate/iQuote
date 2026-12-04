@@ -100,6 +100,43 @@ function normaliseCategory(value: string) {
   return value.toLocaleLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, ' ').trim()
 }
 
+function countWords(value: string) {
+  return normaliseCategory(value).split(' ').filter(Boolean).length
+}
+
+/** Common words that carry no meaning about what is being bought. */
+const GENERIC_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'book', 'books', 'item', 'items', 'supply', 'supplies',
+  'material', 'materials', 'service', 'services', 'equipment', 'good', 'goods',
+])
+
+/**
+ * Pick the supplier label that best describes the requested items.
+ *
+ * A label wins on how many of its meaningful words appear in the item names, so
+ * a request for two books prefers "Books and Stationery" over "print". Ties are
+ * broken by label length, which favours the more descriptive category.
+ */
+function bestLabelForItems(lineItems: Array<{ description: string }>, available: string[]): string | null {
+  const itemWords = new Set(
+    lineItems.flatMap((line) => line.description.toLocaleLowerCase().match(/[a-z0-9]{3,}/g) ?? []),
+  )
+  if (!itemWords.size) return null
+  let best: { label: string; score: number } | null = null
+  for (const label of available) {
+    const words = normaliseCategory(label).split(' ')
+      .filter((word) => word.length > 2 && !GENERIC_WORDS.has(word))
+    if (!words.length) continue
+    const hits = words.filter((word) => itemWords.has(word) || [...itemWords].some((item) => editDistance(item, word) <= 1)).length
+    if (!hits) continue
+    const score = hits / words.length
+    if (!best || score > best.score || (score === best.score && label.length > best.label.length)) {
+      best = { label, score }
+    }
+  }
+  return best ? best.label : null
+}
+
 /** Levenshtein distance, capped for short category labels. */
 function editDistance(a: string, b: string) {
   if (Math.abs(a.length - b.length) > 4) return Number.MAX_SAFE_INTEGER
@@ -151,10 +188,17 @@ function pickTitle(modelTitle: string, lineItems: Array<{ description: string }>
  * silently become "Construction & Building Materials", which would put the buyer
  * in front of a category they never asked for. Returns '' when nothing is close.
  */
-function resolveCategory(chosen: string, available: string[]): string {
+function resolveCategory(chosen: string, available: string[], lineItems: Array<{ description: string }> = []): string {
   if (!chosen) return ''
   const exact = available.find((label) => label === chosen)
-  if (exact) return exact
+  if (exact) {
+    // An exact match on a one-word generic label ("print", "design") can be a
+    // supplier's shorthand rather than the right category for what was asked
+    // for. When the requested items clearly point at a different label, use it.
+    if (countWords(exact) > 1) return exact
+    const better = bestLabelForItems(lineItems, available)
+    return better && better !== exact ? better : exact
+  }
   const normalisedChosen = normaliseCategory(chosen)
   const chosenWords = normalisedChosen.split(' ').filter((word) => word.length > 2)
   const scored = available.map((label) => {
@@ -244,7 +288,7 @@ export async function prepareSourcingRequest(text: string, candidates: SourcingC
   // not byte-identical to any stored one ("Boks and Stationery"). Resolve it to a
   // real label so a hand-typed typo does not silently cost the buyer every
   // supplier, while still refusing a label that genuinely matches nothing.
-  const resolvedCategory = resolveCategory(category, categories)
+  const resolvedCategory = resolveCategory(category, categories, extracted)
   const matches = Array.isArray(raw.matches) ? raw.matches.flatMap((item) => {
     if (!item || typeof item !== 'object') return []
     const match = item as Record<string, unknown>
