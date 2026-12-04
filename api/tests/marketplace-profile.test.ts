@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { describe, beforeAll, afterAll, it, expect } from 'vitest'
 import request from 'supertest'
 import { app, prisma } from '../src/index.js'
+import { publicScopeCatalogue } from '../src/scope-marketing.js'
 
 const TEST_DB = Boolean(process.env.DATABASE_URL)
 
@@ -62,10 +63,21 @@ describe('Marketplace profile registration', { skip: !TEST_DB && 'No DATABASE_UR
     return { userId: user.id, organisationId: organisation.id, cookie: await createSessionCookie(user.id) }
   }
 
+  // Supplier categories are validated against the active industry packs, so the
+  // fixture takes real pack names from the database instead of invented slugs.
+  let supplierCategoryNames: string[] = []
+
   beforeAll(async () => {
     buyer = await createTenant('Buyer')
     supplier = await createTenant('Supplier')
     otherTenant = await createTenant('Other')
+
+    const packs = await prisma.industryPack.findMany({ where: { active: true }, orderBy: { sortOrder: 'asc' }, select: { slug: true, name: true } })
+    supplierCategoryNames = publicScopeCatalogue(packs)
+      .filter((scope) => scope.audience === 'supplier')
+      .map((scope) => scope.name)
+      .slice(0, 2)
+    if (supplierCategoryNames.length < 2) throw new Error('This database has fewer than two active supplier industry packs.')
 
     const admin = await prisma.user.create({
       data: {
@@ -100,7 +112,7 @@ describe('Marketplace profile registration', { skip: !TEST_DB && 'No DATABASE_UR
     role,
     displayName: `TEST-${role} Marketplace`,
     description: 'Marketplace profile integration test',
-    serviceCategories: ['printing', 'branding'],
+    serviceCategories: supplierCategoryNames,
     coverageAreas: ['Nairobi'],
     contactEmail: 'marketplace@example.test',
     contactPhone: '+254700000000',

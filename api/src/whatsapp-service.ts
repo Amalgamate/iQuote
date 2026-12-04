@@ -22,6 +22,7 @@ type Session = { creds: any; keys: Record<string, Record<string, any>> }
 type AssistantHistoryMessage = { role: 'user' | 'assistant'; content: string }
 type AssistantMessage = { id: string; phone: string; displayName: string | null; text: string; attachment?: { buffer: Buffer; mimeType: string; filename: string } }
 type IncomingAssistant = (organisationId: string, message: AssistantMessage, history: AssistantHistoryMessage[]) => Promise<string | { reply: string; historyContent?: string } | null>
+type IncomingMessage = (organisationId: string, message: { id: string; phone: string; displayName: string | null; text: string }) => void
 
 const sockets = new Map<string, ReturnType<typeof makeWASocket>>()
 /** Live connection state per shop, kept in memory so the UI never depends on a DB write landing. */
@@ -53,7 +54,7 @@ export function phoneFromJid(jid: string | null | undefined) {
   return user || null
 }
 
-export function createWhatsAppService(db: Db, cipher: Cipher, onIncomingAssistant?: IncomingAssistant) {
+export function createWhatsAppService(db: Db, cipher: Cipher, onIncomingAssistant?: IncomingAssistant, onIncomingMessage?: IncomingMessage) {
   /**
    * Record the live link state, then mirror it to the database.
    *
@@ -170,6 +171,9 @@ export function createWhatsAppService(db: Db, cipher: Cipher, onIncomingAssistan
             update: { contactId: contact.id, ...(previousMessage ? {} : { unreadCount: { increment: 1 } }), lastMessageAt: new Date() },
           })
           if (!previousMessage) await db.inboxMessage.create({ data: { conversationId: conversation.id, externalId, direction: 'INBOUND', authorName: incoming.pushName || phone, content: text, deliveryStatus: 'RECEIVED' } }).catch(() => undefined)
+          // Tell the workspace a customer message just arrived, so the bell,
+          // the toast and the chime can react without waiting for a poll.
+          if (!previousMessage) onIncomingMessage?.(organisationId, { id: externalId, phone, displayName: incoming.pushName ?? null, text })
           await db.whatsAppAssistantThread.upsert({
             where: { organisationId_phone: { organisationId, phone } },
             create: { organisationId, phone, messages: [{ role: 'user', content: text }] },

@@ -26,7 +26,20 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
     credentials: 'include',
   })
 
-  const data = await response.json().catch(() => ({}))
+  // A proxy or gateway failure returns HTML, not JSON. Parsing it silently
+  // produced the useless "Something went wrong." with no way to tell what had
+  // actually happened, so keep the raw text for a useful message.
+  const rawText = await response.text().catch(() => '')
+  let data: Record<string, unknown> = {}
+  let parsed = false
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText) as Record<string, unknown>
+      parsed = true
+    } catch {
+      parsed = false
+    }
+  }
 
   if (!response.ok) {
     // On 401 from non-public endpoints, trigger session expiry handler
@@ -36,12 +49,27 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
     if (response.status === 402 && data?.code === 'SUBSCRIPTION_PAYMENT_REQUIRED' && onSubscriptionPaymentRequired) {
       onSubscriptionPaymentRequired()
     }
-    const apiErr = new Error(data?.message ?? 'Something went wrong.');
-    (apiErr as Error & { code?: string }).code = data?.code;
+    const message = parsed && typeof data.message === 'string' ? data.message : undefined
+    const apiErr = new Error(message ?? defaultErrorMessage(response.status, parsed));
+    (apiErr as Error & { code?: string }).code = typeof data?.code === 'string' ? data.code : undefined;
     throw apiErr
   }
 
+  if (!parsed) throw new Error('The server returned an unreadable response. Please try again.')
   return data as T
+}
+
+/** A message that tells the user what kind of failure happened, not just that one did. */
+function defaultErrorMessage(status: number, parsed: boolean): string {
+  if (status === 401) return 'Your session has expired. Please sign in again.'
+  if (status === 403) return 'Your plan does not include this feature.'
+  if (status === 404) return 'That item could not be found.'
+  if (status === 409) return 'That action conflicts with the current state. Refresh and try again.'
+  if (status === 413) return 'That file is too large to upload.'
+  if (status === 429) return 'Too many requests. Please wait a moment and try again.'
+  if (status >= 500) return 'The server had a problem handling that request. Please try again shortly.'
+  if (!parsed) return 'The server did not respond properly. Check your connection and try again.'
+  return 'Something went wrong. Please try again.'
 }
 
 export async function downloadAuthenticatedFile(path: string, filename: string) {

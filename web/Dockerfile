@@ -51,6 +51,15 @@ RUN printf '%s\n' \
     '        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;' \
     '        proxy_set_header X-Forwarded-Proto $scheme;' \
     '        proxy_read_timeout 60s;' \
+    '        # Server-sent events (live notifications). Nginx buffers proxied' \
+    '        # responses by default, which would hold events back until the' \
+    '        # buffer filled, so buffering is turned off for this route and the' \
+    '        # read timeout is raised past the server heartbeat interval.' \
+    '        proxy_buffering off;' \
+    '        proxy_cache off;' \
+    '        proxy_read_timeout 3600s;' \
+    '        proxy_send_timeout 3600s;' \
+    '        chunked_transfer_encoding off;' \
     '    }' \
     '' \
     '    # API liveness probe (deploy scripts and uptime checks hit /health).' \

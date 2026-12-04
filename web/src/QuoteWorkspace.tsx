@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { apiRequest, formatMoney, assetUrl } from './api'
 import LogoUpload from './LogoUpload'
 import PublicQuote from './PublicQuote'
@@ -6,6 +6,8 @@ import QuoteDocument, { type QuoteDocumentData, type QuoteLine } from './QuoteDo
 import { QuotePdfDownloadLink } from './QuotePdf'
 import QuoteChatter from './QuoteChatter'
 import NotificationCenter from './NotificationCenter'
+import NotificationToasts, { toastFromMessage, toastFromNotification, type Toast } from './NotificationToasts'
+import type { LiveMessage } from './useLiveNotifications'
 import ProductUpdates from './ProductUpdates'
 import PwaControls from './PwaControls'
 import DocumentDesignSettings from './DocumentDesignSettings'
@@ -527,6 +529,8 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const [businessForm, setBusinessForm] = useState(emptyBusiness)
   const [industryTypes, setIndustryTypes] = useState<IndustryTypeOption[]>([])
   const [staffMenuOpen, setStaffMenuOpen] = useState(false)
+  const [salesMenuOpen, setSalesMenuOpen] = useState(true)
+  const [financeMenuOpen, setFinanceMenuOpen] = useState(true)
   // The request the user wants to open in the Inbox. Set when they click a
   // request in the Booklist/Scope requests list.
   const [inboxEnquiryId, setInboxEnquiryId] = useState<string | null>(null)
@@ -596,6 +600,12 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const [bookshopNewCount, setBookshopNewCount] = useState(0)
   const [scopeEnquiryCount, setScopeEnquiryCount] = useState(0)
   const [scopeNewCount, setScopeNewCount] = useState(0)
+  // Unread messages across every inbox channel. This is what the sidebar
+  // badge shows, so it always agrees with the Inbox header.
+  const [inboxUnreadCount, setInboxUnreadCount] = useState(0)
+  // Live events raise a popup and a chime; the inbox badge is driven by the
+  // same stream so a new message is visible immediately.
+  const [liveToasts, setLiveToasts] = useState<Toast[]>([])
   const [sendCc, setSendCc] = useState('')
   const [sendCustomMessage, setSendCustomMessage] = useState('')
   const [syncCustomerEmail, setSyncCustomerEmail] = useState(false)
@@ -855,6 +865,39 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     const timer = window.setInterval(() => { if (document.visibilityState === 'visible') loadEnquiryCounts() }, 60000)
     return () => { cancelled = true; window.clearInterval(timer) }
   }, [isBookshop, page])
+
+  // Live inbox events. A message arriving raises a popup and a chime, and
+  // refreshes the request counts so the sidebar badge stays honest.
+  const pushLiveToast = useCallback((toast: Toast) => {
+    setLiveToasts((current) => [toast, ...current.filter((entry) => entry.id !== toast.id)].slice(0, 4))
+  }, [])
+
+  // The badge counts unread messages, the same number the Inbox header shows.
+  useEffect(() => {
+    let cancelled = false
+    const loadUnread = () => {
+      apiRequest<{ unreadCount: number }>('/api/inbox/unread-count')
+        .then((response) => { if (!cancelled) setInboxUnreadCount(response.unreadCount) })
+        .catch(() => undefined)
+    }
+    loadUnread()
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') loadUnread() }, 30000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [])
+
+  const onLiveMessage = useCallback((message: LiveMessage) => {
+    pushLiveToast(toastFromMessage(message))
+    // The counts are re-read so a new request shows up in the badge.
+    void apiRequest<{ enquiries: ScopeEnquiry[] }>(`/api/scope-enquiries?scope=${encodeURIComponent(currentScope.slug)}`)
+      .then((response) => {
+        setScopeEnquiryCount(response.enquiries.filter((item) => item.status !== 'CLOSED').length)
+        setScopeNewCount(response.enquiries.filter((item) => item.status === 'NEW').length)
+      })
+      .catch(() => undefined)
+    void apiRequest<{ unreadCount: number }>('/api/inbox/unread-count')
+      .then((response) => setInboxUnreadCount(response.unreadCount))
+      .catch(() => undefined)
+  }, [currentScope.slug, pushLiveToast])
 
   const updateEditor = (patch: Partial<QuoteDraft>) => {
     setEditor((current) => current ? { ...current, ...patch } : current)
@@ -1722,6 +1765,8 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
   const changePage = (next: Page) => {
     if (page === 'settings' && next !== 'settings' && documentDesignDirty && !window.confirm('You have unsaved document design changes. Leave this page and discard them?')) return
+    if (['quotes', 'invoices', 'receipts', 'delivery-notes'].includes(next)) setSalesMenuOpen(true)
+    if (['profit-loss', 'chart-of-accounts', 'expenses'].includes(next)) setFinanceMenuOpen(true)
     setError('')
     if (next === 'team') setStaffMenuOpen(true)
     setPage(next)
@@ -1760,7 +1805,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'booklist-requests' ? 'Booklist requests' : page === 'scope-requests' ? `${currentScope.label} requests` : page === 'contacts' || page === 'inbox' ? 'Operations Desk' : page === 'services' || page === 'price-lists' ? 'Catalogue & pricing' : page === 'jobs' ? 'Projects' : page === 'invoices' ? 'Invoices' : page === 'delivery-notes' ? 'Delivery notes' : page === 'receipts' ? 'Receipts' : page === 'profit-loss' ? 'Profit & loss' : page === 'expenses' ? 'Expenses' : page === 'chart-of-accounts' ? 'Chart of accounts' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'marketplace' ? 'Marketplace' : page === 'procurement' ? 'Procurement' : page === 'restocking' ? 'Restocking' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
 
   const renderWorkspaceNavItem = (item: { key: Page; label: string; glyph: string; module?: string }) => {
-    if (item.key !== 'contacts') return <button key={item.key} type="button" className={`app-nav-item ${page === item.key || (item.key === 'services' && page === 'price-lists') ? 'active' : ''}`} onClick={() => item.key === 'services' ? changeCatalogueView(catalogueKindFilter) : changePage(item.key)}><span className="nav-icon nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span>{item.key === 'quotes' && quotes.length > 0 && <small>{quotes.length}</small>}{item.key === 'inbox' && (isBookshop ? bookshopNewCount : scopeNewCount) > 0 && <small className="nav-count-new">{isBookshop ? bookshopNewCount : scopeNewCount}</small>}</button>
+    if (item.key !== 'contacts') return <button key={item.key} type="button" className={`app-nav-item ${page === item.key || (item.key === 'services' && page === 'price-lists') ? 'active' : ''}`} onClick={() => item.key === 'services' ? changeCatalogueView(catalogueKindFilter) : changePage(item.key)}><span className="nav-icon nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span>{item.key === 'quotes' && quotes.length > 0 && <small>{quotes.length}</small>}{item.key === 'inbox' && inboxUnreadCount > 0 && <small className="nav-count-new">{inboxUnreadCount > 99 ? '99+' : inboxUnreadCount}</small>}</button>
     return <div className="sidebar-nested-group" key={item.key}>
       <button type="button" className={`app-nav-item ${page === 'contacts' && contactsRoleFilter === 'ALL' ? 'active' : ''}`} onClick={() => { setContactsRoleFilter('ALL'); changePage('contacts') }}><span className="nav-icon nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span></button>
       <button type="button" className={`app-nav-item sidebar-nested-item ${page === 'contacts' && contactsRoleFilter === 'CUSTOMER' ? 'active' : ''}`} onClick={() => { setContactsRoleFilter('CUSTOMER'); changePage('contacts') }}><span>Customers</span></button>
@@ -1792,11 +1837,11 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
             ] },
             { title: 'Sales', items: [
               { key: 'quotes', label: 'Quotes', glyph: '▤' }, { key: 'invoices', label: 'Invoices', glyph: '▧' },
-              { key: 'delivery-notes', label: 'Delivery notes', glyph: '⇢' }, { key: 'receipts', label: 'Receipts', glyph: '▣' },
+              { key: 'receipts', label: 'Receipts', glyph: '▣' }, { key: 'delivery-notes', label: 'Delivery notes', glyph: '⇢' },
             ] },
             { title: 'Find work', items: [{ key: 'marketplace', label: 'Marketplace', glyph: '◎', module: 'marketplace' }] },
             { title: 'Deliver work', items: [{ key: 'jobs', label: 'Projects', glyph: '▣' }] },
-            { title: 'Finance', items: [{ key: 'profit-loss', label: 'Profit & loss', glyph: '↗' }, { key: 'expenses', label: 'Expenses', glyph: '−' }, { key: 'chart-of-accounts', label: 'Chart of accounts', glyph: '▦' }] },
+            { title: 'Finance', items: [{ key: 'profit-loss', label: 'Books', glyph: '↗' }, { key: 'chart-of-accounts', label: 'Charts', glyph: '▦' }, { key: 'expenses', label: 'Expenses', glyph: '−' }] },
             { title: 'Insights', items: [{ key: 'reports', label: 'Reports', glyph: '▥' }] },
             { title: 'Account', items: [{ key: 'settings', label: 'Settings', glyph: '⚙' }] },
           ] as Array<{ title: string; items: Array<{ key: Page; label: string; glyph: string; module?: string }> }>).map((group) => {
@@ -1804,17 +1849,15 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
             if (group.title === 'Workspace' && !growthFeaturesEnabled) {
               return <div className="sidebar-nav-group" key={group.title}><span className="sidebar-section-label">{group.title}</span>{visibleItems.filter((item) => item.key !== 'restocking').map(renderWorkspaceNavItem)}</div>
             }
-            return <div className={`sidebar-nav-group ${group.title === 'Account' ? 'sidebar-nav-account' : ''}`} key={group.title}><span className="sidebar-section-label">{group.title}</span>{visibleItems.filter((item) => item.key !== 'restocking' || growthFeaturesEnabled).map(renderWorkspaceNavItem)}</div>
+            const collapsible = group.title === 'Sales' || group.title === 'Finance'
+            const expanded = group.title === 'Sales' ? salesMenuOpen : financeMenuOpen
+            const toggleGroup = group.title === 'Sales' ? setSalesMenuOpen : setFinanceMenuOpen
+            const navItems = visibleItems.filter((item) => item.key !== 'restocking' || growthFeaturesEnabled)
+            return <div className={`sidebar-nav-group ${group.title === 'Account' ? 'sidebar-nav-account' : ''} ${collapsible ? 'sidebar-collapsible-group' : ''}`} key={group.title}>
+              {collapsible ? <button type="button" className="sidebar-group-toggle" aria-expanded={expanded} onClick={() => toggleGroup((open) => !open)}><span>{group.title}</span><span className="sidebar-submenu-chevron" aria-hidden="true">{expanded ? '⌄' : '›'}</span></button> : <span className="sidebar-section-label">{group.title}</span>}
+              {(!collapsible || expanded) && <div className={collapsible ? 'sidebar-group-children' : undefined}>{navItems.map(renderWorkspaceNavItem)}</div>}
+            </div>
           })}
-          <button type="button" className={`app-nav-item ${page === 'dashboard' ? 'active' : ''}`} onClick={() => changePage('dashboard')}>
-            <span className="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></svg></span>
-            <span>Dashboard</span>
-          </button>
-          <button type="button" className={`app-nav-item ${page === 'quotes' ? 'active' : ''}`} onClick={() => changePage('quotes')}>
-            <span className="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /></svg></span>
-            <span>Quotations</span>
-            {quotes.length > 0 && <small>{quotes.length}</small>}
-          </button>
           {isBookshop && <button type="button" className={`app-nav-item ${page === 'booklist-requests' ? 'active' : ''}`} onClick={() => changePage('booklist-requests')}>
             <span className="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" /><line x1="8" y1="7" x2="16" y2="7" /></svg></span>
             <span>Booklist requests</span>
@@ -1825,14 +1868,6 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
             <span>{currentScope.label} requests</span>
             {scopeEnquiryCount > 0 && <small className={scopeNewCount > 0 ? 'nav-count-new' : ''}>{scopeEnquiryCount}</small>}
           </button>}
-          <button type="button" className={`app-nav-item ${page === 'services' ? 'active' : ''}`} onClick={() => changePage('services')}>
-            <span className="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" /><line x1="7" y1="7" x2="7.01" y2="7" /></svg></span>
-            <span>Services &amp; Products</span>
-          </button>
-          <button type="button" className={`app-nav-item ${page === 'settings' ? 'active' : ''}`} onClick={() => changePage('settings')}>
-            <span className="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg></span>
-            <span>Settings</span>
-          </button>
         </nav>
         <div className="sidebar-spacer" />
         <div className="sidebar-user-card">
@@ -1857,7 +1892,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
             {business?.subdomain && <a className="topbar-domain-link" href={`https://${business.subdomain}.trendscore.co.ke`} target="_blank" rel="noreferrer">{business.subdomain}.trendscore.co.ke</a>}
             <PwaControls />
             {user.teamRole === 'OWNER' && <ProductUpdates />}
-            <NotificationCenter onOpenQuote={(id) => void openConversation(id)} />
+            <NotificationCenter onOpenQuote={(id) => void openConversation(id)} onLiveNotification={(notification) => pushLiveToast(toastFromNotification(notification))} onLiveMessage={onLiveMessage} />
             {page !== 'editor' && <button type="button" className="button button-primary" onClick={startNewQuote}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
               New Quote
@@ -2353,7 +2388,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
           </section>
         </div>
       )}
-      {marketplaceSetupOpen && <MarketplaceSetup profile={marketplaceProfile} onClose={() => setMarketplaceSetupOpen(false)} onSaved={setMarketplaceProfile} />}
+      {marketplaceSetupOpen && <MarketplaceSetup profile={marketplaceProfile} country={business?.country} onClose={() => setMarketplaceSetupOpen(false)} onSaved={setMarketplaceProfile} />}
       {customerModal && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setCustomerModal(false) }}><form className="customer-modal" onSubmit={(event) => void submitCustomer(event)}><div className="modal-heading"><div><p className="workspace-eyebrow">Address book</p><h2>{customerForm.id ? 'Edit customer' : 'Add a customer'}</h2></div><button className="quiet-button" type="button" onClick={() => setCustomerModal(false)} aria-label="Close">×</button></div><label className="field-label">Customer name<input className="input-control" required value={customerForm.name} onChange={(event) => setCustomerForm((current) => ({ ...current, name: event.target.value }))} /></label><label className="field-label">Phone<input className="input-control" type="tel" value={customerForm.phone} onChange={(event) => setCustomerForm((current) => ({ ...current, phone: event.target.value }))} /></label><label className="field-label">Email<input className="input-control" type="email" value={customerForm.email} onChange={(event) => setCustomerForm((current) => ({ ...current, email: event.target.value }))} /></label><p className="field-hint">Add a phone number or an email address.</p>{customerError && <p className="form-error" role="alert">{customerError}</p>}<div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setCustomerModal(false)}>Cancel</button><button type="submit" className="button button-primary">{customerForm.id ? 'Save changes' : 'Add customer'}</button></div></form></div>}
       {serviceModal && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setServiceModal(false) }}><form className="customer-modal service-modal" onSubmit={(event) => void saveServiceItem(event)}><div className="modal-heading"><div><p className="workspace-eyebrow">Your price book</p><h2>{serviceForm.id ? 'Edit item' : 'Add a service or product'}</h2></div><button className="quiet-button" type="button" onClick={() => setServiceModal(false)} aria-label="Close">×</button></div><div className="settings-section"><h3>Product identity</h3><div className="settings-grid"><label>Name<input className="input-control" required maxLength={100} value={serviceForm.name} onChange={(event) => setServiceForm((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Tap replacement" /></label><label>Category<input className="input-control" required maxLength={60} value={serviceForm.category} onChange={(event) => setServiceForm((current) => ({ ...current, category: event.target.value }))} placeholder="e.g. Plumbing repairs" /></label><label>Subcategory<input className="input-control" maxLength={60} value={serviceForm.subcategory} onChange={(event) => setServiceForm((current) => ({ ...current, subcategory: event.target.value }))} placeholder="e.g. Exercise Books" /></label><label>Type<select className="input-control" value={serviceForm.kind} onChange={(event) => setServiceForm((current) => ({ ...current, kind: event.target.value as ServiceForm['kind'] }))}><option value="SERVICE">Service</option><option value="PRODUCT">Product</option></select></label><label>Unit<input className="input-control" required maxLength={24} value={serviceForm.unit} onChange={(event) => setServiceForm((current) => ({ ...current, unit: event.target.value }))} placeholder="job, hour, visit, item" /></label><label>Variant<input className="input-control" maxLength={60} value={serviceForm.variant} onChange={(event) => setServiceForm((current) => ({ ...current, variant: event.target.value }))} placeholder="e.g. A4, Blue, 500ml" /></label><label>SKU<input className="input-control" maxLength={60} value={serviceForm.sku} onChange={(event) => setServiceForm((current) => ({ ...current, sku: event.target.value }))} placeholder="Internal stock code" /></label><label>ISBN<input className="input-control" maxLength={20} value={serviceForm.isbn} onChange={(event) => setServiceForm((current) => ({ ...current, isbn: event.target.value }))} placeholder="978-…" /></label><label>Barcode<input className="input-control" maxLength={60} value={serviceForm.barcode} onChange={(event) => setServiceForm((current) => ({ ...current, barcode: event.target.value }))} placeholder="EAN-13 or QR value" /></label><label>Grade level<input className="input-control" maxLength={40} value={serviceForm.gradeLevel} onChange={(event) => setServiceForm((current) => ({ ...current, gradeLevel: event.target.value }))} placeholder="e.g. Grade 7, Form 2" /></label><label className="span-two">Customer-facing description<textarea className="input-control" rows={3} maxLength={500} value={serviceForm.description} onChange={(event) => setServiceForm((current) => ({ ...current, description: event.target.value }))} /></label></div></div><div className="settings-section"><h3>Pricing</h3><div className="settings-grid"><label>Default price<input className="input-control" type="number" min="0" step="0.01" required value={serviceForm.defaultPrice} onChange={(event) => setServiceForm((current) => ({ ...current, defaultPrice: event.target.value }))} /></label><label>Tax rate (%)<input className="input-control" type="number" min="0" max="100" step="0.01" value={serviceForm.defaultTaxRate} onChange={(event) => setServiceForm((current) => ({ ...current, defaultTaxRate: event.target.value }))} placeholder={`Business default (${business?.defaultTaxRate ?? 0}%)`} /></label></div></div>{(user.teamRole === 'OWNER' || user.teamRole === 'ADMIN') && <div className="settings-section"><h3>Supplier &amp; cost</h3><div className="settings-grid"><label>Publisher<input className="input-control" maxLength={100} value={serviceForm.publisher} onChange={(event) => setServiceForm((current) => ({ ...current, publisher: event.target.value }))} placeholder="Publisher name" /></label><label>Supplier name<input className="input-control" maxLength={100} value={serviceForm.supplierName} onChange={(event) => setServiceForm((current) => ({ ...current, supplierName: event.target.value }))} /></label><label>Supplier SKU<input className="input-control" maxLength={60} value={serviceForm.supplierSku} onChange={(event) => setServiceForm((current) => ({ ...current, supplierSku: event.target.value }))} /></label><label>Cost price<input className="input-control" type="number" min="0" step="0.01" value={serviceForm.costPrice} onChange={(event) => setServiceForm((current) => ({ ...current, costPrice: event.target.value }))} placeholder="Your cost / buying price" /></label></div></div>}<div className="settings-section"><h3>Image</h3><div className="settings-grid"><label className="span-two">Image URL<input className="input-control" type="url" maxLength={500} value={serviceForm.imageUrl} onChange={(event) => setServiceForm((current) => ({ ...current, imageUrl: event.target.value }))} placeholder="https://…" /><small className="field-hint">Direct link to a product image. Shown as thumbnail in the catalogue list.</small></label></div>{serviceForm.imageUrl && <img src={serviceForm.imageUrl} alt="Preview" className="catalogue-thumb" style={{ marginTop: 8 }} />}</div><div className="settings-section"><h3>Stock</h3><div className="settings-grid"><label className="span-two checkbox-field-label"><input type="checkbox" checked={serviceForm.trackStock} onChange={(event) => setServiceForm((current) => ({ ...current, trackStock: event.target.checked }))} /> Track stock quantity for this item</label><label>Stock quantity<input className="input-control" type="number" min="0" step="1" disabled={!serviceForm.trackStock} value={serviceForm.stockQty} onChange={(event) => setServiceForm((current) => ({ ...current, stockQty: event.target.value }))} placeholder="Current on-hand qty" /></label><label>Reorder level<input className="input-control" type="number" min="0" step="1" disabled={!serviceForm.trackStock} value={serviceForm.reorderLevel} onChange={(event) => setServiceForm((current) => ({ ...current, reorderLevel: event.target.value }))} placeholder="Alert threshold" /></label></div><p className="field-hint">Stock quantity and reorder level are managed by stock transactions. Enable tracking to record movements.</p></div>{serviceForm.kind === 'PRODUCT' && <section className="settings-section product-variants-section" aria-labelledby="product-variants-title"><div className="variant-section-heading"><div><h3 id="product-variants-title">Product variants</h3><p>Set distinct prices and specifications for sizes, colours, or packs.</p></div><span className="status-badge">{productVariants.length}</span></div>{!serviceForm.id ? <p className="field-hint">Save this product to start adding variants.</p> : variantsLoading ? <p className="field-hint" role="status">Loading variants…</p> : productVariants.length === 0 ? <p className="field-hint">No variants yet. Add the first option below.</p> : <div className="table-scroll"><table className="data-table"><thead><tr><th>Variant</th><th>SKU</th><th>Price</th><th /></tr></thead><tbody>{productVariants.map((variant) => <tr key={variant.id}><td><strong>{variant.name}</strong><small>{Object.keys(variant.attributes).length ? JSON.stringify(variant.attributes) : 'No specifications'}</small></td><td>{variant.sku || '—'}</td><td>{formatMoney(variant.defaultPrice, business?.currency ?? 'KES')}</td><td><div className="table-action-group"><button className="quiet-button" type="button" onClick={() => editProductVariant(variant)}>Edit</button><button className="quiet-button danger-button" type="button" onClick={() => void deleteProductVariant(variant)}>Remove</button></div></td></tr>)}</tbody></table></div>}<div className="variant-editor"><h4>{variantForm.id ? 'Edit variant' : 'Add a variant'}</h4><div className="settings-grid"><label>Variant name<input className="input-control" required maxLength={100} value={variantForm.name} onChange={(event) => setVariantForm((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Blue / A4 / 500 ml" /></label><label>SKU<input className="input-control" maxLength={100} value={variantForm.sku} onChange={(event) => setVariantForm((current) => ({ ...current, sku: event.target.value }))} /></label><label>Price<input className="input-control" type="number" min="0" step="0.01" required value={variantForm.defaultPrice} onChange={(event) => setVariantForm((current) => ({ ...current, defaultPrice: event.target.value }))} /></label><label className="span-two">Specifications (JSON)<textarea className="input-control" rows={3} value={variantForm.attributes} onChange={(event) => setVariantForm((current) => ({ ...current, attributes: event.target.value }))} /></label></div>{variantError && <p className="form-error" role="alert">{variantError}</p>}<div className="variant-actions"><button className="button button-primary" type="button" disabled={!serviceForm.id || variantsLoading} onClick={() => void saveProductVariant()}>{variantForm.id ? 'Save variant' : 'Add variant'}</button>{variantForm.id && <button className="button button-secondary" type="button" onClick={() => { setVariantForm(blankProductVariant); setVariantError('') }}>Cancel edit</button>}</div></div></section>}{serviceError && <p className="form-error" role="alert">{serviceError}</p>}<div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setServiceModal(false)}>{serviceForm.id ? 'Done' : 'Cancel'}</button><button type="submit" className="button button-primary">{serviceForm.id ? 'Save item' : 'Add item'}</button></div></form></div>}
       {templateModal && editor && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setTemplateModal(false) }}><form className="customer-modal" onSubmit={(event) => void saveQuoteTemplate(event)}><div className="modal-heading"><div><p className="workspace-eyebrow">Reusable workflow</p><h2>Save this quote as a template</h2></div><button className="quiet-button" type="button" onClick={() => setTemplateModal(false)} aria-label="Close">×</button></div><label className="field-label">Template name<input className="input-control" required maxLength={100} value={templateName} onChange={(event) => setTemplateName(event.target.value)} placeholder="e.g. Bathroom leak repair" /></label><label className="field-label">When do you use it?<textarea className="input-control" rows={3} maxLength={300} value={templateDescription} onChange={(event) => setTemplateDescription(event.target.value)} placeholder="Briefly describe the job flow" /></label><p className="field-hint">This saves the current quote lines, notes, and terms as a starter for your next quote.</p><div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setTemplateModal(false)}>Cancel</button><button type="submit" className="button button-primary">Save template</button></div></form></div>}
@@ -2501,6 +2536,14 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
         </div>
       )}
       <WorkspaceAssistant onUseDraft={startQuoteFromAssistant} />
+      <NotificationToasts
+        toasts={liveToasts}
+        onDismiss={(id) => setLiveToasts((current) => current.filter((entry) => entry.id !== id))}
+        onOpen={(toast) => {
+          setLiveToasts((current) => current.filter((entry) => entry.id !== toast.id))
+          changePage('inbox')
+        }}
+      />
     </div>
   )
 }

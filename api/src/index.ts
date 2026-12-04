@@ -37,6 +37,7 @@ import { SCOPES, publicScopeSummary, resolveScopeForBusiness, scopeByRequestSlug
 import { LEGACY_INDUSTRY_SLUGS, publicScopeCatalogue } from './scope-marketing.js'
 import { prepareSourcingRequest } from './marketplace-sourcing-ai.js'
 import { ENQUIRY_CHANNEL, enquiryDraftExternalId, enquiryDraftMessage, enquiryExternalKey, enquiryRequestExternalId, enquiryRequestMessage, enquirySubject, parseEnquiryExternalKey, type EnquiryConversationRow, type EnquiryKind } from './enquiry-inbox.js'
+import { publishToOrganisation, subscribeToNotifications } from './notification-hub.js'
 
 const prisma = new PrismaClient()
 const googleOAuthClient = new OAuth2Client()
@@ -293,6 +294,30 @@ const whatsapp = createWhatsAppService(prisma as never, { encrypt: encryptWhatsA
   } catch (error) {
     console.error('[whatsapp-assistant] assistant run failed', error instanceof Error ? error.message : error)
     return `Thanks for contacting ${organisation.name}. I couldn't finish that request just now, but the shop team will follow up shortly.`
+  }
+}, async (organisationId, inbound) => {
+  // A customer sent a WhatsApp message. Record it and push it to the live
+  // workspace tabs so the inbox badge, the toast and the chime react at once.
+  try {
+    const organisation = await prisma.organisation.findUnique({ where: { id: organisationId }, select: { ownerId: true, name: true } })
+    if (!organisation) return
+    const senderName = inbound.displayName || inbound.phone
+    await createAndBroadcastNotification({
+      recipientUserId: organisation.ownerId,
+      organisationId,
+      type: 'WHATSAPP_MESSAGE',
+      title: `New WhatsApp message from ${senderName}`,
+      body: inbound.text.slice(0, 300),
+      sourceKey: `whatsapp-message:${inbound.id}`,
+    })
+    publishToOrganisation(organisationId, 'inbox-message', {
+      channel: 'WHATSAPP',
+      externalKey: inbound.phone,
+      subject: senderName,
+      preview: inbound.text.slice(0, 160),
+    })
+  } catch (error) {
+    console.error('[whatsapp] could not publish incoming message', error instanceof Error ? error.message : error)
   }
 })
 
@@ -3245,6 +3270,22 @@ app.post('/api/public/bookshop-enquiry', publicRateLimit, async (req, res) => {
     void generateBookshopAiDraft(created.id, bookshopOrgId).catch(() => undefined)
   }
 
+  // Push the new request to the shop's open tabs straight away.
+  await createAndBroadcastNotification({
+    recipientUserId: ownerUserId,
+    organisationId: bookshopOrgId,
+    type: 'BOOKSHOP_ENQUIRY',
+    title: 'New booklist request',
+    body: schoolName ? `New booklist request from ${parentName} for ${schoolName}` : `New booklist request from ${parentName}`,
+    sourceKey: `bookshop-enquiry:${reference}`,
+  })
+  publishToOrganisation(bookshopOrgId, 'inbox-message', {
+    channel: 'ENQUIRY',
+    externalKey: `bookshop:${created?.id ?? reference}`,
+    subject: schoolName || parentName,
+    preview: 'New booklist request',
+  })
+
   return res.status(201).json({
     reference,
     message: `Your request has been received. Reference: ${reference}. The bookshop will contact you within 24 hours.`,
@@ -3652,6 +3693,22 @@ app.post('/api/public/scope-enquiry', publicRateLimit, async (req, res) => {
 
   const created = await prisma.scopeEnquiry.findUnique({ where: { reference }, select: { id: true } })
   if (created) void generateScopeAiDraft(created.id, organisationId).catch(() => undefined)
+
+  // Push the new request to the business's open tabs straight away.
+  await createAndBroadcastNotification({
+    recipientUserId: ownerUserId,
+    organisationId,
+    type: 'SCOPE_ENQUIRY',
+    title: `New ${scope.requestNoun}`,
+    body: `New ${scope.requestNoun} from ${contactName}${values.location ? ` in ${values.location}` : ''}`,
+    sourceKey: `scope-enquiry:${reference}`,
+  })
+  publishToOrganisation(organisationId, 'inbox-message', {
+    channel: 'ENQUIRY',
+    externalKey: `scope:${created?.id ?? reference}`,
+    subject: contactName,
+    preview: `New ${scope.requestNoun}`,
+  })
 
   return res.status(201).json({
     reference,
@@ -5035,6 +5092,9 @@ app.post('/api/assistant/chat', requireAuth, requireAiDraftEntitlement, async (r
   } catch (error) {
     const message = error instanceof Error ? error.message : 'The assistant could not complete that request.'
     const code = error instanceof OllamaClientError ? error.code : 'REQUEST_FAILED'
+    // Log the real cause. Without this the panel only ever shows a generic
+    // message and the underlying timeout or upstream error is invisible.
+    console.error('[assistant] chat failed', { code, message, stack: error instanceof Error ? error.stack : undefined })
     return res.status(code === 'OFFLINE' || code === 'MODEL_NOT_FOUND' ? 503 : 502).json({ message, code: `OLLAMA_${code}` })
   }
 })
@@ -5750,6 +5810,20 @@ async function ensureWhatsAppInbox(organisationId: string) {
     }
   }
 }
+app.get('/api/inbox/unread-count', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  // The sidebar badge and the Inbox header must agree, so both read the same
+  // source of truth: the unread counter on the conversations themselves.
+  // The projections are not run here on purpose — this endpoint is polled
+  // often and must stay cheap. The Inbox page runs them when it opens.
+  const rows = await prisma.inboxConversation.groupBy({ by: ['channel'], where: { organisationId, status: 'OPEN' }, _sum: { unreadCount: true } })
+  const unreadCount = rows.reduce((sum, row) => sum + (row._sum.unreadCount ?? 0), 0)
+  return res.json({ unreadCount })
+})
+
 app.get('/api/inbox', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
@@ -5934,6 +6008,57 @@ app.patch('/api/inbox/:id', requireTeamRole('OWNER', 'ADMIN'), async (req, res) 
   }
   return res.json({ conversation: updated })
 })
+
+app.get('/api/notifications/stream', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  subscribeToNotifications(organisationId, user.id, res)
+})
+
+/**
+ * Create a notification and push it to the organisation's live streams.
+ *
+ * Every notification in the app should go through here so the bell, the
+ * toast and the chime all react to the same event.
+ */
+async function createAndBroadcastNotification(input: {
+  recipientUserId: string
+  organisationId: string
+  type: string
+  title: string
+  body: string
+  sourceKey: string
+  quoteId?: string | null
+  quoteMessageId?: string | null
+}) {
+  const notification = await prisma.notification.upsert({
+    where: { sourceKey: input.sourceKey },
+    update: {},
+    create: {
+      recipientUserId: input.recipientUserId,
+      organisationId: input.organisationId,
+      type: input.type,
+      title: input.title,
+      body: input.body,
+      sourceKey: input.sourceKey,
+      quoteId: input.quoteId ?? null,
+      quoteMessageId: input.quoteMessageId ?? null,
+    },
+    include: { quote: { select: { id: true, documentNumber: true } } },
+  }).catch(() => null)
+  if (!notification) return null
+  publishToOrganisation(input.organisationId, 'notification', {
+    id: notification.id,
+    type: notification.type,
+    title: notification.title,
+    body: notification.body,
+    quote: notification.quote,
+    createdAt: notification.createdAt,
+  })
+  return notification
+}
 
 app.get('/api/notifications', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
@@ -6634,6 +6759,15 @@ app.get('/api/public/quotes/:token', publicRateLimit, async (req, res) => {
   }
   if (quote.status === 'VIEWED' && quote.viewedAt) {
     await prisma.notification.upsert({ where: { sourceKey: `quote-viewed:${quote.id}` }, update: {}, create: { recipientUserId: quote.ownerId, organisationId: quote.organisationId, quoteId: quote.id, type: 'QUOTE_VIEWED', title: 'Quote viewed', body: `${quote.customer.name} viewed ${quote.documentNumber}.`, sourceKey: `quote-viewed:${quote.id}` } }).catch(() => {})
+    await createAndBroadcastNotification({
+      recipientUserId: quote.ownerId,
+      organisationId: quote.organisationId,
+      type: 'QUOTE_VIEWED',
+      title: 'Quote viewed',
+      body: `${quote.customer.name} viewed ${quote.documentNumber}.`,
+      sourceKey: `quote-viewed:${quote.id}`,
+      quoteId: quote.id,
+    }).catch(() => null)
   }
   res.json({
     quote: {
@@ -6743,6 +6877,15 @@ app.post('/api/public/quotes/:token/decision', publicRateLimit, async (req, res)
       await prisma.quoteMessage.create({ data: { quoteId: quote.id, organisationId: fullQuote.organisationId, authorType: 'CUSTOMER', authorName: fullQuote.customer.name, content: fullQuote.decisionComment } }).catch(() => {})
     }
     await prisma.notification.upsert({ where: { sourceKey: `quote-decision:${quote.id}` }, update: {}, create: { recipientUserId: fullQuote.owner.id, organisationId: fullQuote.organisationId, quoteId: quote.id, type: 'QUOTE_DECISION', title: decision === 'APPROVED' ? 'Quote approved' : 'Quote declined', body: `${fullQuote.customer.name} ${decision === 'APPROVED' ? 'approved' : 'declined'} ${fullQuote.documentNumber}.`, sourceKey: `quote-decision:${quote.id}` } }).catch(() => {})
+    await createAndBroadcastNotification({
+      recipientUserId: fullQuote.owner.id,
+      organisationId: fullQuote.organisationId,
+      type: 'QUOTE_DECISION',
+      title: decision === 'APPROVED' ? 'Quote approved' : 'Quote declined',
+      body: `${fullQuote.customer.name} ${decision === 'APPROVED' ? 'approved' : 'declined'} ${fullQuote.documentNumber}.`,
+      sourceKey: `quote-decision:${quote.id}`,
+      quoteId: quote.id,
+    }).catch(() => null)
     const platformUrl = process.env.PLATFORM_URL ?? 'http://localhost:5174'
     let quoteRoot = quote
     while (quoteRoot.parentQuoteId) { const parent = await prisma.quote.findFirst({ where: { id: quoteRoot.parentQuoteId, organisationId: quote.organisationId } }); if (!parent) break; quoteRoot = parent }
@@ -6799,6 +6942,24 @@ app.post('/api/public/quotes/:token/messages', publicRateLimit, async (req, res)
     const created = await tx.quoteMessage.create({ data: { quoteId: rootId, organisationId: quote.organisationId, authorType: 'CUSTOMER', authorName: quote.customer.name, content } })
     await tx.notification.create({ data: { recipientUserId: quote.ownerId, organisationId: quote.organisationId, quoteId: rootId, quoteMessageId: created.id, type: 'QUOTE_MESSAGE', title: 'New quote message', body: `${quote.customer.name} sent a message about ${quote.documentNumber}.`, sourceKey: `quote-message:${created.id}` } })
     return created
+  })
+  // Push it to the open workspace tabs so the bell, the toast and the chime
+  // react straight away instead of waiting for the next poll.
+  await createAndBroadcastNotification({
+    recipientUserId: quote.ownerId,
+    organisationId: quote.organisationId,
+    type: 'QUOTE_MESSAGE',
+    title: 'New quote message',
+    body: `${quote.customer.name} sent a message about ${quote.documentNumber}.`,
+    sourceKey: `quote-message:${message.id}`,
+    quoteId: rootId,
+    quoteMessageId: message.id,
+  })
+  publishToOrganisation(quote.organisationId, 'inbox-message', {
+    channel: 'QUOTE',
+    externalKey: quote.publicToken,
+    subject: quote.customer.name,
+    preview: content.slice(0, 160),
   })
   res.status(201).json({ message })
 })
@@ -7175,7 +7336,7 @@ function parseMarketplaceProfileInput(body: unknown): { value: MarketplaceProfil
       role,
       displayName,
       description,
-      serviceCategories,
+      serviceCategories: role === 'BUYER' ? [] : serviceCategories,
       coverageAreas,
       contactEmail,
       contactPhone,
@@ -7184,6 +7345,20 @@ function parseMarketplaceProfileInput(body: unknown): { value: MarketplaceProfil
       website,
     },
   }
+}
+
+async function marketplaceServiceCategoriesAllowed(categories: string[], previouslySaved: unknown = []) {
+  const packs = await prisma.industryPack.findMany({
+    where: { active: true },
+    orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+    select: { slug: true, name: true },
+  })
+  const activeNames = publicScopeCatalogue(packs)
+    .filter((scope) => scope.audience === 'supplier')
+    .map((scope) => scope.name.trim().toLocaleLowerCase())
+  const previouslySavedNames = marketplaceStringArray(previouslySaved).map((category) => category.trim().toLocaleLowerCase())
+  const allowed = new Set([...activeNames, ...previouslySavedNames])
+  return categories.every((category) => allowed.has(category.trim().toLocaleLowerCase()))
 }
 
 type RfqInput = {
@@ -7448,6 +7623,9 @@ app.post('/api/marketplace/profile', requireAuth, async (req, res) => {
   if (!organisationId) return res.status(409).json({ message: 'No workspace found.' })
   const parsed = parseMarketplaceProfileInput(req.body)
   if ('error' in parsed) return res.status(400).json({ message: parsed.error })
+  if (parsed.value.role !== 'BUYER' && !(await marketplaceServiceCategoriesAllowed(parsed.value.serviceCategories))) {
+    return res.status(400).json({ message: 'Choose service categories from the active iQuote catalogue.' })
+  }
 
   try {
     const profile = await prisma.marketplaceProfile.create({
@@ -7475,6 +7653,9 @@ app.put('/api/marketplace/profile', requireAuth, async (req, res) => {
   if ('error' in parsed) return res.status(400).json({ message: parsed.error })
   const existing = await prisma.marketplaceProfile.findUnique({ where: { organisationId } })
   if (!existing) return res.status(404).json({ message: 'Marketplace profile not found.' })
+  if (parsed.value.role !== 'BUYER' && !(await marketplaceServiceCategoriesAllowed(parsed.value.serviceCategories, existing.serviceCategories))) {
+    return res.status(400).json({ message: 'Choose service categories from the active iQuote catalogue.' })
+  }
 
   const roleChanged = existing.role !== parsed.value.role
   const profile = await prisma.marketplaceProfile.update({
@@ -11308,6 +11489,23 @@ app.post('/api/public/jobs/:token/messages', publicRateLimit, async (req, res) =
     const message = await tx.quoteMessage.create({ data: { quoteId: quote.id, organisationId: job.organisationId, authorType: 'CUSTOMER', authorName: job.customer.name, content } })
     await tx.notification.create({ data: { recipientUserId: quote.ownerId, organisationId: job.organisationId, quoteId: quote.id, quoteMessageId: message.id, type: 'QUOTE_MESSAGE', title: 'New project message', body: `${job.customer.name} sent a message about the project.`, sourceKey: `quote-message:${message.id}` } })
     return message
+
+  })
+  await createAndBroadcastNotification({
+    recipientUserId: quote.ownerId,
+    organisationId: job.organisationId,
+    type: 'QUOTE_MESSAGE',
+    title: 'New project message',
+    body: `${job.customer.name} sent a message about the project.`,
+    sourceKey: `quote-message:${created.id}`,
+    quoteId: quote.id,
+    quoteMessageId: created.id,
+  }).catch(() => null)
+  publishToOrganisation(job.organisationId, 'inbox-message', {
+    channel: 'QUOTE',
+    externalKey: job.customer.name,
+    subject: job.customer.name,
+    preview: content.slice(0, 160),
   })
   return res.status(201).json({ message: created })
 })

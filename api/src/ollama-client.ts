@@ -30,13 +30,20 @@ export async function callOllamaTool<T>(options: {
   messages: OllamaMessage[]
   tools: ToolDefinition[]
   toolName: string
+  timeoutMs?: number
+  /** Return an empty result instead of throwing when nothing structured can be recovered. */
+  tolerateUnstructured?: boolean
 }): Promise<{ result: T; rawResponse: OllamaChatResponse; tokensUsed: number | null }> {
   const baseUrl = (process.env.OLLAMA_BASE_URL?.trim() || 'http://localhost:11434').replace(/\/$/, '')
   // The shared trendscore AI gateway requires a per-app bearer key. A direct
   // Ollama instance does not, so the header is only sent when a key is set.
   const apiKey = process.env.OLLAMA_API_KEY?.trim()
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), 90_000)
+  // The shared gateway aborts upstream at 120s. The client must outlast it,
+  // otherwise it reports a local timeout while the model is still working and
+  // the caller shows a misleading "AI service took too long" error.
+  const timeoutMs = options.timeoutMs ?? Number(process.env.OLLAMA_TIMEOUT_MS ?? 150_000)
+  const timeout = setTimeout(() => controller.abort(), timeoutMs)
   let response: Response
   try {
     response = await fetch(`${baseUrl}/api/chat`, {
@@ -79,8 +86,16 @@ export async function callOllamaTool<T>(options: {
   if (!response.ok) {
     const detail = await response.text().catch(() => '')
     const missingModel = /model .* not found/i.test(detail)
+    // The shared gateway rejects with 429 when this app already has requests
+    // queued. That is a "try again in a moment" case, not a broken service,
+    // and the message should say so.
+    const queueFull = response.status === 429 || /AI_APP_QUEUE_FULL|queue/i.test(detail)
     throw new OllamaClientError(
-      missingModel ? `The Ollama model “${options.model}” is not installed. Pull the model and try again.` : 'The local AI service could not complete the draft. Try again shortly.',
+      missingModel
+        ? `The Ollama model “${options.model}” is not installed. Pull the model and try again.`
+        : queueFull
+          ? 'The AI service is busy with other requests right now. Please try again in a moment.'
+          : 'The local AI service could not complete the draft. Try again shortly.',
       missingModel ? 'MODEL_NOT_FOUND' : 'REQUEST_FAILED',
     )
   }
@@ -99,6 +114,12 @@ export async function callOllamaTool<T>(options: {
     // not thrown away over formatting.
     const salvaged = salvageJsonFromText(rawResponse.message?.content)
     if (salvaged === null) {
+      // Nothing structured could be recovered. The assistant tolerates this
+      // and falls back to a deterministic answer, but the sourcing path
+      // needs a hard failure so it does not pretend it drafted a request.
+      if (options.tolerateUnstructured) {
+        return { result: {} as T, rawResponse, tokensUsed: tokenCount(rawResponse) }
+      }
       throw new OllamaClientError('The AI could not structure this request as quote lines. Add more detail and try again.', 'INVALID_RESPONSE')
     }
     return { result: salvaged as T, rawResponse, tokensUsed: tokenCount(rawResponse) }

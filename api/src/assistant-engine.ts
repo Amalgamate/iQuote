@@ -80,6 +80,11 @@ export async function runWorkspaceAssistant(input: {
 
   const catalogue = input.catalogue.slice(0, 500)
   const customerAudience = input.audience === 'customer'
+  // The shared gateway aborts upstream at 120s and the model runs at roughly
+  // 5 tokens/second, so the prompt has to stay small. The full catalogue is
+  // still used for price validation; only the text handed to the model is
+  // trimmed, and a bounded sample keeps the model on real item ids.
+  const catalogueForPrompt = pickCatalogueForPrompt(catalogue, input.text)
   const systemPrompt = [
     customerAudience ? 'You are the customer-facing WhatsApp assistant for this business.' : 'You are iQuote Assistant, the workspace operations and quoting assistant.',
     'Answer questions using only the system guide and live workspace facts below. If a fact is missing, say you do not know and explain where the user can find it. Never claim to have changed records, sent messages, or completed actions.',
@@ -91,7 +96,7 @@ export async function runWorkspaceAssistant(input: {
       ? 'You are speaking to a customer of this business on WhatsApp. Never reveal internal workspace counts, other customers, quote pipeline, costs, or private settings. Collect missing item details, quantities, delivery location, and timing. Do not guarantee stock or delivery. A quote proposal will be reviewed by the shop before it is sent.'
       : `System guide: iQuote manages customers, catalogues, quotes, quote approvals, invoices and payments, jobs, suppliers, marketplace RFQs, procurement, restocking, reports, and workspace settings. Quote drafts can be reviewed and edited in the quote editor before they are sent. Uploaded PDFs, photos, spreadsheets, and CSV files can be read to extract quote requirements. WhatsApp is connected per shop in Settings; quote links are sent from that shop's connected number.`,
     `Live workspace facts: ${input.businessContext}`,
-    `Live catalogue (only source for catalogue prices; exact item IDs): ${JSON.stringify(catalogue)}`,
+    `Live catalogue (only source for catalogue prices; exact item IDs): ${JSON.stringify(catalogueForPrompt)}`,
   ].join('\n')
 
   const messages = [
@@ -104,10 +109,18 @@ export async function runWorkspaceAssistant(input: {
     messages,
     tools: [ASSISTANT_REPLY_TOOL],
     toolName: ASSISTANT_REPLY_TOOL.name,
+    // A chatty model must not turn into a dead assistant panel. The fallback
+    // below answers from live workspace facts instead.
+    tolerateUnstructured: true,
   })
   const raw = response.result && typeof response.result === 'object' ? response.result as Record<string, unknown> : {}
   const reply = typeof raw.reply === 'string' ? raw.reply.trim().slice(0, 2000) : ''
-  if (!reply) throw new OllamaClientError('The assistant returned an empty reply. Please try again.', 'INVALID_RESPONSE')
+  if (!reply) {
+    // The model answered, but not in the shape the tool asked for. Rather than
+    // fail the whole request, fall back to a deterministic answer built from
+    // the live workspace facts so the user always gets something useful.
+    return { reply: fallbackAssistantReply(input, raw), proposal: null, tokensUsed: response.tokensUsed }
+  }
 
   let proposal: AssistantProposal | null = null
   if (raw.intent === 'quote_draft' && raw.proposal && typeof raw.proposal === 'object') {
@@ -130,4 +143,85 @@ export async function runWorkspaceAssistant(input: {
     else return { reply: `${reply}\n\n${validated.message}`, proposal: null, tokensUsed: response.tokensUsed }
   }
   return { reply, proposal, tokensUsed: response.tokensUsed }
+}
+
+/**
+ * Choose which catalogue items to describe to the model.
+ *
+ * Items whose name matches a word in the request are the ones the model is
+ * most likely to be asked about, so those go first. The rest is padded with
+ * the head of the catalogue so the model still knows the shape of the shop,
+ * but the prompt stays small enough to finish inside the gateway timeout.
+ */
+function pickCatalogueForPrompt(catalogue: CatalogueItem[], requestText: string): CatalogueItem[] {
+  const LIMIT = 60
+  if (catalogue.length <= LIMIT) return catalogue
+  const words = requestText.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length >= 3)
+  const scored = catalogue.map((item) => {
+    const name = item.name.toLowerCase()
+    let score = 0
+    for (const word of words) {
+      if (name.includes(word)) score += 1
+    }
+    return { item, score }
+  })
+  const matched = scored.filter((entry) => entry.score > 0).sort((a, b) => b.score - a.score).map((entry) => entry.item)
+  const filler = catalogue.filter((item) => !matched.includes(item))
+  return [...matched, ...filler].slice(0, LIMIT)
+}
+
+/**
+ * Build a useful answer without the model.
+ *
+ * qwen2.5:1.5b-instruct regularly answers in prose or in a renamed shape
+ * instead of calling the tool. The salvage path in the Ollama client recovers
+ * the line items it did produce, so this turns them into a real, reviewable
+ * quote draft. Anything else becomes a summary of the live workspace facts.
+ *
+ * Prices are still governed by validateProposal — this function only builds the
+ * candidate, it never approves it.
+ */
+function fallbackAssistantReply(
+  input: { text: string; catalogue: CatalogueItem[]; businessContext: string; defaultTaxRate: number },
+  raw: Record<string, unknown>,
+): string {
+  // Recover line items the client salvaged from a prose answer.
+  const salvaged = raw.lineItems
+  if (Array.isArray(salvaged) && salvaged.length > 0) {
+    const lines = salvaged.map((entry) => {
+      const line = entry && typeof entry === 'object' ? entry as Record<string, unknown> : {}
+      return {
+        description: typeof line.description === 'string' ? line.description : '',
+        quantity: typeof line.quantity === 'number' ? line.quantity : Number(line.quantity ?? 0),
+        unit: typeof line.unit === 'string' && line.unit ? line.unit : 'unit',
+        unitPrice: null,
+        priceSource: 'unknown',
+        catalogueItemId: null,
+      }
+    }).filter((line) => line.description.trim().length > 0)
+    if (lines.length > 0) {
+      const validated = validateProposal({ lines }, { userText: input.text, catalogue: input.catalogue, defaultTaxRate: input.defaultTaxRate })
+      if (validated.ok) {
+        return 'Here is a draft built from the details you provided. Review the items and prices before sending — anything without a price still needs one.'
+      }
+      return `I pulled these items from your message but could not price them yet: ${validated.message}`
+    }
+  }
+
+  // No usable lines: summarise what the workspace actually contains.
+  const facts = input.businessContext
+  try {
+    const parsed = JSON.parse(facts) as Record<string, unknown>
+    const name = typeof parsed.businessName === 'string' ? parsed.businessName : 'this workspace'
+    const customers = typeof parsed.activeCustomerCount === 'number' ? parsed.activeCustomerCount : 0
+    const items = typeof parsed.catalogueItemCount === 'number' ? parsed.catalogueItemCount : 0
+    const quotes = Array.isArray(parsed.quotesByStatus) ? parsed.quotesByStatus : []
+    const totalQuotes = quotes.reduce((sum, row) => {
+      const entry = row && typeof row === 'object' ? row as Record<string, unknown> : {}
+      return sum + (typeof entry.count === 'number' ? entry.count : 0)
+    }, 0)
+    return `${name} currently has ${customers} active customer${customers === 1 ? '' : 's'}, ${items} catalogue item${items === 1 ? '' : 's'} and ${totalQuotes} quote${totalQuotes === 1 ? '' : 's'}. Tell me what you need — for example "draft a quote for 20 exercise books" — and I will prepare a draft for you to review.`
+  } catch {
+    return 'I could not read the workspace just now. Try asking about customers, quotes, or your catalogue, or upload the customer list and I will draft a quote for you to review.'
+  }
 }

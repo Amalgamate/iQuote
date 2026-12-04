@@ -1,0 +1,16 @@
+{
+  "verdict": "APPROVED",
+  "findings": [
+    {
+      "id": "route-order-fragility",
+      "severity": "minor",
+      "summary": "Route-order fragility in App.tsx — mpCategory regex matches /marketplace/bookshops; safety depends on mpBookshops being returned one line earlier. Add a comment at the mpCategory declaration noting that more-specific /marketplace/* routes must precede it."
+    },
+    {
+      "id": "extraneous-session-call-on-accept-invite",
+      "severity": "minor",
+      "summary": "Extraneous /api/auth/me call on /accept-invite — the loadSession useEffect guard does not include acceptInviteMatch, so a redundant session request fires on every invite page load. Add acceptInviteMatch to the skip guard condition."
+    }
+  ],
+  "reviewDoc": "c:\\Amalgamate\\Projects\\Trends CORE Apps\\iQuote\\.agents\\tasks\\wiring-fixes\\review.md"
+}
