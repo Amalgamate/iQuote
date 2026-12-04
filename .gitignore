@@ -107,3 +107,12 @@ api/_recycle-test.tsx
 
 # Prisma generated client (regenerated on install)
 api/node_modules/.prisma/
+
+# Browser-automation scratch: console logs and one-off screenshots
+.playwright-cli/
+*.png
+# ...but keep real product assets (tracked PNGs are unaffected by the rule above)
+!web/public/**/*.png
+!web/src/assets/**/*.png
+!/hero.png
+!/iQ Bot.png

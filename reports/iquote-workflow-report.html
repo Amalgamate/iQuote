@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>iQuote — Workflow Report</title>
+<style>
+  :root {
+    --ink: #17211c;
+    --ink-soft: #5a6b62;
+    --ink-faint: #8a9a92;
+    --line: #dfe7e2;
+    --line-soft: #edf2ef;
+    --paper: #ffffff;
+    --wash: #f6f9f7;
+    --green: #11785a;
+    --green-deep: #0b5a43;
+    --blue: #185fa5;
+    --purple: #534ab7;
+    --amber: #854f0b;
+    --coral: #993c1d;
+    --gray: #5f5e5a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+    background: #e9eeeb;
+    color: var(--ink);
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .deck { max-width: 1120px; margin: 0 auto; padding: 32px 20px 80px; }
+
+  .slide {
+    background: var(--paper);
+    border-radius: 14px;
+    padding: 52px 60px 56px;
+    margin-bottom: 26px;
+    box-shadow: 0 1px 3px rgba(16,40,30,.07), 0 8px 24px rgba(16,40,30,.05);
+    page-break-after: always;
+    position: relative;
+  }
+  .slide:last-child { margin-bottom: 0; }
+
+  .kicker {
+    font-size: 11px;
+    letter-spacing: 1.4px;
+    text-transform: uppercase;
+    color: var(--green);
+    font-weight: 700;
+    margin: 0 0 14px;
+  }
+  .kicker.muted { color: var(--ink-faint); }
+
+  h1 { font-size: 44px; line-height: 1.1; margin: 0 0 18px; letter-spacing: -1.2px; font-weight: 700; }
+  h2 { font-size: 27px; line-height: 1.2; margin: 0 0 10px; letter-spacing: -.5px; font-weight: 700; }
+  h3 { font-size: 16px; margin: 0 0 8px; font-weight: 700; letter-spacing: -.1px; }
+  h4 { font-size: 13px; margin: 0 0 6px; font-weight: 700; letter-spacing: .2px; text-transform: uppercase; color: var(--ink-faint); }
+  p { margin: 0 0 14px; font-size: 15px; }
+  .lead { font-size: 18px; line-height: 1.6; color: var(--ink-soft); }
+  .sub { font-size: 14px; color: var(--ink-soft); }
+
+  .rule { height: 1px; background: var(--line); margin: 30px 0; border: 0; }
+
+  /* cover */
+  .cover { padding: 78px 60px 66px; }
+  .cover .brandbar { display: flex; align-items: center; gap: 12px; margin-bottom: 46px; }
+  .logo-mark {
+    width: 38px; height: 38px; border-radius: 9px; background: var(--green);
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; font-weight: 800; font-size: 19px; letter-spacing: -.5px;
+  }
+  .brand-name { font-weight: 700; font-size: 17px; letter-spacing: -.2px; }
+  .brand-sub { font-size: 12px; color: var(--ink-faint); letter-spacing: .3px; }
+  .cover-meta {
+    display: flex; gap: 40px; margin-top: 44px; padding-top: 26px;
+    border-top: 1px solid var(--line);
+  }
+  .cover-meta div { flex: 1; }
+  .cover-meta .lbl { font-size: 10px; letter-spacing: 1.2px; text-transform: uppercase; color: var(--ink-faint); font-weight: 700; margin-bottom: 5px; }
+  .cover-meta .val { font-size: 14px; font-weight: 600; }
+
+  /* stat grid */
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 26px 0 4px; }
+  .stat { background: var(--wash); border-radius: 10px; padding: 18px 18px 16px; }
+  .stat .n { font-size: 30px; font-weight: 700; letter-spacing: -1px; line-height: 1.1; color: var(--green-deep); }
+  .stat .l { font-size: 12px; color: var(--ink-soft); margin-top: 4px; line-height: 1.35; }
+
+  /* workflow block */
+  .flow {
+    border-left: 3px solid var(--line);
+    padding: 4px 0 4px 22px;
+    margin: 26px 0;
+    break-inside: avoid;
+  }
+  .flow .flow-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; flex-wrap: wrap; }
+  .flow .num { font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--ink-faint); }
+  .flow h3 { margin: 0; font-size: 17px; }
+  .flow .badge {
+    font-size: 10px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase;
+    padding: 3px 8px; border-radius: 20px; white-space: nowrap;
+  }
+  .badge.live { background: #e3f3ec; color: #0b5a43; }
+  .badge.partial { background: #fdf1dd; color: #7a4609; }
+  .badge.ext { background: #f1eefb; color: #46399a; }
+
+  .steps { display: flex; align-items: stretch; gap: 0; margin: 16px 0 12px; flex-wrap: wrap; }
+  .step {
+    flex: 1 1 0; min-width: 108px; position: relative;
+    background: var(--wash); border-radius: 8px; padding: 11px 12px;
+    margin-right: 22px;
+  }
+  .step:last-child { margin-right: 0; }
+  .step:not(:last-child)::after {
+    content: ""; position: absolute; right: -15px; top: 50%;
+    width: 8px; height: 8px; border-top: 1.5px solid #b9c7c0; border-right: 1.5px solid #b9c7c0;
+    transform: translateY(-50%) rotate(45deg);
+  }
+  .step .st { font-size: 12.5px; font-weight: 700; line-height: 1.25; }
+  .step .sd { font-size: 11px; color: var(--ink-soft); margin-top: 2px; line-height: 1.3; }
+
+  .flow p { font-size: 14px; color: var(--ink-soft); margin: 10px 0 0; }
+
+  .c-blue { border-left-color: var(--blue); }
+  .c-teal { border-left-color: var(--green); }
+  .c-purple { border-left-color: var(--purple); }
+  .c-amber { border-left-color: var(--amber); }
+  .c-coral { border-left-color: var(--coral); }
+  .c-gray { border-left-color: var(--gray); }
+
+  /* table */
+  table { width: 100%; border-collapse: collapse; margin: 18px 0 8px; font-size: 13.5px; }
+  th {
+    text-align: left; font-size: 10.5px; letter-spacing: 1px; text-transform: uppercase;
+    color: var(--ink-faint); font-weight: 700; padding: 0 12px 9px 0;
+    border-bottom: 1.5px solid var(--line);
+  }
+  td { padding: 11px 12px 11px 0; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+  td strong { font-weight: 700; }
+  tr:last-child td { border-bottom: 0; }
+  .num-col { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--green-deep); white-space: nowrap; }
+
+  /* two col */
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 34px; }
+  .cols3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; }
+
+  /* callout */
+  .callout {
+    background: var(--wash); border-radius: 10px; padding: 20px 22px;
+    border-left: 3px solid var(--green); margin: 20px 0;
+  }
+  .callout.warn { border-left-color: #c88a1e; background: #fdf8ef; }
+  .callout h4 { color: var(--green-deep); margin-bottom: 6px; }
+  .callout.warn h4 { color: #7a4609; }
+  .callout p { margin: 0; font-size: 14px; color: var(--ink-soft); }
+
+  ul { margin: 8px 0 14px; padding-left: 20px; }
+  li { font-size: 14.5px; margin-bottom: 7px; color: var(--ink-soft); }
+  li strong { color: var(--ink); }
+
+  .pill-row { display: flex; flex-wrap: wrap; gap: 7px; margin: 12px 0 4px; }
+  .pill {
+    font-size: 11.5px; padding: 5px 11px; border-radius: 20px;
+    background: var(--wash); color: var(--ink-soft); border: 1px solid var(--line);
+    font-weight: 600;
+  }
+
+  .legend { display: flex; gap: 22px; flex-wrap: wrap; margin: 16px 0 0; font-size: 12px; color: var(--ink-soft); }
+  .legend span { display: flex; align-items: center; gap: 7px; }
+  .dot { width: 9px; height: 9px; border-radius: 3px; display: inline-block; }
+
+  .footnote { font-size: 12px; color: var(--ink-faint); margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line-soft); }
+
+  .page-no {
+    position: absolute; right: 60px; bottom: 26px;
+    font-size: 11px; color: var(--ink-faint); letter-spacing: .5px;
+  }
+
+  @media (max-width: 820px) {
+    .slide { padding: 34px 26px 40px; }
+    .cover { padding: 44px 26px 40px; }
+    h1 { font-size: 32px; }
+    h2 { font-size: 22px; }
+    .stats { grid-template-columns: 1fr 1fr; }
+    .cols, .cols3 { grid-template-columns: 1fr; gap: 20px; }
+    .steps { flex-direction: column; }
+    .step { margin-right: 0; margin-bottom: 20px; }
+    .step:not(:last-child)::after { right: 50%; top: auto; bottom: -14px; transform: translateX(50%) rotate(135deg); }
+    .page-no { right: 26px; }
+  }
+
+  @media print {
+    body { background: #fff; }
+    .deck { padding: 0; max-width: none; }
+    .slide { box-shadow: none; border-radius: 0; margin: 0; padding: 40px 44px; }
+  }
+</style>
+</head>
+<body>
+<div class="deck">
+
+  <!-- 1. COVER -->
+  <section class="slide cover">
+    <div class="brandbar">
+      <div class="logo-mark">iQ</div>
+      <div>
+        <div class="brand-name">iQuote</div>
+        <div class="brand-sub">Quotation and commerce for small business</div>
+      </div>
+    </div>
+    <p class="kicker">Workflow report</p>
+    <h1>What we have actually built</h1>
+    <p class="lead">A plain-language map of every workflow in the iQuote platform — what each one does, who uses it, and how far along it is. Written for someone seeing the product for the first time.</p>
+    <div class="cover-meta">
+      <div><div class="lbl">Prepared</div><div class="val">4 December 2026</div></div>
+      <div><div class="lbl">Release</div><div class="val">6368281, live</div></div>
+      <div><div class="lbl">Audience</div><div class="val">Founder and investors</div></div>
+      <div><div class="lbl">Includes</div><div class="val">AI investment case</div></div>
+    </div>
+  </section>
+
+  <!-- 2. WHAT IT IS -->
+  <section class="slide">
+    <p class="kicker">The one-paragraph version</p>
+    <h2>A small business stops losing money between the quote and the payment</h2>
+    <p class="lead">Most small businesses quote on WhatsApp, deliver on a handshake, and invoice from memory. Money leaks at every gap. iQuote puts the whole path — ask, quote, agree, deliver, invoice, get paid — into one system, and then adds the buying side so the business can source what it needs at a fair price.</p>
+
+    <div class="stats">
+      <div class="stat"><div class="n">331</div><div class="l">API endpoints running in production</div></div>
+      <div class="stat"><div class="n">88</div><div class="l">data models in the database</div></div>
+      <div class="stat"><div class="n">54</div><div class="l">distinct screens</div></div>
+      <div class="stat"><div class="n">21</div><div class="l">industry configurations</div></div>
+    </div>
+
+    <hr class="rule" />
+    <div class="cols">
+      <div>
+        <h4>The problem</h4>
+        <p class="sub">A plumber quotes KES 45,000 by voice note. Three weeks later he invoices from memory, forgets the extra fittings, and the customer disputes the total. He has no record of what was agreed, no proof of delivery, and no idea whether the job made money.</p>
+      </div>
+      <div>
+        <h4>The product</h4>
+        <p class="sub">The same plumber sends a branded, itemised quote with a link. The customer approves it in a browser. It becomes a tracked job with photos and costs. The invoice is generated from the approved work, and payment is reconciled against a ledger he can audit.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. WORKFLOW MAP -->
+  <section class="slide">
+    <p class="kicker">The map</p>
+    <h2>Six workflow families, not one product</h2>
+    <p class="sub">Each colour is a family of workflows that shares data with the others. Blue is the money path. Green is how work arrives. Purple is the buying side. Amber is internal purchasing control. Coral is the books. Grey is everything that keeps it honest.</p>
+
+    <svg viewBox="0 0 680 700" width="100%" role="img" aria-label="Colour-coded map of six iQuote workflow families" style="margin-top:22px">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </marker>
+      </defs>
+
+      <text x="40" y="14" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700" fill="#185FA5" letter-spacing="1">01 — THE CORE LOOP: QUOTE TO CASH</text>
+      <rect x="40" y="24" width="130" height="52" rx="8" fill="#E6F1FB" stroke="#185FA5" stroke-width="0.5"/>
+      <text x="105" y="43" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#0C447C" text-anchor="middle" dominant-baseline="central">Quote</text>
+      <text x="105" y="59" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#185FA5" text-anchor="middle" dominant-baseline="central">draft to approved</text>
+      <path d="M174 50L206 50" stroke="#185FA5" stroke-width="1.5" fill="none" marker-end="url(#ar)"/>
+      <rect x="210" y="24" width="130" height="52" rx="8" fill="#E6F1FB" stroke="#185FA5" stroke-width="0.5"/>
+      <text x="275" y="43" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#0C447C" text-anchor="middle" dominant-baseline="central">Job</text>
+      <text x="275" y="59" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#185FA5" text-anchor="middle" dominant-baseline="central">work in progress</text>
+      <path d="M344 50L376 50" stroke="#185FA5" stroke-width="1.5" fill="none" marker-end="url(#ar)"/>
+      <rect x="380" y="24" width="130" height="52" rx="8" fill="#E6F1FB" stroke="#185FA5" stroke-width="0.5"/>
+      <text x="445" y="43" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#0C447C" text-anchor="middle" dominant-baseline="central">Invoice</text>
+      <text x="445" y="59" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#185FA5" text-anchor="middle" dominant-baseline="central">billed, deposit</text>
+      <path d="M514 50L546 50" stroke="#185FA5" stroke-width="1.5" fill="none" marker-end="url(#ar)"/>
+      <rect x="550" y="24" width="90" height="52" rx="8" fill="#B5D4F4" stroke="#185FA5" stroke-width="0.5"/>
+      <text x="595" y="43" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#042C53" text-anchor="middle" dominant-baseline="central">Paid</text>
+      <text x="595" y="59" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#0C447C" text-anchor="middle" dominant-baseline="central">cash in</text>
+
+      <text x="40" y="112" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700" fill="#0F6E56" letter-spacing="1">02 — DEMAND CAPTURE: REQUESTS THAT ARRIVE AS WORK</text>
+      <rect x="40" y="122" width="140" height="52" rx="8" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.5"/>
+      <text x="110" y="141" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#04342C" text-anchor="middle" dominant-baseline="central">Public request</text>
+      <text x="110" y="157" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#0F6E56" text-anchor="middle" dominant-baseline="central">21 industry forms</text>
+      <path d="M184 148L216 148" stroke="#0F6E56" stroke-width="1.5" fill="none" marker-end="url(#ar)"/>
+      <rect x="220" y="122" width="140" height="52" rx="8" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.5"/>
+      <text x="290" y="141" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#04342C" text-anchor="middle" dominant-baseline="central">AI drafts quote</text>
+      <text x="290" y="157" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#0F6E56" text-anchor="middle" dominant-baseline="central">priced from catalogue</text>
+      <path d="M364 148L396 148" stroke="#0F6E56" stroke-width="1.5" fill="none" marker-end="url(#ar)"/>
+      <rect x="400" y="122" width="140" height="52" rx="8" fill="#E1F5EE" stroke="#0F6E56" stroke-width="0.5"/>
+      <text x="470" y="141" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#04342C" text-anchor="middle" dominant-baseline="central">Owner reviews</text>
+      <text x="470" y="157" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#0F6E56" text-anchor="middle" dominant-baseline="central">one click to send</text>
+
+      <text x="40" y="210" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700" fill="#534AB7" letter-spacing="1">03 — MARKETPLACE: BUSINESS TO BUSINESS SOURCING</text>
+      <rect x="40" y="220" width="120" height="52" rx="8" fill="#EEEDFE" stroke="#534AB7" stroke-width="0.5"/>
+      <text x="100" y="239" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#26215C" text-anchor="middle" dominant-baseline="central">RFQ posted</text>
+      <text x="100" y="255" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#534AB7" text-anchor="middle" dominant-baseline="central">buyer needs goods</text>
+      <path d="M164 246L196 246" stroke="#534AB7" stroke-width="1.5" fill="none" marker-end="url(#ar)"/>
+      <rect x="200" y="220" width="120" height="52" rx="8" fill="#EEEDFE" stroke="#534AB7" stroke-width="0.5"/>
+      <text x="260" y="239" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#26215C" text-anchor="middle" dominant-baseline="central">Suppliers invited</text>
+      <text x="260" y="255" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#534AB7" text-anchor="middle" dominant-baseline="central">email + WhatsApp</text>
+      <path d="M324 246L356 246" stroke="#534AB7" stroke-width="1.5" fill="none" marker-end="url(#ar)"/>
+      <rect x="360" y="220" width="120" height="52" rx="8" fill="#EEEDFE" stroke="#534AB7" stroke-width="0.5"/>
+      <text x="420" y="239" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#26215C" text-anchor="middle" dominant-baseline="central">Proposals in</text>
+      <text x="420" y="255" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#534AB7" text-anchor="middle" dominant-baseline="central">private bids</text>
+      <path d="M484 246L516 246" stroke="#534AB7" stroke-width="1.5" fill="none" marker-end="url(#ar)"/>
+      <rect x="520" y="220" width="120" height="52" rx="8" fill="#CECBF6" stroke="#534AB7" stroke-width="0.5"/>
+      <text x="580" y="239" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#26215C" text-anchor="middle" dominant-baseline="central">Awarded</text>
+      <text x="580" y="255" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#534AB7" text-anchor="middle" dominant-baseline="central">purchase order</text>
+
+      <text x="40" y="308" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700" fill="#854F0B" letter-spacing="1">04 — PROCUREMENT: BUYING WITH CONTROL</text>
+      <rect x="40" y="318" width="140" height="52" rx="8" fill="#FAEEDA" stroke="#854F0B" stroke-width="0.5"/>
+      <text x="110" y="337" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#412402" text-anchor="middle" dominant-baseline="central">Requisition</text>
+      <text x="110" y="353" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#854F0B" text-anchor="middle" dominant-baseline="central">budget check</text>
+      <path d="M184 344L216 344" stroke="#854F0B" stroke-width="1.5" fill="none" marker-end="url(#ar)"/>
+      <rect x="220" y="318" width="140" height="52" rx="8" fill="#FAEEDA" stroke="#854F0B" stroke-width="0.5"/>
+      <text x="290" y="337" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#412402" text-anchor="middle" dominant-baseline="central">Approval</text>
+      <text x="290" y="353" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#854F0B" text-anchor="middle" dominant-baseline="central">who signed off</text>
+      <path d="M364 344L396 344" stroke="#854F0B" stroke-width="1.5" fill="none" marker-end="url(#ar)"/>
+      <rect x="400" y="318" width="140" height="52" rx="8" fill="#FAEEDA" stroke="#854F0B" stroke-width="0.5"/>
+      <text x="470" y="337" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#412402" text-anchor="middle" dominant-baseline="central">Purchase order</text>
+      <text x="470" y="353" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#854F0B" text-anchor="middle" dominant-baseline="central">delivery note</text>
+
+      <text x="40" y="406" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700" fill="#993C1D" letter-spacing="1">05 — MONEY AND ACCOUNTS</text>
+      <rect x="40" y="416" width="120" height="52" rx="8" fill="#FAECE7" stroke="#993C1D" stroke-width="0.5"/>
+      <text x="100" y="435" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#4A1B0C" text-anchor="middle" dominant-baseline="central">Expenses</text>
+      <text x="100" y="451" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#993C1D" text-anchor="middle" dominant-baseline="central">money out</text>
+      <path d="M164 442L196 442" stroke="#993C1D" stroke-width="1.5" fill="none" marker-end="url(#ar)"/>
+      <rect x="200" y="416" width="120" height="52" rx="8" fill="#FAECE7" stroke="#993C1D" stroke-width="0.5"/>
+      <text x="260" y="435" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#4A1B0C" text-anchor="middle" dominant-baseline="central">Ledger</text>
+      <text x="260" y="451" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#993C1D" text-anchor="middle" dominant-baseline="central">chart of accounts</text>
+      <path d="M324 442L356 442" stroke="#993C1D" stroke-width="1.5" fill="none" marker-end="url(#ar)"/>
+      <rect x="360" y="416" width="120" height="52" rx="8" fill="#FAECE7" stroke="#993C1D" stroke-width="0.5"/>
+      <text x="420" y="435" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#4A1B0C" text-anchor="middle" dominant-baseline="central">Profit and loss</text>
+      <text x="420" y="451" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#993C1D" text-anchor="middle" dominant-baseline="central">by period</text>
+      <path d="M484 442L516 442" stroke="#993C1D" stroke-width="1.5" fill="none" marker-end="url(#ar)"/>
+      <rect x="520" y="416" width="120" height="52" rx="8" fill="#F5C4B3" stroke="#993C1D" stroke-width="0.5"/>
+      <text x="580" y="435" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#4A1B0C" text-anchor="middle" dominant-baseline="central">Reports</text>
+      <text x="580" y="451" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#993C1D" text-anchor="middle" dominant-baseline="central">by currency</text>
+
+      <text x="40" y="504" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700" fill="#5F5E5A" letter-spacing="1">06 — OPERATING LAYER: WHO CAN DO WHAT, AND WHAT HAPPENED</text>
+      <rect x="40" y="514" width="140" height="44" rx="8" fill="#F1EFE8" stroke="#888780" stroke-width="0.5"/>
+      <text x="110" y="536" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#2C2C2A" text-anchor="middle" dominant-baseline="central">Team and roles</text>
+      <rect x="190" y="514" width="140" height="44" rx="8" fill="#F1EFE8" stroke="#888780" stroke-width="0.5"/>
+      <text x="260" y="536" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#2C2C2A" text-anchor="middle" dominant-baseline="central">Inbox and WhatsApp</text>
+      <rect x="340" y="514" width="140" height="44" rx="8" fill="#F1EFE8" stroke="#888780" stroke-width="0.5"/>
+      <text x="410" y="536" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#2C2C2A" text-anchor="middle" dominant-baseline="central">Superadmin</text>
+      <rect x="490" y="514" width="150" height="44" rx="8" fill="#F1EFE8" stroke="#888780" stroke-width="0.5"/>
+      <text x="565" y="536" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#2C2C2A" text-anchor="middle" dominant-baseline="central">Export and retention</text>
+
+      <text x="40" y="592" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#8a9a92">Blue 61 endpoints · Green 24 · Purple 40 · Amber 26 · Coral 18 · Grey 68 superadmin + 17 settings + 17 auth</text>
+    </svg>
+    <p class="page-no">03</p>
+  </section>
+
+  <!-- 4. WORKFLOW 1 -->
+  <section class="slide">
+    <p class="kicker">Workflow 01</p>
+    <h2>Quote to cash — the reason the product exists</h2>
+    <p class="sub">This is the spine. Everything else either feeds it or reports on it. A quote becomes a job, the job becomes an invoice, the invoice becomes a payment. Each step keeps the proof of the one before it.</p>
+
+    <div class="flow c-blue">
+      <div class="flow-head"><span class="num">01.1</span><h3>Quote</h3><span class="badge live">Live</span></div>
+      <div class="steps">
+        <div class="step"><div class="st">Draft</div><div class="sd">Line items, tax, discount</div></div>
+        <div class="step"><div class="st">Send</div><div class="sd">Email PDF + review link</div></div>
+        <div class="step"><div class="st">Viewed</div><div class="sd">Timestamped, visible to owner</div></div>
+        <div class="step"><div class="st">Approved</div><div class="sd">Customer decides in browser</div></div>
+      </div>
+      <p>Six states: draft, sent, viewed, approved, declined, expired. A sent quote can be revised, but the version the customer actually saw is preserved — so a dispute can always be settled by looking at what was agreed, not what it says today. Quotes carry a revocable public token, so a link can be killed if it leaks.</p>
+    </div>
+
+    <div class="flow c-blue">
+      <div class="flow-head"><span class="num">01.2</span><h3>Job</h3><span class="badge live">Live</span></div>
+      <div class="steps">
+        <div class="step"><div class="st">Planned</div><div class="sd">Milestones and dates</div></div>
+        <div class="step"><div class="st">In progress</div><div class="sd">Costs and photos logged</div></div>
+        <div class="step"><div class="st">Completed</div><div class="sd">Ready to invoice</div></div>
+      </div>
+      <p>An approved quote converts to a job that keeps an immutable snapshot of what was agreed. Costs are recorded by category — materials, labour, supplier, transport, other — with who entered them and when. Customers can be given a progress link that shows milestones without exposing costs or margins.</p>
+    </div>
+
+    <div class="flow c-blue">
+      <div class="flow-head"><span class="num">01.3</span><h3>Invoice, deposit and payment</h3><span class="badge live">Live</span></div>
+      <div class="steps">
+        <div class="step"><div class="st">Invoice</div><div class="sd">From job, with deposit</div></div>
+        <div class="step"><div class="st">Deposit</div><div class="sd">Flagged part-payment</div></div>
+        <div class="step"><div class="st">Payment</div><div class="sd">Cash, bank, M-Pesa</div></div>
+        <div class="step"><div class="st">Receipt</div><div class="sd">PDF, emailed to customer</div></div>
+      </div>
+      <p>Invoices can require a deposit before work starts, tracked separately from the running balance. Every payment is written twice — once as a payment, once as an allocation — so the books can always be reconstructed. Payments are idempotent: a double-click cannot bill a customer twice. Refunds and reallocations are recorded as explicit events with a reason and an author.</p>
+    </div>
+  </section>
+
+  <!-- 5. WORKFLOW 2 -->
+  <section class="slide">
+    <p class="kicker">Workflow 02</p>
+    <h2>Demand capture — turning a stranger into a job</h2>
+    <p class="sub">Most small businesses lose work at the front door: a customer asks for a price and nobody replies fast enough. This workflow makes the reply instant and the request structured.</p>
+
+    <div class="flow c-teal">
+      <div class="flow-head"><span class="num">02.1</span><h3>Public request forms</h3><span class="badge live">Live</span></div>
+      <div class="steps">
+        <div class="step"><div class="st">Customer opens form</div><div class="sd">Link, QR code, or website</div></div>
+        <div class="step"><div class="st">Fills in the job</div><div class="sd">3 fields maximum</div></div>
+        <div class="step"><div class="st">Request lands in inbox</div><div class="sd">No email needed</div></div>
+      </div>
+      <p>Twenty-one industry configurations ship with the product — plumber, electrician, bookshop, pharmacy, school, hospital, salon, printing, events, NGO and more. Each one has its own fields and its own parsing logic, so a booklist and a plumbing brief are not forced into the same box. The deliberate rule: never more than three required fields, because a long public form is where demand dies.</p>
+    </div>
+
+    <div class="flow c-teal">
+      <div class="flow-head"><span class="num">02.2</span><h3>AI drafting — with a hard safety rule</h3><span class="badge live">Live</span></div>
+      <div class="steps">
+        <div class="step"><div class="st">Read the request</div><div class="sd">Text, photo, or PDF</div></div>
+        <div class="step"><div class="st">Match the catalogue</div><div class="sd">Price only if certain</div></div>
+        <div class="step"><div class="st">Draft the quote</div><div class="sd">Owner approves or edits</div></div>
+      </div>
+      <p>A small local language model reads the request and drafts a quote against the business's own catalogue. The rule that matters: the model may only use a catalogue price or a number the customer actually wrote. If it is not sure which item is meant, it leaves the line blank rather than guessing a price. Drafting runs in the background so the customer never waits on it, and a failure never blocks the request.</p>
+    </div>
+
+    <div class="flow c-teal">
+      <div class="flow-head"><span class="num">02.3</span><h3>Document intake</h3><span class="badge partial">Partial</span></div>
+      <p>A customer can send a photo of a handwritten list or a PDF of a school booklist. PDFs are read directly with no external service. Spreadsheets and CSVs import cleanly. Scanned images without a text layer are rejected with a clear message rather than silently producing an empty quote — an honest failure, not a silent one.</p>
+    </div>
+  </section>
+
+  <!-- 6. WORKFLOW 3 -->
+  <section class="slide">
+    <p class="kicker">Workflow 03</p>
+    <h2>Marketplace — the buying side</h2>
+    <p class="sub">The core product sells a business's own work. The marketplace lets that same business buy what it needs, competitively, from other businesses on the platform. It is the most ambitious piece and the least proven.</p>
+
+    <div class="flow c-purple">
+      <div class="flow-head"><span class="num">03.1</span><h3>Request for quotation</h3><span class="badge live">Live</span></div>
+      <div class="steps">
+        <div class="step"><div class="st">Describe the need</div><div class="sd">Items, deadline, budget</div></div>
+        <div class="step"><div class="st">Pick suppliers</div><div class="sd">By category and area</div></div>
+        <div class="step"><div class="st">Invite them</div><div class="sd">Email and WhatsApp</div></div>
+      </div>
+      <p>A buyer posts a structured request with line items and an optional deadline. Suppliers are matched by category and location. Invitations go out by email and — as of this release — by WhatsApp directly from the business's own linked number, instead of a link the buyer had to forward by hand.</p>
+    </div>
+
+    <div class="flow c-purple">
+      <div class="flow-head"><span class="num">03.2</span><h3>Private proposals and award</h3><span class="badge live">Live</span></div>
+      <div class="steps">
+        <div class="step"><div class="st">Supplier bids</div><div class="sd">Only buyer sees it</div></div>
+        <div class="step"><div class="st">Compare side by side</div><div class="sd">Price, timeline, terms</div></div>
+        <div class="step"><div class="st">Award</div><div class="sd">Becomes a purchase order</div></div>
+      </div>
+      <p>The confidentiality rule is structural, not cosmetic: a supplier cannot see a competing bid. The buyer compares proposals side by side and awards one. The award creates a purchase order and, from there, the ordinary procurement workflow. Proposals can be revised, and each revision is kept.</p>
+    </div>
+
+    <div class="callout warn">
+      <h4>The honest caveat</h4>
+      <p>The software is built. What does not exist yet is evidence that buyers and suppliers will actually use it — a real pilot with real requests and real responses. A marketplace without liquidity is an empty room. This is the single largest open question in the product, and it is deliberately deferred until the core product is proven.</p>
+    </div>
+  </section>
+
+  <!-- 7. WORKFLOW 4 + 5 -->
+  <section class="slide">
+    <p class="kicker">Workflows 04 and 05</p>
+    <h2>Procurement control, and the books</h2>
+    <p class="sub">Once money moves, two things must be true: someone was allowed to spend it, and the books can prove where it went.</p>
+
+    <div class="flow c-amber">
+      <div class="flow-head"><span class="num">04</span><h3>Procurement — buying with a paper trail</h3><span class="badge live">Live</span></div>
+      <div class="steps">
+        <div class="step"><div class="st">Requisition</div><div class="sd">Checked against budget</div></div>
+        <div class="step"><div class="st">Approval</div><div class="sd">Named sign-off</div></div>
+        <div class="step"><div class="st">Purchase order</div><div class="sd">Sent to supplier</div></div>
+        <div class="step"><div class="st">Delivery note</div><div class="sd">Goods received</div></div>
+      </div>
+      <p>A requisition is checked against a budget before anyone can spend. Approval records who signed off. The purchase order goes out, and the delivery note closes the loop. Suppliers, price lists and restocking sit alongside so a business can see what it normally pays before it commits.</p>
+    </div>
+
+    <hr class="rule" />
+
+    <div class="flow c-coral">
+      <div class="flow-head"><span class="num">05</span><h3>Accounts — the books, in the same system</h3><span class="badge live">Live</span></div>
+      <div class="steps">
+        <div class="step"><div class="st">Expenses</div><div class="sd">Money out, categorised</div></div>
+        <div class="step"><div class="st">Ledger</div><div class="sd">Chart of accounts</div></div>
+        <div class="step"><div class="st">Profit and loss</div><div class="sd">By period</div></div>
+        <div class="step"><div class="st">Reports</div><div class="sd">Never mixed currencies</div></div>
+      </div>
+      <p>The financial reports never add shillings to dollars. Every total is grouped by currency, and quote value is kept separate from invoiced amounts, collected payments and money still owed. That sounds like a detail; it is the difference between a report an accountant can use and one that quietly lies.</p>
+    </div>
+  </section>
+
+  <!-- 8. WORKFLOW 6 -->
+  <section class="slide">
+    <p class="kicker">Workflow 06</p>
+    <h2>The operating layer — what keeps it trustworthy</h2>
+    <p class="sub">A business will not put its money into software it does not trust. These workflows are not features a customer asks for; they are the conditions for the other five to be usable.</p>
+
+    <div class="cols">
+      <div>
+        <div class="flow c-gray" style="margin-top:0">
+          <div class="flow-head"><h3>Team and permissions</h3></div>
+          <p>Owner, admin and member roles. Invitations expire and can be revoked. Every privileged action is scoped to the tenant that owns the data — one business cannot read, change or even infer another's customers, quotes or invoices.</p>
+        </div>
+        <div class="flow c-gray">
+          <div class="flow-head"><h3>Inbox and WhatsApp</h3></div>
+          <p>Customer conversations land in one inbox, with WhatsApp as a first-class channel from the business's own number. Outbound messages are rate-guarded so a double-send cannot spam a customer.</p>
+        </div>
+      </div>
+      <div>
+        <div class="flow c-gray" style="margin-top:0">
+          <div class="flow-head"><h3>Platform administration</h3></div>
+          <p>Superadmin tools to inspect a workspace when supporting a customer, suspend and restore with a recorded reason, and see delivery failures. Every administrative action is written to an audit log. Access requires mandatory two-factor authentication.</p>
+        </div>
+        <div class="flow c-gray">
+          <div class="flow-head"><h3>Export, retention and recovery</h3></div>
+          <p>An owner can export the entire workspace as structured data at any time, and can request deletion with a typed confirmation. Backups cover both the database and uploaded files together, and a restore has been rehearsed rather than assumed.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="callout">
+      <h4>Why this matters to an investor</h4>
+      <p>Small business software fails on trust, not features. A bookkeeper who cannot export, an owner who cannot prove who approved a payment, or a platform that loses a customer's invoices in a bad deploy will end the relationship. These workflows are what make the other five sellable.</p>
+    </div>
+  </section>
+
+  <!-- 9. SCORECARD -->
+  <section class="slide">
+    <p class="kicker">Where it stands</p>
+    <h2>Honest status, workflow by workflow</h2>
+    <p class="sub">"Live" means it runs in production today. "Partial" means the software exists but a real-world dependency is unfinished. Nothing here is marked live because it compiles.</p>
+
+    <table>
+      <thead>
+        <tr><th style="width:26%">Workflow</th><th style="width:12%">Status</th><th style="width:20%">Endpoints</th><th>What is actually missing</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Quote to cash</strong></td>
+          <td><span class="badge live">Live</span></td>
+          <td class="num-col">61</td>
+          <td>Live payment acceptance with the bank is not yet validated with real money.</td>
+        </tr>
+        <tr>
+          <td><strong>Demand capture</strong></td>
+          <td><span class="badge live">Live</span></td>
+          <td class="num-col">24</td>
+          <td>Scanned-photo intake without a text layer is refused rather than read.</td>
+        </tr>
+        <tr>
+          <td><strong>Marketplace</strong></td>
+          <td><span class="badge ext">Unproven</span></td>
+          <td class="num-col">40</td>
+          <td>No pilot evidence that buyers and suppliers will transact.</td>
+        </tr>
+        <tr>
+          <td><strong>Procurement</strong></td>
+          <td><span class="badge live">Live</span></td>
+          <td class="num-col">26</td>
+          <td>Budget rules are per-workspace; multi-entity consolidation is not built.</td>
+        </tr>
+        <tr>
+          <td><strong>Accounts and reports</strong></td>
+          <td><span class="badge live">Live</span></td>
+          <td class="num-col">18</td>
+          <td>Not a replacement for a licensed accounting package; no tax-filing integration.</td>
+        </tr>
+        <tr>
+          <td><strong>Operating layer</strong></td>
+          <td><span class="badge partial">Mostly live</span></td>
+          <td class="num-col">102</td>
+          <td>Monitoring and alerting are basic; retention policy needs formal sign-off.</td>
+        </tr>
+        <tr>
+          <td><strong>Billing and subscriptions</strong></td>
+          <td><span class="badge partial">Partial</span></td>
+          <td class="num-col">13</td>
+          <td>Plan prices are not final; live billing acceptance awaits merchant activation.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="legend">
+      <span><i class="dot" style="background:#0b5a43"></i>Live in production</span>
+      <span><i class="dot" style="background:#7a4609"></i>Partial — external dependency open</span>
+      <span><i class="dot" style="background:#46399a"></i>Built, demand unproven</span>
+    </div>
+  </section>
+
+  <!-- 10. WHAT IS SOLID -->
+  <section class="slide">
+    <p class="kicker">Strengths</p>
+    <h2>What is genuinely solid</h2>
+
+    <div class="cols">
+      <div>
+        <h3>The money path is honest</h3>
+        <p class="sub">Payments cannot be silently edited or double-counted. Every change to an invoice's balance is recorded as an event with a reason and an author. A quote the customer approved is preserved exactly as they saw it. These are the properties that make the product defensible — most small-business tools get them wrong.</p>
+
+        <h3>It is one system, not five</h3>
+        <p class="sub">The quote, the job, the invoice, the payment and the books share one database. That is why a job's real profit can be calculated: the costs were captured during delivery, not reconstructed at year end from a bank statement.</p>
+      </div>
+      <div>
+        <h3>The safety rules are real</h3>
+        <p class="sub">The AI cannot invent a price. A tenant cannot see another tenant's data. An admin action is logged. A public link can be revoked. These are enforced in code and covered by tests, not promised in a sales deck.</p>
+
+        <h3>Twenty-one industries, one engine</h3>
+        <p class="sub">A plumber and a bookshop get different forms and different drafting logic without forking the product. That is what makes expansion cheap — the next vertical is a configuration, not a rewrite.</p>
+      </div>
+    </div>
+
+    <hr class="rule" />
+    <h4>At a glance</h4>
+    <div class="pill-row">
+      <span class="pill">Versioned quotes</span>
+      <span class="pill">Immutable approved snapshots</span>
+      <span class="pill">Deposits</span>
+      <span class="pill">Partial payments</span>
+      <span class="pill">Refund ledger</span>
+      <span class="pill">Payment reallocation</span>
+      <span class="pill">Auditable reconciliation</span>
+      <span class="pill">Per-currency reporting</span>
+      <span class="pill">Customer progress links</span>
+      <span class="pill">QR request forms</span>
+      <span class="pill">WhatsApp delivery</span>
+      <span class="pill">Mandatory 2FA for admins</span>
+    </div>
+  </section>
+
+  <!-- 11. RISKS -->
+  <section class="slide">
+    <p class="kicker">Risks</p>
+    <h2>What could still go wrong</h2>
+    <p class="sub">Stated plainly, because a report that only lists strengths is not a report.</p>
+
+    <table>
+      <thead><tr><th style="width:30%">Risk</th><th style="width:14%">Severity</th><th>What it means, and what would reduce it</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><strong>Marketplace has no liquidity</strong></td>
+          <td><span class="badge ext">High</span></td>
+          <td>40 endpoints of marketplace software with no proven demand is a cost, not an asset. A narrow concierge pilot with a handful of real buyers would settle this before further build.</td>
+        </tr>
+        <tr>
+          <td><strong>Live payments unvalidated</strong></td>
+          <td><span class="badge partial">High</span></td>
+          <td>The bank integration exists but has not processed real money end to end. One controlled live transaction per payment path is the gate before promising collection to a customer.</td>
+        </tr>
+        <tr>
+          <td><strong>Feature surface outrunning evidence</strong></td>
+          <td><span class="badge partial">Medium</span></td>
+          <td>331 endpoints is a lot for a product without a paying customer cohort. Each workflow needs a named business using it before the next is started.</td>
+        </tr>
+        <tr>
+          <td><strong>Accounting expectations</strong></td>
+          <td><span class="badge partial">Medium</span></td>
+          <td>Reports are currency-safe, but the product is not a filing-grade accounting package. Positioning it as one would create support burden it cannot meet.</td>
+        </tr>
+        <tr>
+          <td><strong>Operational maturity</strong></td>
+          <td><span class="badge partial">Medium</span></td>
+          <td>Deployments are health-gated and restores are rehearsed, but monitoring and alerting are still basic. A production incident would be found by a customer, not by the system.</td>
+        </tr>
+        <tr>
+          <td><strong>Retention policy unsigned</strong></td>
+          <td><span class="badge partial">Low</span></td>
+          <td>Export and deletion exist; the written retention policy needs a formal decision so the product can state its position to a customer.</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- 12. AI INFRASTRUCTURE INVESTMENT -->
+  <section class="slide">
+    <p class="kicker">Investment</p>
+    <h2>The AI upgrade, and what it costs</h2>
+    <p class="lead">Every AI feature in iQuote — request parsing, quote drafting, the bookshop assistant, the in-app assistant — runs on one shared local model. That model is currently the ceiling on quality.</p>
+
+    <div class="callout warn">
+      <h4>Why it is slow today</h4>
+      <p>The production server has 2 CPU cores and no GPU. Measured throughput is <strong>5.9 tokens per second</strong>. A 30-line quote needs roughly 700 tokens, so a single draft takes about <strong>129 seconds</strong>. It works — drafting runs in the background so nobody waits on it — but it is not a feature anyone would call fast.</p>
+    </div>
+
+    <h4 style="margin-top:26px">What a bigger model buys you</h4>
+    <table>
+      <thead><tr><th style="width:26%">Model</th><th style="width:13%">Memory</th><th style="width:20%">Where it runs</th><th>30-line quote</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><strong>Qwen2.5 1.5B</strong><br /><span class="sub">in use today</span></td>
+          <td>1.0 GB</td>
+          <td>Current server, CPU</td>
+          <td class="num-col">129s</td>
+        </tr>
+        <tr>
+          <td><strong>Qwen2.5 3B</strong></td>
+          <td>1.9 GB</td>
+          <td>Current server, CPU</td>
+          <td class="num-col">259s</td>
+        </tr>
+        <tr>
+          <td><strong>Qwen2.5 7B</strong><br /><span class="sub">the target</span></td>
+          <td>4.7 GB</td>
+          <td>12 GB GPU</td>
+          <td class="num-col">~12s</td>
+        </tr>
+        <tr>
+          <td><strong>Qwen2.5 14B</strong></td>
+          <td>9.0 GB</td>
+          <td>24 GB GPU</td>
+          <td class="num-col">~14s</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="footnote" style="margin-top:6px">CPU decoding scales with model size: a 7B on this server would take over ten minutes per quote. A bigger model without a GPU is not an option at any price.</p>
+
+    <hr class="rule" />
+
+    <div class="cols">
+      <div>
+        <h4>Option A — cloud GPU</h4>
+        <h3>~$0.50–1.00 per hour</h3>
+        <p class="sub">An L4 or A10G instance running the 7B model. No hardware to buy, runs only during business hours, and every TrendSCORE product shares it through the existing gateway. <strong>Recommended first step:</strong> test for a month, then decide.</p>
+      </div>
+      <div>
+        <h4>Option B — own the hardware</h4>
+        <h3>~$250–450 once</h3>
+        <p class="sub">A 12–16 GB GPU in a small separate machine. Cheaper over a year if AI usage is constant, and no monthly bill. It must be a <strong>separate box</strong> — never alongside the 20 live containers on the production server.</p>
+      </div>
+    </div>
+
+    <div class="callout">
+      <h4>What it unlocks</h4>
+      <p>The 7B model reads messy supplier lists far more reliably, picks categories sensibly instead of guessing, and drafts quotes that need less correction. Sourcing preview becomes near-instant, and the in-app assistant becomes genuinely useful. All five AI features improve at once, because they share one model.</p>
+    </div>
+
+    <p class="sub" style="margin-bottom:0">The migration is a configuration change, not a rebuild: one environment variable points the gateway at the new model. The deterministic parser and price checks stay in place regardless, so a stronger model can improve quality but can never let a wrong price through.</p>
+    <p class="page-no">12</p>
+  </section>
+
+  <!-- 13. WHERE TO LOOK -->
+  <section class="slide">
+    <p class="kicker">Recommendation</p>
+    <h2>The next four moves</h2>
+    <p class="sub">In order. Each one converts something already built into something that can be defended.</p>
+
+    <div class="flow c-blue">
+      <div class="flow-head"><span class="num">01</span><h3>Prove the core loop with real money</h3></div>
+      <p>Take one business through quote, job, invoice and a real payment. This validates the bank integration and, more importantly, tells you whether the loop matches how a real small business actually works.</p>
+    </div>
+
+    <div class="flow c-teal">
+      <div class="flow-head"><span class="num">02</span><h3>Get three businesses using demand capture weekly</h3></div>
+      <p>The public forms and AI drafting are the cheapest growth lever in the product. Three businesses sending real request links would show whether the front door converts before any further build.</p>
+    </div>
+
+    <div class="flow c-purple">
+      <div class="flow-head"><span class="num">03</span><h3>Run the marketplace as a concierge, not software</h3></div>
+      <p>Match a handful of buyers and suppliers by hand. If they transact, the software has a customer. If they do not, that is a much cheaper answer than building more.</p>
+    </div>
+
+    <div class="flow c-gray">
+      <div class="flow-head"><span class="num">04</span><h3>Close the trust gaps</h3></div>
+      <p>Sign off the retention policy, add alerting, and finalise plan prices. These are small pieces of work that unblock selling to a cautious customer.</p>
+    </div>
+
+    <hr class="rule" />
+    <p class="sub" style="margin-bottom:0">The product is not short of capability. It is short of proof. Every recommendation above is designed to convert existing engineering into evidence — which is the only thing that turns a feature list into a business.</p>
+    <p class="page-no">13</p>
+  </section>
+
+  <!-- 14. GLOSSARY -->
+  <section class="slide">
+    <p class="kicker">Appendix</p>
+    <h2>Plain-English glossary</h2>
+    <p class="sub">For anyone reading this without a technical background.</p>
+
+    <table>
+      <tbody>
+        <tr><td style="width:24%"><strong>Quote</strong></td><td>A priced offer for work, before the customer agrees.</td></tr>
+        <tr><td><strong>Job</strong></td><td>The work that follows an accepted quote, tracked while it happens.</td></tr>
+        <tr><td><strong>Invoice</strong></td><td>The formal bill for work done or goods supplied.</td></tr>
+        <tr><td><strong>Deposit</strong></td><td>Money paid up front, before work begins, counted separately from the final balance.</td></tr>
+        <tr><td><strong>Allocation</strong></td><td>The record of which invoice a payment was applied to — what stops money being counted twice.</td></tr>
+        <tr><td><strong>Reconciliation</strong></td><td>Checking that the recorded payments add up to the invoice, with a written reason when they do not.</td></tr>
+        <tr><td><strong>RFQ</strong></td><td>"Request for quotation" — a buyer asking several suppliers to price the same thing.</td></tr>
+        <tr><td><strong>Purchase order</strong></td><td>A confirmed order to a supplier at an agreed price.</td></tr>
+        <tr><td><strong>Tenant</strong></td><td>One business's workspace. Tenants are isolated from each other by design.</td></tr>
+        <tr><td><strong>Idempotent</strong></td><td>Safe to repeat. Clicking "record payment" twice will not bill the customer twice.</td></tr>
+        <tr><td><strong>Endpoint</strong></td><td>One address the software exposes — roughly, one specific action the system can perform.</td></tr>
+        <tr><td><strong>Migration</strong></td><td>A recorded, reviewable change to the database structure.</td></tr>
+      </tbody>
+    </table>
+
+    <p class="footnote">Figures reflect the codebase at commit 6368281, deployed to production on 4 December 2026. Endpoint and model counts are measured from source, not estimated. AI throughput was measured on the production gateway, not estimated from vendor figures. Status labels follow the project's own acceptance tracker, which requires evidence rather than compilation.</p>
+    <p class="page-no">14</p>
+  </section>
+
+</div>
+</body>
+</html>
