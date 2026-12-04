@@ -43,6 +43,17 @@ describe('extractLineItemsDeterministically', () => {
       .toEqual(['Kenya Primary Atlas', 'Kiswahili-English Dictionary'])
   })
 
+  it('drops a heading that introduces the list', () => {
+    const text = 'Books needed for Form 1:\n1. Kenya Primary Atlas\n2. Kiswahili-English Dictionary'
+    expect(extractLineItemsDeterministically(text).map((item) => item.description))
+      .toEqual(['Kenya Primary Atlas', 'Kiswahili-English Dictionary'])
+  })
+
+  it('reads an "x N" trailing quantity', () => {
+    expect(extractLineItemsDeterministically('A5 exercise book 60 pages x 20')[0])
+      .toMatchObject({ description: 'A5 exercise book 60 pages', quantity: '20' })
+  })
+
   it('drops prose, greetings and totals', () => {
     const text = [
       'Hi, I need the following for our school:',

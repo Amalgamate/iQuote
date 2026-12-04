@@ -115,6 +115,29 @@ function editDistance(a: string, b: string) {
 }
 
 /**
+ * Choose a title that describes the whole request.
+ *
+ * A 1.5B model tends to return just the first item ("Kenya Primary Atlas") even
+ * when the buyer listed two. Prefer the model's title only when it covers more
+ * than one item; otherwise build one from the items themselves.
+ */
+function pickTitle(modelTitle: string, lineItems: Array<{ description: string }>): string {
+  if (!lineItems.length) return modelTitle
+  if (lineItems.length === 1) return modelTitle || lineItems[0].description.slice(0, 150)
+  const modelWords = new Set(modelTitle.toLocaleLowerCase().match(/[a-z0-9]{3,}/g) ?? [])
+  const covered = lineItems.filter((line) => {
+    const words = line.description.toLocaleLowerCase().match(/[a-z0-9]{3,}/g) ?? []
+    return words.some((word) => modelWords.has(word))
+  }).length
+  // A title that names most of the items is a real summary; one that names a
+  // single item loses the rest of the request at a glance.
+  if (modelTitle && covered >= Math.min(lineItems.length, 2)) return modelTitle
+  const names = lineItems.map((line) => line.description)
+  if (names.length === 2) return `${names[0]} and ${names[1]}`.slice(0, 160)
+  return `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`.slice(0, 160)
+}
+
+/**
  * Map the model's category label onto a real supplier label.
  *
  * Two things are accepted:
@@ -224,7 +247,9 @@ export async function prepareSourcingRequest(text: string, candidates: SourcingC
   }).filter((item, index, all) => all.findIndex((candidate) => candidate.supplierOrgId === item.supplierOrgId) === index).slice(0, 10) : []
 
   const result: ParsedSourcingRequest = {
-    title: cleanText(raw.title, 160) || lineItems.slice(0, 3).map((line) => line.description).join(', ').slice(0, 150),
+    // The model's title is only used when it names more than one item; a title
+    // that repeats the first line loses the rest of the request at a glance.
+    title: pickTitle(cleanText(raw.title, 160), lineItems),
     description: cleanText(raw.description, 4000),
     category: resolvedCategory,
     location: cleanText(raw.location, 160),

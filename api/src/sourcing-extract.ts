@@ -22,6 +22,10 @@ const NOISE_PATTERNS: RegExp[] = [
   /^(?:total|subtotal|grand total|vat|tax|balance|amount)\b/i,
   /^(?:note|notes|remarks?|comment|comments?|delivery|payment|terms?|conditions?)\s*[:.-]/i,
   /^(?:quotation|quote|invoice|purchase order|rfq|request for)\b/i,
+  // A heading that introduces the list rather than naming an item:
+  // "Books needed for Form 1:", "Items required:", "Shopping list:".
+  /^(?:items?|list|shopping list|requirements?|order|goods|products?|supplies)\b[^:]{0,40}[:]\s*$/i,
+  /^(?:books?|goods?|items?|products?|supplies|stationery|equipment)\b[^:]{0,40}\b(?:needed|required|requested|wanted|ordered)\b[^:]{0,40}[:]?\s*$/i,
   /^[-=_*~#]{3,}$/,
 ]
 
@@ -31,8 +35,8 @@ const LEADING_QUANTITY = /^\s*(\d{1,6})\s*(?:x|×)?\s*(?:pcs?\.?|pieces?|units?|
 /** A trailing quantity in brackets, e.g. "Exercise book (20)". */
 const TRAILING_BRACKET_QUANTITY = /\s*[\(\[]\s*(\d{1,6})\s*(?:x|pcs?\.?|pieces?|units?|copies)?\s*[\)\]]\s*$/i
 
-/** A trailing "- 20 pcs" or ", qty 20" style quantity. */
-const TRAILING_QUANTITY = /(?:[,;]|\s-\s|\s–\s)\s*(?:qty|quantity)?\s*[:=]?\s*(\d{1,6})\s*(?:pcs?\.?|pieces?|units?|copies|sets?|boxes?|packs?|reams?)?\s*$/i
+/** A trailing "- 20 pcs", ", qty 20", or "x 20" style quantity. */
+const TRAILING_QUANTITY = /(?:[,;]|\s[x×]\s*|\s-\s|\s–\s)\s*(?:qty|quantity)?\s*[:=]?\s*(\d{1,6})\s*(?:pcs?\.?|pieces?|units?|copies|sets?|boxes?|packs?|reams?)?\s*$/i
 
 function cleanLine(value: string): string {
   return value.replace(/\s+/g, ' ').trim()

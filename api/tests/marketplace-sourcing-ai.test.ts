@@ -92,10 +92,29 @@ describe('the model cannot break the request', () => {
     expect(out.request.lineItems.map((line) => line.description)).toEqual(['Kenya Primary Atlas'])
   })
 
-  it('falls back to the first items for a title when the model gives none', async () => {
+  it('builds a title covering every item when the model gives none', async () => {
     aiFails()
     const out = await prepareSourcingRequest('Kenya Primary Atlas\nKiswahili-English Dictionary', candidates)
-    expect(out.request.title).toBe('Kenya Primary Atlas, Kiswahili-English Dictionary')
+    expect(out.request.title).toBe('Kenya Primary Atlas and Kiswahili-English Dictionary')
+  })
+
+  it('replaces a model title that only names the first item', async () => {
+    // Observed in production: the model titled a two-book request with one book.
+    aiReturns({ title: 'Kenya Primary Atlas', description: '', category: '', location: '', lineItems: [], questions: [], assumptions: [], matches: [] })
+    const out = await prepareSourcingRequest('Kenya Primary Atlas\nKiswahili-English Dictionary', candidates)
+    expect(out.request.title).toBe('Kenya Primary Atlas and Kiswahili-English Dictionary')
+  })
+
+  it('keeps a model title that already covers the request', async () => {
+    aiReturns({ title: 'Primary atlas and Kiswahili dictionary', description: '', category: '', location: '', lineItems: [], questions: [], assumptions: [], matches: [] })
+    const out = await prepareSourcingRequest('Kenya Primary Atlas\nKiswahili-English Dictionary', candidates)
+    expect(out.request.title).toBe('Primary atlas and Kiswahili dictionary')
+  })
+
+  it('summarises a long list rather than truncating it', async () => {
+    aiFails()
+    const out = await prepareSourcingRequest('Atlas\nDictionary\nThesaurus\nWorkbook', candidates)
+    expect(out.request.title).toBe('Atlas, Dictionary and 2 more')
   })
 
   it('throws only when the buyer text has no item at all', async () => {
