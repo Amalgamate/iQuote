@@ -170,8 +170,15 @@ function resolveCategory(chosen: string, available: string[]): string {
   })
   const viable = scored.filter((entry) => entry.similarity >= 0.85 || entry.subset)
   if (!viable.length) return ''
-  // Prefer the most specific (longest) acceptable label.
-  return viable.sort((a, b) => (b.subset === a.subset ? b.similarity - a.similarity : Number(b.subset) - Number(a.subset) || b.label.length - a.label.length))[0].label
+  // A whole-word subset is a supplier's shorthand ("print" for "Print &
+  // Branding"), so a full near-miss should always win over one. Among subsets,
+  // prefer the longest, most descriptive label rather than an arbitrary single
+  // word that happens to appear inside it.
+  const nearMisses = viable.filter((entry) => entry.similarity >= 0.85)
+  if (nearMisses.length) {
+    return nearMisses.sort((a, b) => b.similarity - a.similarity || b.label.length - a.label.length)[0].label
+  }
+  return viable.sort((a, b) => b.label.length - a.label.length)[0].label
 }
 
 export async function prepareSourcingRequest(text: string, candidates: SourcingCandidate[]) {

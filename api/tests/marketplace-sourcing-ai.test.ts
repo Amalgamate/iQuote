@@ -173,6 +173,18 @@ describe('hand-typed supplier category labels', () => {
     expect(out.suppliers.map((x) => x.supplierOrgId)).toEqual(['s-print'])
   })
 
+  it('prefers a full label over a single-word supplier shorthand', async () => {
+    // Production saw "print" chosen for a book request because one supplier
+    // typed "print" and the bookshop's label was a misspelling.
+    const mixed = [
+      supplier('s-print', ['print'], ['Nairobi']),
+      supplier('s-book', ['Boks and Stationery'], ['Isiolo']),
+    ]
+    aiReturns({ ...base, category: 'Books and Stationery', location: 'Isiolo', matches: [] })
+    const out = await prepareSourcingRequest('Kenya Primary Atlas', mixed)
+    expect(out.request.category).toBe('Boks and Stationery')
+  })
+
   it('keeps no category and no suppliers when the label matches nothing', async () => {
     aiReturns({ ...base, category: 'Aerospace Tooling', matches: [{ supplierOrgId: 's-build', reason: 'made up' }] })
     const out = await prepareSourcingRequest('cement', candidates)
