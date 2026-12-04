@@ -36,6 +36,7 @@ import { draftScopeQuote, type ScopeAiDraft } from './scope-ai.js'
 import { SCOPES, publicScopeSummary, resolveScopeForBusiness, scopeByRequestSlug, scopeBySlug } from './scope-forms.js'
 import { LEGACY_INDUSTRY_SLUGS, publicScopeCatalogue } from './scope-marketing.js'
 import { prepareSourcingRequest } from './marketplace-sourcing-ai.js'
+import { ENQUIRY_CHANNEL, enquiryDraftExternalId, enquiryDraftMessage, enquiryExternalKey, enquiryRequestExternalId, enquiryRequestMessage, enquirySubject, parseEnquiryExternalKey, type EnquiryConversationRow, type EnquiryKind } from './enquiry-inbox.js'
 
 const prisma = new PrismaClient()
 const googleOAuthClient = new OAuth2Client()
@@ -5579,6 +5580,164 @@ async function ensureQuoteInbox(organisationId: string) {
     }
   }
 }
+// Project public requests into the Inbox as ENQUIRY conversations.
+//
+// The enquiry row stays the source of truth. Each sync rebuilds the thread's
+// synthetic messages (the request itself, plus the AI-drafted reply) from that
+// row, so the inbox view can never drift from the request the customer sent.
+// Messages the business actually sent are ordinary OUTBOUND rows and are left
+// alone — only the synthetic ones are refreshed.
+async function ensureEnquiryInbox(organisationId: string) {
+  const bookshopRows = await prisma.bookshopEnquiry.findMany({ where: { bookshopOrgId: organisationId }, orderBy: { createdAt: 'desc' }, take: 200 })
+  const scopeRows = await prisma.scopeEnquiry.findMany({ where: { organisationId }, orderBy: { createdAt: 'desc' }, take: 200 })
+
+  const rows: EnquiryConversationRow[] = [
+    ...bookshopRows.map((item) => ({
+      id: item.id,
+      kind: 'BOOKSHOP' as EnquiryKind,
+      reference: item.reference,
+      requester: item.parentName,
+      phone: item.phone,
+      headline: item.schoolName ? `Booklist request for ${item.schoolName}` : 'Booklist request',
+      detail: null,
+      location: item.location,
+      extra: null,
+      attachmentUrl: item.attachmentUrl,
+      source: item.source,
+      status: item.status,
+      createdAt: item.createdAt,
+      schoolName: item.schoolName,
+      grade: item.grade,
+      instructions: item.instructions,
+      aiStatus: item.aiStatus,
+      aiDraft: item.aiDraft,
+      aiDraftError: item.aiDraftError,
+      aiDraftedAt: item.aiDraftedAt,
+    })),
+    ...scopeRows.map((item) => ({
+      id: item.id,
+      kind: 'SCOPE' as EnquiryKind,
+      reference: item.reference,
+      requester: item.contactName,
+      phone: item.phone,
+      headline: scopeEnquiryHeadline(item.scope),
+      detail: item.detail,
+      location: item.location,
+      extra: item.extra,
+      attachmentUrl: item.attachmentUrl,
+      source: item.source,
+      status: item.status,
+      createdAt: item.createdAt,
+      scope: item.scope,
+      eventDate: item.eventDate,
+      aiStatus: item.aiStatus,
+      aiDraft: item.aiDraft,
+      aiDraftError: item.aiDraftError,
+      aiDraftedAt: item.aiDraftedAt,
+    })),
+  ]
+
+  for (const row of rows) {
+    const externalKey = enquiryExternalKey(row.kind, row.id)
+    // Link the thread to the customer when we can find them by phone, so the
+    // inbox shows a name and the contact is one click away. Contacts store
+    // WhatsApp-normalised digits, while a web form keeps whatever the customer
+    // typed, so try both forms before giving up.
+    const phoneForms = row.phone
+      ? [...new Set([row.phone, normalizeBusinessWhatsAppRecipient(row.phone)].filter((value): value is string => Boolean(value)))]
+      : []
+    const contact = phoneForms.length
+      ? await prisma.contact.findFirst({ where: { organisationId, phone: { in: phoneForms }, archivedAt: null }, select: { id: true } })
+      : null
+
+    const conversation = await prisma.inboxConversation.upsert({
+      where: { organisationId_channel_externalKey: { organisationId, channel: ENQUIRY_CHANNEL, externalKey } },
+      create: {
+        organisationId,
+        channel: ENQUIRY_CHANNEL,
+        externalKey,
+        subject: enquirySubject(row),
+        contactId: contact?.id ?? null,
+        lastMessageAt: row.createdAt,
+      },
+      update: {
+        subject: enquirySubject(row),
+        ...(contact?.id ? { contactId: contact.id } : {}),
+        // A closed request should leave the "Open conversations" inbox filter,
+        // so mirror the enquiry's own status onto the thread. This runs both
+        // ways: reopening the request reopens the thread.
+        status: row.status === 'CLOSED' ? 'CLOSED' : 'OPEN',
+      },
+    })
+
+    // The request itself: one inbound message, always in sync with the row.
+    const requestExternalId = enquiryRequestExternalId(row)
+    await prisma.inboxMessage.upsert({
+      where: { conversationId_externalId: { conversationId: conversation.id, externalId: requestExternalId } },
+      create: {
+        conversationId: conversation.id,
+        externalId: requestExternalId,
+        direction: 'INBOUND',
+        authorName: row.requester || 'Customer',
+        content: enquiryRequestMessage(row),
+        deliveryStatus: 'RECEIVED',
+        createdAt: row.createdAt,
+      },
+      update: { content: enquiryRequestMessage(row), authorName: row.requester || 'Customer' },
+    })
+
+    // The AI-drafted reply: an outbound DRAFT the business can send or edit.
+    //
+    // Once the draft is sent its externalId is replaced with the provider's
+    // message id, so the stable draft key no longer matches. Look the message
+    // up by its stable id *or* by the sent marker before deciding to create
+    // one — otherwise every inbox reload would re-add a draft that has
+    // already gone out.
+    const draft = enquiryDraftMessage(row)
+    const draftExternalId = enquiryDraftExternalId(row)
+    const existingDraft = await prisma.inboxMessage.findFirst({
+      where: {
+        conversationId: conversation.id,
+        direction: 'OUTBOUND',
+        OR: [
+          { externalId: draftExternalId },
+          { externalId: `sent-${draftExternalId}` },
+        ],
+      },
+      select: { id: true, externalId: true, deliveryStatus: true },
+    })
+    if (existingDraft) {
+      // Already sent — leave the record alone. Still pending — refresh its text
+      // so an edited AI draft shows the new wording.
+      if (existingDraft.deliveryStatus === 'DRAFT' && draft) {
+        await prisma.inboxMessage.update({ where: { id: existingDraft.id }, data: { content: draft.content } })
+      }
+    } else if (draft) {
+      await prisma.inboxMessage.create({
+        data: {
+          conversationId: conversation.id,
+          externalId: draftExternalId,
+          direction: 'OUTBOUND',
+          authorName: 'iQuote assistant',
+          content: draft.content,
+          deliveryStatus: 'DRAFT',
+          createdAt: row.aiDraftedAt ?? row.createdAt,
+        },
+      })
+    } else {
+      // The draft was removed or failed: drop the stale suggestion so the
+      // thread never shows a reply that no longer exists.
+      await prisma.inboxMessage.deleteMany({ where: { conversationId: conversation.id, externalId: draftExternalId } })
+    }
+  }
+}
+
+/** A human-readable headline for a scope enquiry, using the scope registry. */
+function scopeEnquiryHeadline(scope: string) {
+  const definition = scopeBySlug(scope)
+  return definition ? `${definition.requestNoun} request` : 'Request'
+}
+
 async function ensureWhatsAppInbox(organisationId: string) {
   const threads = await prisma.whatsAppAssistantThread.findMany({ where: { organisationId }, orderBy: { updatedAt: 'desc' }, take: 500 })
   for (const thread of threads) {
@@ -5596,7 +5755,7 @@ app.get('/api/inbox', requireAuth, async (req, res) => {
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
   const organisationId = await getOrganisationId(user.id)
   if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
-  await Promise.all([ensureQuoteInbox(organisationId), ensureWhatsAppInbox(organisationId)])
+  await Promise.all([ensureQuoteInbox(organisationId), ensureWhatsAppInbox(organisationId), ensureEnquiryInbox(organisationId)])
   const channel = String(req.query.channel ?? 'ALL').toUpperCase()
   const status = String(req.query.status ?? 'OPEN').toUpperCase()
   const search = String(req.query.search ?? '').trim()
@@ -5604,7 +5763,58 @@ app.get('/api/inbox', requireAuth, async (req, res) => {
   const counts = await prisma.inboxConversation.groupBy({ by: ['channel'], where: { organisationId, status: 'OPEN' }, _count: { _all: true }, _sum: { unreadCount: true } })
   const members = await prisma.user.findMany({ where: { activeOrganisationId: organisationId }, orderBy: { name: 'asc' }, select: { id: true, name: true } })
   const whatsapp = await prisma.whatsAppConnection.findUnique({ where: { organisationId }, select: { status: true, assistantEnabled: true, phoneNumber: true } })
-  return res.json({ conversations: conversations.map((conversation) => ({ ...conversation, latestMessage: conversation.messages[0] ?? null, messages: undefined })), counts: counts.map((row) => ({ channel: row.channel, total: row._count._all, unread: row._sum.unreadCount ?? 0 })), members, channels: { QUOTE: 'CONNECTED', WHATSAPP: whatsapp?.status ?? 'DISCONNECTED', FACEBOOK: 'NOT_CONNECTED', INSTAGRAM: 'NOT_CONNECTED' }, whatsappAssistantEnabled: Boolean(whatsapp?.assistantEnabled) })
+  // Enquiry threads need the request details the inbox list cannot show:
+  // the reference, the status, the AI draft and where to find the attachment.
+  const enquiryKeys = conversations.filter((conversation) => conversation.channel === ENQUIRY_CHANNEL).map((conversation) => parseEnquiryExternalKey(conversation.externalKey)).filter((value): value is { kind: EnquiryKind; enquiryId: string } => Boolean(value))
+  const bookshopEnquiryIds = enquiryKeys.filter((key) => key.kind === 'BOOKSHOP').map((key) => key.enquiryId)
+  const scopeEnquiryIds = enquiryKeys.filter((key) => key.kind === 'SCOPE').map((key) => key.enquiryId)
+  const [bookshopEnquiries, scopeEnquiries] = await Promise.all([
+    bookshopEnquiryIds.length ? prisma.bookshopEnquiry.findMany({ where: { id: { in: bookshopEnquiryIds }, bookshopOrgId: organisationId } }) : [],
+    scopeEnquiryIds.length ? prisma.scopeEnquiry.findMany({ where: { id: { in: scopeEnquiryIds }, organisationId } }) : [],
+  ])
+  const enquiryPayloads: Record<string, unknown> = {}
+  for (const item of bookshopEnquiries) {
+    enquiryPayloads[enquiryExternalKey('BOOKSHOP', item.id)] = {
+      kind: 'BOOKSHOP',
+      reference: item.reference,
+      requester: item.parentName,
+      phone: item.phone,
+      schoolName: item.schoolName,
+      grade: item.grade,
+      location: item.location,
+      instructions: item.instructions,
+      attachmentUrl: item.attachmentUrl ? `/api/bookshop-enquiries/${encodeURIComponent(item.id)}/attachment` : null,
+      source: item.source,
+      status: item.status,
+      aiStatus: item.aiStatus,
+      aiDraft: item.aiDraft,
+      aiDraftError: item.aiDraftError,
+      aiDraftedAt: item.aiDraftedAt,
+      createdAt: item.createdAt,
+    }
+  }
+  for (const item of scopeEnquiries) {
+    enquiryPayloads[enquiryExternalKey('SCOPE', item.id)] = {
+      kind: 'SCOPE',
+      reference: item.reference,
+      requester: item.contactName,
+      phone: item.phone,
+      scope: item.scope,
+      location: item.location,
+      eventDate: item.eventDate,
+      detail: item.detail,
+      extra: item.extra,
+      attachmentUrl: item.attachmentUrl ? `/api/scope-enquiries/${encodeURIComponent(item.id)}/attachment` : null,
+      source: item.source,
+      status: item.status,
+      aiStatus: item.aiStatus,
+      aiDraft: item.aiDraft,
+      aiDraftError: item.aiDraftError,
+      aiDraftedAt: item.aiDraftedAt,
+      createdAt: item.createdAt,
+    }
+  }
+  return res.json({ conversations: conversations.map((conversation) => ({ ...conversation, latestMessage: conversation.messages[0] ?? null, messages: undefined, enquiry: conversation.channel === ENQUIRY_CHANNEL ? (enquiryPayloads[conversation.externalKey] ?? null) : null })), counts: counts.map((row) => ({ channel: row.channel, total: row._count._all, unread: row._sum.unreadCount ?? 0 })), members, channels: { QUOTE: 'CONNECTED', WHATSAPP: whatsapp?.status ?? 'DISCONNECTED', FACEBOOK: 'NOT_CONNECTED', INSTAGRAM: 'NOT_CONNECTED' }, whatsappAssistantEnabled: Boolean(whatsapp?.assistantEnabled) })
 })
 app.get('/api/inbox/:id/messages', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
@@ -5650,6 +5860,37 @@ app.post('/api/inbox/:id/reply', requireTeamRole('OWNER', 'ADMIN'), async (req, 
       return res.status(201).json({ message })
     } catch (sendError) { return res.status(409).json({ message: sendError instanceof Error ? sendError.message : 'Could not send WhatsApp message.' }) }
   }
+  if (conversation.channel === 'ENQUIRY') {
+    // An enquiry thread is a request that arrived over the web. The reply goes
+    // back the way the customer expects a reply: on WhatsApp, to the phone
+    // number they left. The thread itself stays as the written record.
+    const key = parseEnquiryExternalKey(conversation.externalKey)
+    const phone = key
+      ? await prisma.bookshopEnquiry.findFirst({ where: { id: key.enquiryId, bookshopOrgId: organisationId! }, select: { phone: true } })
+        ?? await prisma.scopeEnquiry.findFirst({ where: { id: key.enquiryId, organisationId: organisationId! }, select: { phone: true } })
+      : null
+    if (!phone?.phone) return res.status(400).json({ message: 'This request has no phone number to reply to.' })
+    // Web forms accept the number the customer typed ("0712 345 678"), so put
+    // it in the same international form the rest of WhatsApp sending expects.
+    const recipient = normalizeBusinessWhatsAppRecipient(phone.phone)
+    if (!recipient) return res.status(400).json({ message: 'This request has a phone number WhatsApp cannot use. Ask the customer for a number with a country code.' })
+    try {
+      const providerId = await whatsapp.send(organisationId!, recipient, content)
+      // Keep the stable draft id so a later inbox reload recognises this reply
+      // as already sent instead of re-adding the suggestion.
+      const sentExternalId = draftMessage?.externalId?.startsWith('enquiry-draft-') ? `sent-${draftMessage.externalId}` : providerId
+      const message = draftMessage
+        ? await prisma.inboxMessage.update({ where: { id: draftMessage.id }, data: { externalId: sentExternalId, authorName: user.name, content, deliveryStatus: 'SENT' } })
+        : await prisma.inboxMessage.create({ data: { conversationId: conversation.id, externalId: providerId, direction: 'OUTBOUND', authorName: user.name, content, deliveryStatus: 'SENT' } })
+      await prisma.inboxConversation.update({ where: { id: conversation.id }, data: { lastMessageAt: message.createdAt } })
+      // Replying to a new request means the business has picked it up.
+      if (key) {
+        if (key.kind === 'BOOKSHOP') await prisma.bookshopEnquiry.updateMany({ where: { id: key.enquiryId, bookshopOrgId: organisationId!, status: 'NEW' }, data: { status: 'REVIEWING' } })
+        else await prisma.scopeEnquiry.updateMany({ where: { id: key.enquiryId, organisationId: organisationId!, status: 'NEW' }, data: { status: 'REVIEWING' } })
+      }
+      return res.status(201).json({ message })
+    } catch (sendError) { return res.status(409).json({ message: sendError instanceof Error ? sendError.message : 'Could not send this reply.' }) }
+  }
   return res.status(400).json({ message: 'This channel does not support replies yet.' })
 })
 app.post('/api/whatsapp/send-message', requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
@@ -5678,7 +5919,20 @@ app.patch('/api/inbox/:id', requireTeamRole('OWNER', 'ADMIN'), async (req, res) 
   const assignedToId = req.body?.assignedToId === undefined ? conversation.assignedToId : req.body.assignedToId ? String(req.body.assignedToId) : null
   if (!['OPEN', 'CLOSED', 'SNOOZED'].includes(status)) return res.status(400).json({ message: 'Choose open, closed, or snoozed.' })
   if (assignedToId && !await prisma.user.findFirst({ where: { id: assignedToId, activeOrganisationId: organisationId } })) return res.status(400).json({ message: 'Choose a team member in this workspace.' })
-  return res.json({ conversation: await prisma.inboxConversation.update({ where: { id: conversation.id }, data: { status, assignedToId } }) })
+  const updated = await prisma.inboxConversation.update({ where: { id: conversation.id }, data: { status, assignedToId } })
+  // Closing an enquiry thread closes the request it came from, so the request
+  // list and the inbox never disagree about what is still outstanding.
+  if (conversation.channel === ENQUIRY_CHANNEL) {
+    const key = parseEnquiryExternalKey(conversation.externalKey)
+    if (key) {
+      const enquiryStatus = status === 'CLOSED' ? 'CLOSED' : status === 'OPEN' ? 'NEW' : undefined
+      if (enquiryStatus) {
+        if (key.kind === 'BOOKSHOP') await prisma.bookshopEnquiry.updateMany({ where: { id: key.enquiryId, bookshopOrgId: organisationId! }, data: { status: enquiryStatus } })
+        else await prisma.scopeEnquiry.updateMany({ where: { id: key.enquiryId, organisationId: organisationId! }, data: { status: enquiryStatus } })
+      }
+    }
+  }
+  return res.json({ conversation: updated })
 })
 
 app.get('/api/notifications', requireAuth, async (req, res) => {

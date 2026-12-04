@@ -527,6 +527,9 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const [businessForm, setBusinessForm] = useState(emptyBusiness)
   const [industryTypes, setIndustryTypes] = useState<IndustryTypeOption[]>([])
   const [staffMenuOpen, setStaffMenuOpen] = useState(false)
+  // The request the user wants to open in the Inbox. Set when they click a
+  // request in the Booklist/Scope requests list.
+  const [inboxEnquiryId, setInboxEnquiryId] = useState<string | null>(null)
   const savedBusinessType = businessForm.businessType?.trim() ?? ''
   const savedBusinessTypeIsListed = industryTypes.some((option) => option.name === savedBusinessType)
   const industryTypeOptions = savedBusinessType && !savedBusinessTypeIsListed
@@ -1745,6 +1748,11 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     setCatalogueKindFilter(view)
     changePage('services')
   }
+  // Open a request inside the Inbox, where the conversation lives.
+  const openEnquiryInInbox = (enquiryId: string) => {
+    setInboxEnquiryId(enquiryId)
+    changePage('inbox')
+  }
   const openApprovedQuotes = () => {
     changePage('quotes')
     setQuoteStatusFilter('APPROVED')
@@ -1861,9 +1869,9 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
         {page === 'dashboard' && business && <CustomerDashboard user={user} business={business} quotes={quotes} customers={customers} chartRange={chartRange} chartData={chartData} onRangeChange={setChartRange} onNewQuote={startNewQuote} onViewQuotes={() => changePage('quotes')} onViewCustomers={() => changePage('contacts')} onViewServices={() => changePage('services')} onViewSettings={() => changePage('settings')} onOpenQuote={openQuote} bookshopOpenCount={bookshopEnquiryCount} bookshopNewCount={bookshopNewCount} onViewBooklistRequests={() => changePage('booklist-requests')} />}
 
-        {page === 'booklist-requests' && isBookshop && <div className="workspace-content"><BookshopEnquiriesPanel onCreateQuote={(enquiry) => { void startQuoteFromBookshopEnquiry(enquiry) }} /></div>}
+        {page === 'booklist-requests' && isBookshop && <div className="workspace-content"><BookshopEnquiriesPanel onCreateQuote={(enquiry) => { void startQuoteFromBookshopEnquiry(enquiry) }} onOpenInInbox={openEnquiryInInbox} /></div>}
 
-        {page === 'scope-requests' && !isBookshop && <div className="workspace-content"><ScopeEnquiriesPanel scope={currentScope} onCreateQuote={(enquiry) => { void startQuoteFromScopeEnquiry(enquiry) }} /></div>}
+        {page === 'scope-requests' && !isBookshop && <div className="workspace-content"><ScopeEnquiriesPanel scope={currentScope} onCreateQuote={(enquiry) => { void startQuoteFromScopeEnquiry(enquiry) }} onOpenInInbox={openEnquiryInInbox} /></div>}
 
         {page === 'marketplace' && (
           <section className="workspace-content marketplace-page">
@@ -1951,9 +1959,8 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
           </section>
         )}
 
-        {(page === 'contacts' || page === 'inbox') && <section className="workspace-content operations-desk-nav"><nav className="operations-desk-tabs" aria-label="Operations Desk sections"><button type="button" className={page === 'inbox' ? 'active' : ''} aria-current={page === 'inbox' ? 'page' : undefined} onClick={() => changePage('inbox')}>Inbox &amp; conversations</button><button type="button" className={page === 'contacts' ? 'active' : ''} aria-current={page === 'contacts' ? 'page' : undefined} onClick={() => changePage('contacts')}>People &amp; organisations</button></nav></section>}
         {page === 'contacts' && <ContactsModule user={user} roleFilter={contactsRoleFilter} onCustomersChanged={() => void loadCustomers()} />}
-        {page === 'inbox' && <InboxModule user={user} onOpenQuote={(quoteId) => void openConversation(quoteId)} />}
+        {page === 'inbox' && <InboxModule user={user} onOpenQuote={(quoteId) => void openConversation(quoteId)} openEnquiryId={inboxEnquiryId} />}
         {page === 'services' && (
           <section className="workspace-content">
             <div className="list-toolbar"><div><p className="workspace-eyebrow">Catalogue & pricing</p><h2>{catalogueKindFilter === 'PRODUCT' ? 'Products' : catalogueKindFilter === 'SERVICE' ? 'Services' : 'Products & services'}</h2><p>Manage the items you sell and the prices customers see on quotes.</p></div><div className="catalogue-toolbar-actions"><label className="catalogue-view-control"><span>Inside this module</span><select className="input-control" value={catalogueKindFilter} onChange={(event) => changeCatalogueView(event.target.value as 'ALL' | 'PRODUCT' | 'SERVICE' | 'price-lists')}><option value="ALL">All products &amp; services</option><option value="PRODUCT">Products</option><option value="SERVICE">Services</option><option value="price-lists">Price lists</option></select></label><DataTransferPanel kind="catalogue" search={search} enabled={user.teamRole === 'OWNER' || user.teamRole === 'ADMIN'} onImported={() => void loadWorkspace()} /><button className="button button-primary" type="button" onClick={() => openServiceForm(undefined, catalogueKindFilter === 'PRODUCT' ? 'PRODUCT' : 'SERVICE')}>Add {catalogueKindFilter === 'PRODUCT' ? 'product' : catalogueKindFilter === 'SERVICE' ? 'service' : 'item'}</button></div></div>

@@ -100,16 +100,11 @@ export function isBookshopBusiness(businessType: string | null | undefined) {
   return Boolean(businessType && /bookshop|book store|bookstore|stationery/.test(businessType.toLowerCase()))
 }
 
-export default function BookshopEnquiriesPanel({ onCreateQuote, compact = false }: { onCreateQuote: (enquiry: BookshopEnquiry) => void; compact?: boolean }) {
+export default function BookshopEnquiriesPanel({ onCreateQuote, onOpenInInbox, compact = false }: { onCreateQuote: (enquiry: BookshopEnquiry) => void; onOpenInInbox?: (enquiryId: string) => void; compact?: boolean }) {
   const [enquiries, setEnquiries] = useState<BookshopEnquiry[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [filter, setFilter] = useState<FilterKey>('OPEN')
-  const [busyId, setBusyId] = useState<string | null>(null)
-  const [draftingId, setDraftingId] = useState<string | null>(null)
-  const [copiedId, setCopiedId] = useState<string | null>(null)
-  const [sentId, setSentId] = useState<string | null>(null)
-  const [selectedEnquiryId, setSelectedEnquiryId] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -123,13 +118,6 @@ export default function BookshopEnquiriesPanel({ onCreateQuote, compact = false 
 
   useEffect(() => { void load() }, [load])
 
-  useEffect(() => {
-    if (!selectedEnquiryId) return
-    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setSelectedEnquiryId(null) }
-    window.addEventListener('keydown', closeOnEscape)
-    return () => window.removeEventListener('keydown', closeOnEscape)
-  }, [selectedEnquiryId])
-
   // The server drafts each request in the background the moment it arrives.
   // Poll while anything is still in flight so the card flips to "ready" on its
   // own, then stop: no polling once every request has settled.
@@ -139,59 +127,6 @@ export default function BookshopEnquiriesPanel({ onCreateQuote, compact = false 
     const timer = window.setInterval(() => { void load() }, 6000)
     return () => window.clearInterval(timer)
   }, [inFlight, load])
-
-  const updateStatus = async (item: BookshopEnquiry, status: BookshopEnquiry['status']) => {
-    setBusyId(item.id)
-    try {
-      await apiRequest(`/api/bookshop-enquiries/${encodeURIComponent(item.id)}`, { method: 'PATCH', body: JSON.stringify({ status }) })
-      setEnquiries((current) => current.map((row) => row.id === item.id ? { ...row, status } : row))
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Could not update request status.')
-    } finally { setBusyId(null) }
-  }
-
-  const regenerateDraft = async (item: BookshopEnquiry) => {
-    setDraftingId(item.id)
-    setError('')
-    setEnquiries((current) => current.map((row) => row.id === item.id ? { ...row, aiStatus: 'DRAFTING' } : row))
-    try {
-      const response = await apiRequest<{ aiStatus: AiStatus; aiDraft: BookshopAiDraft; aiDraftedAt: string | null }>(
-        `/api/bookshop-enquiries/${encodeURIComponent(item.id)}/ai-draft`,
-        { method: 'POST', body: JSON.stringify({}) },
-      )
-      setEnquiries((current) => current.map((row) => row.id === item.id
-        ? { ...row, aiStatus: response.aiStatus, aiDraft: response.aiDraft, aiDraftError: null, aiDraftedAt: response.aiDraftedAt }
-        : row))
-    } catch (requestError) {
-      const message = requestError instanceof Error ? requestError.message : 'Could not draft this quote.'
-      setError(message)
-      setEnquiries((current) => current.map((row) => row.id === item.id
-        ? { ...row, aiStatus: 'FAILED', aiDraftError: message }
-        : row))
-    } finally { setDraftingId(null) }
-  }
-
-  const sendReplyWithBaileys = async (item: { id: string; phone: string }, reply: string) => {
-    setBusyId(item.id)
-    setError('')
-    try {
-      await apiRequest('/api/whatsapp/send-message', { method: 'POST', body: JSON.stringify({ phone: item.phone, content: reply }) })
-      setSentId(item.id)
-      window.setTimeout(() => setSentId((current) => current === item.id ? null : current), 2500)
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Could not send with Baileys.')
-    } finally { setBusyId(null) }
-  }
-
-  const copyReply = async (item: BookshopEnquiry, reply: string) => {
-    try {
-      await navigator.clipboard.writeText(reply)
-      setCopiedId(item.id)
-      window.setTimeout(() => setCopiedId((current) => current === item.id ? null : current), 2000)
-    } catch {
-      setError('Could not copy. Select the text and copy it manually.')
-    }
-  }
 
   const newCount = enquiries.filter((item) => item.status === 'NEW').length
   const openCount = enquiries.filter((item) => item.status !== 'CLOSED').length
@@ -227,11 +162,13 @@ export default function BookshopEnquiriesPanel({ onCreateQuote, compact = false 
           <p>Share your booklist request link or QR code — anything a parent sends will land here.</p>
         </div>
       : visible.length === 0 ? <div className="panel-empty"><p>No requests in this view.</p></div>
-      : <div className="bookshop-enquiry-list">{visible.some((item) => item.id === selectedEnquiryId) && <div className="bookshop-drawer-backdrop" onClick={() => setSelectedEnquiryId(null)} aria-hidden="true" />}{visible.map((item) => {
+      : <div className="bookshop-enquiry-list">{visible.map((item) => {
         const headline = item.schoolName || item.parentName
         const subline = [item.schoolName ? item.parentName : '', item.grade].filter(Boolean).join(' · ')
-        const selected = selectedEnquiryId === item.id
-        return <article className={`bookshop-enquiry-card status-${item.status.toLowerCase()} ${selected ? 'is-drawer-open' : ''}`} key={item.id} role={selected ? 'dialog' : 'button'} aria-modal={selected || undefined} aria-label={`${headline}, ${STATUS_LABELS[item.status]} request`} tabIndex={0} onClick={() => setSelectedEnquiryId(item.id)} onKeyDown={(event) => { if (!selected && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setSelectedEnquiryId(item.id) } }}>
+        // Clicking a request opens it in the Inbox, where the conversation and
+        // the reply box live.
+        const openRequest = () => { onOpenInInbox?.(item.id) }
+        return <article className={`bookshop-enquiry-card status-${item.status.toLowerCase()}`} key={item.id} role="button" aria-label={`${headline}, ${STATUS_LABELS[item.status]} request`} tabIndex={0} onClick={openRequest} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openRequest() } }}>
           <div className="bookshop-enquiry-top">
             <div className="bookshop-enquiry-title">
               <span className={`bookshop-avatar avatar-${item.status.toLowerCase()}`} aria-hidden="true">{headline.slice(0, 1).toUpperCase()}</span>
@@ -241,91 +178,19 @@ export default function BookshopEnquiriesPanel({ onCreateQuote, compact = false 
               </div>
             </div>
             <span className={`status-badge status-${item.status.toLowerCase()}`}>{STATUS_LABELS[item.status]}</span>
-            {selected && <button type="button" className="bookshop-drawer-close" aria-label="Close request details" onClick={(event) => { event.stopPropagation(); setSelectedEnquiryId(null) }}>×</button>}
           </div>
           <div className="bookshop-enquiry-meta">
             <span className="meta-pill"><Icon path="clock" size={11} />{new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(item.createdAt))}</span>
             <span className="meta-pill"><Icon path="pin" size={11} />{item.location}</span>
             <span className="meta-pill meta-ref">{item.reference}</span>
             <span className="meta-pill meta-source">{item.source.toLowerCase().replaceAll('_', ' ').replaceAll('-', ' ')}</span>
+            {item.aiStatus === 'READY' && <span className="meta-pill meta-ai-ready"><Icon path="sparkle" size={11} />AI draft ready</span>}
+            {(item.aiStatus === 'QUEUED' || item.aiStatus === 'DRAFTING') && <span className="meta-pill meta-ai-ready"><Icon path="sparkle" size={11} />Drafting…</span>}
           </div>
-          {item.instructions && <p className="bookshop-enquiry-notes">{item.instructions}</p>}
-          {item.attachmentUrl && <a className="bookshop-enquiry-attachment" href={item.attachmentUrl} target="_blank" rel="noreferrer"><Icon path="file" size={12} />Open attached list</a>}
-
-          {(() => {
-            const draft = item.aiDraft
-            const drafting = item.aiStatus === 'QUEUED' || item.aiStatus === 'DRAFTING' || draftingId === item.id
-            if (drafting) {
-              return <div className="bookshop-ai-card is-busy">
-                <span className="bookshop-ai-badge"><Icon path="sparkle" size={11} />AI draft</span>
-                <p className="bookshop-ai-status"><span className="bookshop-ai-dot" />Reading the booklist and pricing each title…</p>
-              </div>
-            }
-            if (item.aiStatus === 'FAILED') {
-              return <div className="bookshop-ai-card is-failed">
-                <span className="bookshop-ai-badge"><Icon path="sparkle" size={11} />AI draft</span>
-                <p className="bookshop-ai-status">{item.aiDraftError || 'The draft could not be prepared. You can still quote by hand.'}</p>
-                <button className="bookshop-action" type="button" onClick={() => void regenerateDraft(item)}><Icon path="refresh" size={12} />Try AI again</button>
-              </div>
-            }
-            if (!draft) {
-              return <div className="bookshop-ai-card is-idle">
-                <span className="bookshop-ai-badge"><Icon path="sparkle" size={11} />AI draft</span>
-                <p className="bookshop-ai-status">No draft yet. Let AI read this list and price it from your catalogue.</p>
-                <button className="bookshop-action bookshop-action-ai" type="button" onClick={() => void regenerateDraft(item)}><Icon path="sparkle" size={12} />Draft with AI</button>
-              </div>
-            }
-            const priced = draft.lines.filter((line) => !line.needsPrice)
-            const total = priced.reduce((sum, line) => sum + line.quantity * line.unitPrice * (1 + (line.taxRate ?? 0) / 100), 0)
-            return <div className="bookshop-ai-card is-ready">
-              <div className="bookshop-ai-head">
-                <span className="bookshop-ai-badge"><Icon path="sparkle" size={11} />AI draft ready</span>
-                <span className="bookshop-ai-summary">
-                  {draft.lines.length} {draft.lines.length === 1 ? 'title' : 'titles'}
-                  {' · '}{priced.length} priced
-                  {draft.needsPricingCount > 0 && <strong className="bookshop-ai-warn"> · {draft.needsPricingCount} to price</strong>}
-                  {priced.length > 0 && <span className="bookshop-ai-total"> ≈ Ksh {total.toLocaleString('en-KE', { maximumFractionDigits: 2 })}</span>}
-                </span>
-              </div>
-
-              <ul className="bookshop-ai-lines">
-                {draft.lines.slice(0, 6).map((line, index) => <li key={index} className={line.needsPrice ? 'needs-price' : ''}>
-                  <span className="ai-line-title">{line.description}</span>
-                  <span className="ai-line-meta">
-                    ×{line.quantity}
-                    {line.needsPrice ? <em> price needed</em> : <em> @ {line.unitPrice.toLocaleString('en-KE')}</em>}
-                  </span>
-                </li>)}
-                {draft.lines.length > 6 && <li className="ai-line-more">+ {draft.lines.length - 6} more</li>}
-              </ul>
-
-              {draft.noCatalogueMatch && <p className="bookshop-ai-hint">None of these matched your catalogue, so prices are blank. Add the books to your catalogue, then draft again to price them automatically.</p>}
-
-              <div className="bookshop-ai-reply">
-                <span className="ai-reply-label">Suggested reply</span>
-                <p>{draft.reply}</p>
-                <div className="bookshop-ai-reply-actions">
-                  <button className="bookshop-action" type="button" onClick={() => void copyReply(item, draft.reply)}>
-                    <Icon path="copy" size={12} />{copiedId === item.id ? 'Copied' : 'Copy'}
-                  </button>
-                  <button className="bookshop-action bookshop-action-wa" type="button" disabled={busyId === item.id} onClick={() => void sendReplyWithBaileys(item, draft.reply)}>
-                    <Icon path="whatsapp" size={12} />{busyId === item.id ? 'Sending…' : sentId === item.id ? 'Sent with Baileys' : 'Send with Baileys'}
-                  </button>
-                  <button className="bookshop-action" type="button" onClick={() => void regenerateDraft(item)}>
-                    <Icon path="refresh" size={12} />Redraft
-                  </button>
-                </div>
-              </div>
-            </div>
-          })()}
 
           <div className="bookshop-enquiry-actions">
-            <a className="bookshop-action bookshop-action-call" href={`tel:${encodeURIComponent(item.phone)}`}><Icon path="phone" size={12} />{item.phone}</a>
-            <button className="bookshop-action bookshop-action-quote" type="button" disabled={busyId === item.id} onClick={() => onCreateQuote(item)}><Icon path="quote" size={12} />{item.aiDraft ? 'Review AI draft' : 'Prepare quote'}</button>
-            {item.status === 'NEW' && <button className="bookshop-action" type="button" disabled={busyId === item.id} onClick={() => void updateStatus(item, 'REVIEWING')}><Icon path="check" size={12} />Mark reviewing</button>}
-            {item.status === 'REVIEWING' && <button className="bookshop-action" type="button" disabled={busyId === item.id} onClick={() => void updateStatus(item, 'QUOTED')}><Icon path="check" size={12} />Mark quoted</button>}
-            {item.status === 'CLOSED' && <button className="bookshop-action" type="button" disabled={busyId === item.id} onClick={() => void updateStatus(item, 'NEW')}><Icon path="reopen" size={12} />Reopen</button>}
-            {item.status !== 'CLOSED' && <button className="bookshop-action bookshop-action-close" type="button" disabled={busyId === item.id} onClick={() => void updateStatus(item, 'CLOSED')}><Icon path="x" size={12} />Close</button>}
+            <button className="bookshop-action bookshop-action-open" type="button" onClick={openRequest}><Icon path="inbox" size={12} />Open in inbox</button>
+            <button className="bookshop-action bookshop-action-quote" type="button" onClick={(event) => { event.stopPropagation(); onCreateQuote(item) }}><Icon path="quote" size={12} />{item.aiDraft ? 'Review AI draft' : 'Prepare quote'}</button>
           </div>
         </article>
       })}</div>}

@@ -154,6 +154,51 @@
 .inbox-welcome > span { display: grid; width: 52px; height: 52px; place-items: center; border-radius: 50%; background: #eaf5ef; color: #13795b; font-size: 22px; }
 .inbox-welcome h3 { margin: 14px 0 4px; color: #33483c; font-size: 15px; }
 .inbox-welcome p { max-width: 390px; font-size: 11px; line-height: 1.6; }
+
+/* Enquiry (request) threads inside the inbox */
+.inbox-enquiry-card { display: grid; gap: 10px; padding: 12px 14px; border-bottom: 1px solid #e7ece8; background: #fcfdfc; }
+.inbox-enquiry-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.inbox-enquiry-kind { color: #5d6f64; font-size: 10px; font-weight: 650; }
+.inbox-enquiry-facts { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0; }
+.inbox-enquiry-facts > div { display: flex; gap: 5px; align-items: baseline; }
+.inbox-enquiry-facts dt { color: #8a978f; font-size: 9px; }
+.inbox-enquiry-facts dd { margin: 0; color: #415449; font-size: 10px; font-weight: 600; }
+.inbox-enquiry-detail { margin: 0; padding: 9px 11px; border-left: 3px solid #dfe9e3; border-radius: 0 8px 8px 0; background: #f4f8f5; color: #44564b; font-size: 11px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.inbox-enquiry-draft { display: grid; gap: 7px; padding: 10px 11px; border: 1px solid #e4ede7; border-radius: 10px; background: #fff; }
+.inbox-enquiry-draft .bookshop-ai-lines { margin: 0; padding: 0; list-style: none; }
+.inbox-enquiry-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.inbox-thread-pane-empty { display: grid; flex: 1; align-content: center; justify-items: center; gap: 10px; padding: 30px; color: #738179; text-align: center; }
+.inbox-thread-pane-empty p { margin: 0; font-size: 11px; }
+.inbox-enquiry { background: #eaf5ef; color: #176b4b; }
+.workspace-root .inbox-module .inbox-enquiry-facts dt { font-size: 11px; }
+.workspace-root .inbox-module .inbox-enquiry-facts dd { font-size: 12px; }
+.workspace-root .inbox-module .inbox-enquiry-detail { font-size: 12px; }
+.workspace-root .inbox-module .inbox-enquiry-kind { font-size: 12px; }
+.workspace-root .workspace-content.inbox-module { width: 100%; max-width: none; min-height: calc(100vh - 68px); grid-template-rows: auto minmax(0,1fr); gap: 12px; padding: 12px clamp(16px,2.2vw,32px) 24px; }
+.workspace-root .inbox-module .inbox-heading > div:first-child { display: grid; align-items: start; gap: 3px; }
+.workspace-root .inbox-module .inbox-heading > div:first-child > .workspace-eyebrow { max-width: none; font-size: 11px; }
+.workspace-root .inbox-module .inbox-heading > div:first-child > .workspace-eyebrow::after { content: none; }
+.workspace-root .inbox-module .inbox-heading > div:first-child > h2 { color: #1d3329; font-size: 24px; font-weight: 700; }
+.workspace-root .inbox-module .inbox-heading > div:first-child > p:not(.workspace-eyebrow) { display: block; margin: 0; color: #65756a; font-size: 14px; }
+.workspace-root .inbox-module .inbox-workspace { min-height: min(780px,calc(100vh - 168px)); grid-template-columns: minmax(280px,320px) minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); }
+.workspace-root .inbox-module .inbox-channel-list { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; overflow-x: auto; padding: 10px 14px; border-bottom: 1px solid #e7ece8; }
+.workspace-root .inbox-module .inbox-channel-list button { flex: 0 0 auto; gap: 8px; padding: 7px 12px; font-size: 14px; white-space: nowrap; }
+.workspace-root .inbox-module .inbox-channel-list .inbox-channel-icon { width: 25px; height: 25px; }
+.workspace-root .inbox-module .inbox-channel-list button { font-size: 14px; }
+.workspace-root .inbox-module .inbox-conversation-copy strong { font-size: 14px; }
+.workspace-root .inbox-module .inbox-conversation-copy time,.workspace-root .inbox-module .inbox-conversation-copy em { font-size: 11px; }
+.workspace-root .inbox-module .inbox-conversation-copy > small { font-size: 12px; }
+.workspace-root .inbox-module .inbox-unread-badge { font-size: 11px; }
+.workspace-root .inbox-module .inbox-thread-header strong { font-size: 14px; }
+.workspace-root .inbox-module .inbox-thread-header small,.workspace-root .inbox-module .inbox-message small,.workspace-root .inbox-module .inbox-message em { font-size: 12px; }
+.workspace-root .inbox-module .inbox-thread-actions .input-control,.workspace-root .inbox-module .inbox-thread-actions .button { font-size: 12px; }
+.workspace-root .inbox-module .inbox-message p { font-size: 14px; }
+.workspace-root .inbox-module .inbox-reply-form small { font-size: 12px; }
+.workspace-root .inbox-module .inbox-context-pane h3 { font-size: 14px; }
+.workspace-root .inbox-module .inbox-channel-status strong,.workspace-root .inbox-module .inbox-context-note strong { font-size: 13px; }
+.workspace-root .inbox-module .inbox-channel-status small,.workspace-root .inbox-module .inbox-context-note p,.workspace-root .inbox-module .inbox-contact-card strong,.workspace-root .inbox-module .inbox-contact-card span,.workspace-root .inbox-module .inbox-contact-card a { font-size: 12px; }
+.workspace-root .inbox-module .inbox-context-note a { font-size: 13px; }
+.workspace-root .inbox-module .inbox-welcome p { font-size: 14px; }
 .workspace-root .dashboard-welcome { margin-bottom: 8px; }
 .workspace-root .dashboard-welcome h2 { color: #172b23; font-family: Georgia, "Times New Roman", serif; font-size: clamp(26px, 3vw, 36px); font-weight: 500; letter-spacing: -.04em; }
 .workspace-root .metric-grid-four { grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: stretch; gap: 14px; }
@@ -1926,6 +1971,17 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
   .inbox-thread-actions .input-control { flex: 1; }
   .inbox-message { max-width: 94%; }
 }
+@media (max-width: 1120px) {
+  .workspace-root .inbox-module .inbox-workspace { grid-template-columns: minmax(235px,280px) minmax(0,1fr); }
+}
+@media (max-width: 760px) {
+  .workspace-root .inbox-module .inbox-workspace { min-height: calc(100vh - 190px); grid-template-columns: minmax(190px,38%) minmax(0,1fr); }
+}
+@media (max-width: 540px) {
+  .workspace-root .inbox-module .inbox-workspace { display: flex; min-height: calc(100vh - 155px); flex-direction: column; }
+  .workspace-root .inbox-module .inbox-list-pane { max-height: 38vh; }
+  .workspace-root .inbox-module .inbox-thread-pane { min-height: 52vh; }
+}
 
 .rfq-invitation-count { display: inline-flex; align-items: center; min-height: 24px; padding: 0 8px; border: 1px solid #dfe9e1; border-radius: 999px; background: #f7faf7; color: #35483c; font-size: 10px; font-weight: 650; white-space: nowrap; }
 .rfq-success { margin: 0; padding: 10px 12px; border: 1px solid #cfe5d6; border-radius: 7px; background: #f2faf4; color: #176b4b; font-size: 12px; }
@@ -2100,24 +2156,20 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
 .bookshop-filter-chip.filter-quoted.active{background:#176b4b;border-color:#176b4b}
 .bookshop-filter-chip.filter-closed.active{background:#7a8a81;border-color:#7a8a81}
 
-/* Cards */
+/* Cards — a compact summary row; the details live in the Inbox. */
 .bookshop-enquiry-list{display:flex;flex-direction:column;gap:0;border:1px solid #e4ece7;border-radius:12px;background:#fff;overflow:visible}
 .bookshop-enquiry-card{position:relative;display:grid;grid-template-columns:minmax(200px,1fr) minmax(280px,1.3fr) auto;align-items:center;gap:12px;min-width:0;padding:9px 12px 9px 14px;border:0;border-bottom:1px solid #e8eeea;border-radius:0;background:#fff;cursor:pointer;transition:background .15s ease}
-.bookshop-enquiry-card:last-child{border-bottom:0}.bookshop-enquiry-card:hover,.bookshop-enquiry-card:focus-visible{background:#f7fbf9;outline:none}.bookshop-enquiry-card.is-drawer-open{position:fixed;z-index:1101;top:0;right:0;bottom:0;display:block;width:min(600px,100vw);max-height:100dvh;overflow-y:auto;padding:26px 28px 30px;border:0;border-radius:18px 0 0 18px;background:#fff;box-shadow:0 20px 60px rgba(11,31,21,.24)}
-.bookshop-drawer-backdrop{position:fixed;z-index:1100;inset:0;background:rgba(12,28,20,.42);backdrop-filter:blur(2px)}
-.bookshop-drawer-close{display:grid;place-items:center;width:34px;height:34px;border:1px solid #dfe8e2;border-radius:50%;background:#fff;color:#46584e;font-size:22px;line-height:1;cursor:pointer}
-.bookshop-enquiry-card:not(.is-drawer-open)>:not(.bookshop-enquiry-top):not(.bookshop-enquiry-meta){display:none}
-.bookshop-enquiry-card:not(.is-drawer-open)::before{content:'';position:absolute;inset:0 auto 0 0;width:3px;background:#c9d2cc}
-.bookshop-enquiry-card.is-drawer-open::before{display:none}
+.bookshop-enquiry-card:last-child{border-bottom:0}.bookshop-enquiry-card:hover,.bookshop-enquiry-card:focus-visible{background:#f7fbf9;outline:none}
+.bookshop-enquiry-card::before{content:'';position:absolute;inset:0 auto 0 0;width:3px;background:#c9d2cc}
 .bookshop-enquiry-card.status-new::before{background:linear-gradient(180deg,#f97316,#c2410c)}
 .bookshop-enquiry-card.status-reviewing::before{background:linear-gradient(180deg,#f2c14e,#b8860b)}
 .bookshop-enquiry-card.status-quoted::before{background:linear-gradient(180deg,#34b37a,#176b4b)}
 .bookshop-enquiry-card.status-closed::before{background:#c9d2cc}
-.bookshop-enquiry-card:not(.is-drawer-open).status-new{background:#fffaf5}
-.bookshop-enquiry-card:not(.is-drawer-open).status-closed{opacity:.86}
+.bookshop-enquiry-card.status-new{background:#fffaf5}
+.bookshop-enquiry-card.status-closed{opacity:.86}
 
 .bookshop-enquiry-top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
-.bookshop-enquiry-card:not(.is-drawer-open) .bookshop-enquiry-top{align-items:center}
+.bookshop-enquiry-card .bookshop-enquiry-top{align-items:center}
 .bookshop-enquiry-title{display:flex;gap:10px;min-width:0}
 .bookshop-avatar{display:grid;width:36px;height:36px;flex:0 0 auto;place-items:center;border-radius:11px;font-size:14px;font-weight:800;color:#fff;background:linear-gradient(135deg,#2f9c6a,#176b4b)}
 .bookshop-avatar.avatar-new{background:linear-gradient(135deg,#fb923c,#c2410c)}
@@ -2143,14 +2195,19 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
 .bookshop-enquiry-attachment:hover{background:#e6effd;border-color:#a9c6f0}
 
 .bookshop-enquiry-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:13px}
+.bookshop-enquiry-card .bookshop-enquiry-actions{margin-top:0;opacity:0;transition:opacity .15s ease}
+.bookshop-enquiry-card:hover .bookshop-enquiry-actions,.bookshop-enquiry-card:focus-within .bookshop-enquiry-actions{opacity:1}
 .bookshop-action{display:inline-flex;align-items:center;gap:5px;padding:7px 11px;border:1px solid #e2e8e4;border-radius:8px;background:#fff;color:#4f6357;font-family:var(--font-ui,system-ui);font-size:11px;font-weight:600;text-decoration:none;cursor:pointer;transition:all .15s ease}
 .bookshop-action:hover{border-color:#b9d8c9;background:#f7fbf9;color:#1f4634}
 .bookshop-action:disabled{opacity:.5;cursor:not-allowed}
 .bookshop-action-call{border-color:#cfe0f7;background:#f4f8fe;color:#2a5cad}
 .bookshop-action-call:hover{border-color:#a9c6f0;background:#e9f1fd;color:#1d4f86}
+.bookshop-action-open{border-color:#b9d8c9;background:#f2f9f5;color:#176b4b}
+.bookshop-action-open:hover{border-color:#8ec4a6;background:#e6f4ec;color:#12563c}
 .bookshop-action-quote{border-color:transparent;background:linear-gradient(100deg,#176b4b,#2b9c6b);color:#fff;box-shadow:0 8px 16px -10px rgba(23,107,75,.75)}
 .bookshop-action-quote:hover{background:linear-gradient(100deg,#12563c,#238a5d);color:#fff}
 .bookshop-action-close{color:#8a6a63}
+.meta-pill.meta-ai-ready{border-color:#d9e9df;background:#f2f9f5;color:#176b4b;font-weight:650}
 
 /* AI booklist draft, shown on each request card */
 .bookshop-ai-card{margin-top:12px;padding:11px 12px;border:1px solid #d9e7f2;border-radius:11px;background:linear-gradient(165deg,#f7fbff 0%,#fbfdfe 60%,#ffffff 100%)}
@@ -2200,7 +2257,7 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
   .bookshop-new-banner{flex-wrap:wrap;gap:8px}
   .bookshop-new-banner-cta{margin-left:0}
   .bookshop-enquiry-list{grid-template-columns:1fr}
-  .bookshop-enquiry-card:not(.is-drawer-open){grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:9px 10px 9px 12px}
-  .bookshop-enquiry-card:not(.is-drawer-open) .bookshop-enquiry-meta{grid-column:1/-1;padding-left:38px;gap:4px}
-  .bookshop-enquiry-card.is-drawer-open{padding:20px 16px 24px;border-radius:0}
+  .bookshop-enquiry-card{grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:9px 10px 9px 12px}
+  .bookshop-enquiry-card .bookshop-enquiry-meta{grid-column:1/-1;padding-left:38px;gap:4px}
+  .bookshop-enquiry-card .bookshop-enquiry-actions{grid-column:1/-1;padding-left:38px}
 }
