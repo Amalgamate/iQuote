@@ -119,3 +119,56 @@
 .workspace-detail-page { display: grid; gap: 18px; }
 .public-invoice-card { display: grid; gap: 12px; }
 .status-completed { background: var(--ui-green-soft); color: var(--ui-green); }
+
+/* ---- Shared workspace polish ---- */
+.workspace-root .workspace-content { gap: 18px; }
+.workspace-root .workspace-content > .list-toolbar,
+.workspace-root .workspace-main > .list-toolbar { align-items: flex-end; gap: 20px; margin-bottom: 2px; }
+.workspace-root .workspace-content > .list-toolbar > div:first-child,
+.workspace-root .workspace-main > .list-toolbar > div:first-child { display: grid; min-width: 0; align-content: start; justify-items: start; gap: 4px; }
+.workspace-root .workspace-content > .list-toolbar > div:first-child > .workspace-eyebrow,
+.workspace-root .workspace-main > .list-toolbar > div:first-child > .workspace-eyebrow { max-width: none; margin: 0; color: #728278; font-size: 11px; font-weight: 600; letter-spacing: .015em; }
+.workspace-root .workspace-content > .list-toolbar > div:first-child > .workspace-eyebrow::after,
+.workspace-root .workspace-main > .list-toolbar > div:first-child > .workspace-eyebrow::after { margin-left: 8px; color: #a5b0a9; }
+.workspace-root .workspace-content > .list-toolbar > div:first-child > h2,
+.workspace-root .workspace-main > .list-toolbar > div:first-child > h2 { margin: 0; color: #1d3329; font-size: clamp(21px, 2vw, 25px); font-weight: 650; letter-spacing: -.025em; line-height: 1.2; }
+.workspace-root .workspace-content > .list-toolbar > div:first-child > p:not(.workspace-eyebrow),
+.workspace-root .workspace-main > .list-toolbar > div:first-child > p:not(.workspace-eyebrow) { display: block; max-width: 68ch; margin: 2px 0 0; color: #65756b; font-size: 13px; line-height: 1.55; }
+.workspace-root .workspace-panel { border-color: #e3eae4; border-radius: 13px; box-shadow: 0 5px 18px rgb(23 44 34 / 4%); }
+.workspace-root .panel-heading { min-height: 60px; padding: 13px 18px; }
+.workspace-root .panel-heading h2,
+.workspace-root .panel-heading h3 { color: #20362b; font-size: 15px; font-weight: 650; letter-spacing: -.01em; }
+.workspace-root .panel-heading p { color: #718077; font-size: 12px; line-height: 1.5; }
+.workspace-root .data-table { font-size: 13px; }
+.workspace-root .data-table th { height: 40px; padding: 0 15px; color: #65756b; font-size: 10.5px; letter-spacing: .045em; }
+.workspace-root .data-table td { min-height: 48px; padding: 11px 15px; color: #3c4d43; line-height: 1.45; }
+.workspace-root .data-table td strong { color: #20362b; font-size: 12.5px; }
+.workspace-root .data-table td small { color: #718077; }
+.workspace-root .input-control { border-color: #d6e0d9; border-radius: 8px; color: #20362b; }
+.workspace-root .input-control:hover { border-color: #b9cbbf; }
+.workspace-root .button { border-radius: 8px; font-weight: 600; }
+.workspace-root .panel-empty { padding: 24px 18px; color: #65756b; font-size: 13px; line-height: 1.55; }
+
+/* Finance pages use the same readable type scale as the rest of the workspace. */
+.workspace-root .finance-page { gap: 16px; }
+.workspace-root .finance-page > .list-toolbar { margin-bottom: 2px; }
+.workspace-root .finance-note { min-height: 68px; padding: 16px 18px; border-radius: 13px; }
+.workspace-root .finance-note strong { color: #274a38; font-size: 13px; line-height: 1.45; }
+.workspace-root .finance-note > span { color: #5f7066; font-size: 13px; line-height: 1.6; }
+.workspace-root .finance-summary-card { min-height: 132px; padding: 18px; }
+.workspace-root .finance-summary-card > span { color: #64756b; font-size: 12px; }
+.workspace-root .finance-summary-card > small { color: #718077; font-size: 11px; line-height: 1.5; }
+.workspace-root .finance-next-steps { display: grid; gap: 10px; padding: 18px 20px; }
+.workspace-root .finance-next-steps h3 { margin: 0; color: #20362b; font-size: 15px; line-height: 1.35; }
+.workspace-root .finance-next-steps ul { display: grid; gap: 5px; margin: 0; padding-left: 20px; color: #44564b; font-size: 13px; line-height: 1.55; }
+
+@media (max-width: 760px) {
+  .workspace-root .workspace-content { gap: 15px; }
+  .workspace-root .workspace-content > .list-toolbar,
+  .workspace-root .workspace-main > .list-toolbar { align-items: stretch; gap: 12px; }
+  .workspace-root .workspace-content > .list-toolbar > div:first-child > h2,
+  .workspace-root .workspace-main > .list-toolbar > div:first-child > h2 { font-size: 21px; }
+  .workspace-root .finance-note { align-items: flex-start; flex-direction: column; }
+  .workspace-root .finance-note .button { margin-left: 0; }
+  .workspace-root .panel-heading { padding-inline: 14px; }
+}
