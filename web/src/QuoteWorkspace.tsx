@@ -49,15 +49,6 @@ type EnterpriseSummary = {
   rfqsRemaining: number | null
 }
 type IndustryTypeOption = { slug: string; name: string }
-const fallbackIndustryTypes: IndustryTypeOption[] = [
-  { slug: 'handyman', name: 'Handyman / home repair' }, { slug: 'plumbing', name: 'Plumbing' }, { slug: 'electrical', name: 'Electrical' },
-  { slug: 'cleaning', name: 'Cleaning & maintenance' }, { slug: 'construction', name: 'Construction & contracting' },
-  { slug: 'consulting', name: 'Consulting & professional services' }, { slug: 'creative', name: 'Creative studio' },
-  { slug: 'retail', name: 'Retail & product sales' }, { slug: 'bookshop', name: 'Bookshop / Stationery' }, { slug: 'hardware', name: 'Hardware Store' },
-  { slug: 'pharmacy', name: 'Pharmacy / Chemist' }, { slug: 'restaurant', name: 'Restaurant / Catering' }, { slug: 'auto_repair', name: 'Auto Repair / Garage' },
-  { slug: 'salon', name: 'Salon / Barbershop' }, { slug: 'tailoring', name: 'Tailoring / Fashion' }, { slug: 'printing', name: 'Printing Services' },
-  { slug: 'events', name: 'Event Planning' }, { slug: 'photography', name: 'Photography' }, { slug: 'general', name: 'Other service business' },
-]
 type TrialUsage = { plan: string; status: string; trialEndsAt: string | null; trialLimits: { quotes: number; invoices: number } | null; trialUsage: { quotes: number; invoices: number } | null }
 type Business = {
   id: string
@@ -534,7 +525,12 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const [marketplaceTab, setMarketplaceTab] = useState<'rfqs' | 'inbox' | 'purchase-orders'>('rfqs')
   const [trialUsage, setTrialUsage] = useState<TrialUsage | null>(null)
   const [businessForm, setBusinessForm] = useState(emptyBusiness)
-  const [industryTypes, setIndustryTypes] = useState(fallbackIndustryTypes)
+  const [industryTypes, setIndustryTypes] = useState<IndustryTypeOption[]>([])
+  const savedBusinessType = businessForm.businessType?.trim() ?? ''
+  const savedBusinessTypeIsListed = industryTypes.some((option) => option.name === savedBusinessType)
+  const industryTypeOptions = savedBusinessType && !savedBusinessTypeIsListed
+    ? [{ slug: 'saved-business-type', name: savedBusinessType }, ...industryTypes]
+    : industryTypes
   const [customers, setCustomers] = useState<Customer[]>([])
   const [contactsRoleFilter, setContactsRoleFilter] = useState<'ALL' | 'CUSTOMER'>('ALL')
   const [serviceItems, setServiceItems] = useState<ServiceItem[]>([])
@@ -623,10 +619,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     let cancelled = false
     apiRequest<{ types: IndustryTypeOption[] }>('/api/public/industry-types')
       .then((response) => {
-        if (!cancelled && response.types.length) {
-          const generalTypes = fallbackIndustryTypes.filter((option) => ['consulting', 'creative', 'general'].includes(option.slug))
-          setIndustryTypes([...response.types, ...generalTypes])
-        }
+        if (!cancelled) setIndustryTypes(response.types)
       })
       .catch(() => {})
     return () => { cancelled = true }
@@ -1985,7 +1978,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                 <label>Phone<input className="input-control" value={businessForm.phone ?? ''} onChange={(event) => setBusinessForm((current) => ({ ...current, phone: event.target.value }))} /></label>
                 <label>Website<input className="input-control" type="url" value={businessForm.website ?? ''} onChange={(event) => setBusinessForm((current) => ({ ...current, website: event.target.value }))} placeholder="https://yourbusiness.com" /></label>
                 <label>Country<input className="input-control" value={businessForm.country ?? ''} onChange={(event) => setBusinessForm((current) => ({ ...current, country: event.target.value }))} /></label>
-                <label>Business type<select className="input-control" value={businessForm.businessType ?? ''} onChange={(event) => setBusinessForm((current) => ({ ...current, businessType: event.target.value }))}><option value="">General service business</option>{industryTypes.map((option) => <option key={option.slug} value={option.name}>{option.name}</option>)}</select></label>
+                <label>Business type<select className="input-control" value={businessForm.businessType ?? ''} onChange={(event) => setBusinessForm((current) => ({ ...current, businessType: event.target.value }))}><option value="">General service business</option>{industryTypeOptions.map((option) => <option key={option.slug} value={option.name}>{option.name}</option>)}</select></label>
                 <label>Customer request form<select className="input-control" value={businessForm.requestScope ?? ''} onChange={(event) => setBusinessForm((current) => ({ ...current, requestScope: event.target.value }))}><option value="">Match my business type automatically</option>{SCOPE_META.map((scope) => <option key={scope.slug} value={scope.slug}>{scope.label} — {scope.requestNoun}</option>)}</select><small className="settings-field-hint">What customers fill in when they ask you for a quote.</small></label>
                 <label>Currency<input className="input-control" maxLength={3} required value={businessForm.currency} onChange={(event) => setBusinessForm((current) => ({ ...current, currency: event.target.value.toUpperCase() }))} /></label>
                 <label>Default tax rate (%)<input className="input-control" type="number" min="0" max="100" step="0.01" value={businessForm.defaultTaxRate ?? ''} onChange={(event) => setBusinessForm((current) => ({ ...current, defaultTaxRate: event.target.value }))} /></label>

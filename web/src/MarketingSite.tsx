@@ -7,8 +7,6 @@ import heroMockup from './assets/hero-mockup.jpg'
 import featConsidered from './assets/feat-considered.jpg'
 import featLink from './assets/feat-link.jpg'
 import featTracking from './assets/feat-tracking.jpg'
-import personaStudio from './assets/persona-studio.jpg'
-import personaTrades from './assets/persona-trades.jpg'
 
 declare global {
   interface Window {
@@ -19,14 +17,9 @@ declare global {
   }
 }
 
-// Real face photos via Unsplash CDN (royalty-free)
+// Decorative editorial photo (Unsplash, royalty-free). It is not a customer or a testimonial.
 const FACES = {
-  amina:     'https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?w=120&h=120&fit=crop&crop=face&auto=format',
-  david:     'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=120&h=120&fit=crop&crop=face&auto=format',
-  siti:      'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=120&h=120&fit=crop&crop=face&auto=format',
-  badgeAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=80&h=80&fit=crop&crop=face&auto=format',
   editorialDesk: 'https://images.unsplash.com/photo-1664575262619-b28fef7a40a4?w=1200&h=700&fit=crop&auto=format',
-  personaConsultant: 'https://images.unsplash.com/photo-1560250097-0b93528c311a?w=120&h=120&fit=crop&crop=face&auto=format',
 }
 
 const africanMarkets = [
@@ -479,7 +472,7 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
           <div className="hero-copy">
             <p className="site-kicker"><span className="kicker-rule" /> QUOTING, WITH ROOM TO GROW</p>
             <h1>Good work deserves a <em>clear</em> quote.</h1>
-            <p className="hero-lede">Create clear quotes for products, services, and project work — from plumbing and construction to consulting, retail, technology, and more.</p>
+            <p className="hero-lede">Create clear quotes for products, services, and project work — from plumbing and construction to retail, catering, printing, and more.</p>
             <div className="hero-actions"><button className="site-cta" onClick={startSignup}>Create your workspace <span>↗</span></button><a className="hero-secondary" href="#how">See how it works <span>↓</span></a></div>
             <div className="hero-reassurance"><span className="reassurance-icon">✓</span><span>14-day free trial · no card needed · pay monthly by M-Pesa after</span></div>
           </div>
@@ -503,10 +496,10 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
 
             {/* Floating WhatsApp-Style Badges */}
             <div className="floating-badge badge-top">
-              <img src={FACES.badgeAvatar} alt="Amina" className="badge-face-avatar" />
+              <span className="badge-avatar">✓</span>
               <div className="badge-content">
                 <b>{quoteApproved ? 'Accepted & Signed!' : 'Quote Approved!'}</b>
-                <small>Amina W. · Horizon House · 2m ago</small>
+                <small>Example activity</small>
               </div>
               <span className="badge-tick">✓</span>
             </div>
@@ -552,33 +545,6 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
 
             <div className="stage-note"><span>01</span><span>From first draft<br />to clear next step.</span></div>
           </div>
-          <div className="hero-bottom">
-            <span>MADE FOR INDEPENDENT TEAMS</span>
-            <div className="hero-personas">
-              <div className="persona-chip">
-                <img src={personaStudio} alt="Creative Studios" className="persona-chip-img" />
-                <span>Studios</span>
-              </div>
-              <i />
-              <div className="persona-chip">
-                <img src={personaTrades} alt="Trades & Contractors" className="persona-chip-img" />
-                <span>Trades &amp; Contracting</span>
-              </div>
-              <i />
-              <div className="persona-chip">
-                <img src={FACES.personaConsultant} alt="Consultants" className="persona-chip-img" />
-                <span>Consultants</span>
-              </div>
-              <i />
-              <div className="persona-chip" style={{ padding: '4px 10px' }}>
-                <span>Education &amp; Supply</span>
-              </div>
-              <i />
-              <div className="persona-chip" style={{ padding: '4px 10px' }}>
-                <span>Retail &amp; Supply</span>
-              </div>
-            </div>
-          </div>
         </section>
         <section className="site-intro" id="how">
           <div className="intro-copy">
@@ -595,16 +561,16 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
           </div>
           <div className="intro-visual">
             <div className="intro-photo-frame">
-              <img src={FACES.editorialDesk} alt="Business owner reviewing a quote at her desk" className="intro-photo" />
+              <img src={FACES.editorialDesk} alt="Illustrative desk scene for the iQuote workspace" className="intro-photo" />
               <div className="intro-photo-badge">
                 <span className="radar-ping-dot"><span className="radar-ping-ring" /></span>
-                <div><b>Quote sent</b><small>Awaiting customer review</small></div>
+                <div><b>Quote workspace</b><small>Create, send and track quotes</small></div>
               </div>
             </div>
           </div>
         </section>
         <section className="site-industries-preview" id="industries">
-          <div><p className="site-kicker">QUOTE FOR THE WORK YOU DO</p><h2>One workspace.<br /><em>Many kinds of business.</em></h2><p>Use flexible line items and customer links for trade jobs, professional services, product orders, supply lists, and more.</p><a href="/industries">Explore industries and examples ↗</a></div>
+          <div><p className="site-kicker">QUOTE FOR THE WORK YOU DO</p><h2>One workspace.<br /><em>Many kinds of business.</em></h2><p>Use flexible line items and customer links for trade jobs, product orders, bookings, supply lists, and more.</p><a href="/industries">Explore industries and examples ↗</a></div>
           <FeaturedIndustryLinks />
         </section>
         <section className="site-testimonials">
@@ -681,11 +647,11 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
               <p className="site-kicker"><span className="kicker-rule" /> A NEW WAY TO FIND WORK</p>
               <h2>Good work should<br /><em>find its way to you.</em></h2>
             </div>
-            <p className="market-intro-copy">iQuote Market is live. Buyers post structured requests with line items, budget and deadline. Verified suppliers receive private invitations and submit proposals. The winning bid moves straight into your workspace as a quote.</p>
+            <p className="market-intro-copy">iQuote Market is available inside the platform. Buyers create structured requests and invite matched suppliers; suppliers review private invitations and submit proposals from their workspaces.</p>
           </div>
           <div className="market-demo-layout">
             <article className="market-request-window" aria-label="Illustrative marketplace request">
-              <div className="market-window-bar"><div className="market-window-dots"><i /><i /><i /></div><span>iQuote Market <b>LIVE</b></span><span className="market-window-lock">Private invitations</span></div>
+              <div className="market-window-bar"><div className="market-window-dots"><i /><i /><i /></div><span>iQuote Market <b>IN APP</b></span><span className="market-window-lock">Private invitations</span></div>
               <div className="market-request-body">
                 <div className="market-request-label"><span>NEW OPPORTUNITY</span><span className="market-sample-tag">SAMPLE REQUEST</span></div>
                 <div className="market-request-title-row"><div><span className="market-category-pill">Branding &amp; print</span><h3>Branded launch kit</h3><p>A Nairobi wellness brand is preparing for a new studio opening.</p></div><div className="market-request-amount"><small>ESTIMATED BUDGET</small><b>KSh 120k–180k</b></div></div>
@@ -695,7 +661,7 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
               </div>
             </article>
             <aside className="market-side-note">
-              <div className="market-direction-chip"><span>↗</span> LIVE MARKETPLACE</div>
+              <div className="market-direction-chip"><span>↗</span> MARKETPLACE IN IQUOTE</div>
               <h3>New work can flow into the tools you already use.</h3>
               <p>A selected proposal could become a regular quote in your iQuote workspace, keeping the customer, pricing, and next steps connected.</p>
               <div className="market-flow-list">
@@ -703,7 +669,7 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
                 <div><span>02</span><div><b>Relevant businesses are invited</b><small>Private invitations keep each proposal confidential.</small></div></div>
                 <div><span>03</span><div><b>Chosen proposal moves forward</b><small>Continue the conversation in the provider workspace.</small></div></div>
               </div>
-              <p className="market-status-note"><span /> iQuote Market is live. Sign up to post a request as a buyer or list your services as a verified supplier.</p><a className="market-explore-link" href="/marketplace">Open iQuote Market <span>↗</span></a>
+              <p className="market-status-note"><span /> Sign in to post requests, invite matched suppliers and manage proposals in your workspace.</p><a className="market-explore-link" href="/marketplace">Open iQuote Market <span>↗</span></a>
             </aside>
           </div>
         </section>
@@ -775,12 +741,12 @@ function MarketLanding() {
             <p className="market-page-card-copy">A sample customer request for a new wellness studio in Nairobi.</p>
             <div className="market-request-details"><div><small>SCOPE</small><b>1,000 T-shirts<br />3 roll-up banners</b></div><div><small>AREA</small><b>Westlands</b></div><div><small>BUDGET GUIDE</small><b>KSh 120k–180k</b></div></div>
             <div className="market-matched-row"><div className="market-avatar-stack"><span>ST</span><span>MK</span><span>+6</span></div><div><b>Private provider invitations</b><small>Illustrative matching by service and area</small></div></div>
-            <div className="market-page-card-foot">This is sample content for a planned marketplace flow.</div>
+            <div className="market-page-card-foot">Illustrative request. Live requests and private invitations are managed inside iQuote.</div>
           </div>
         </div>
       </section>
       <section className="market-opportunity-board" id="opportunities">
-        <div className="market-board-heading"><div><p className="site-kicker">SAMPLE OPPORTUNITIES</p><h2>Different requests.<br /><em>Real work to explore.</em></h2><p>Illustrative RFQs, service requests, and project briefs show how opportunities could appear in Market.</p></div><div className="market-feed-status"><span /> EXAMPLE REQUESTS<br /><small>Sign up to see live opportunities</small></div></div>
+        <div className="market-board-heading"><div><p className="site-kicker">SAMPLE REQUESTS</p><h2>Different requests.<br /><em>One clear workflow.</em></h2><p>These examples show the kinds of requests businesses can create and manage inside iQuote Market.</p></div><div className="market-feed-status"><span /> EXAMPLE REQUESTS<br /><small>Live requests are private to invited suppliers</small></div></div>
         <div className="market-type-filters" role="group" aria-label="Filter sample opportunities">{opportunityTypes.map(type => <button key={type} type="button" className={selectedOpportunityType === type ? 'active' : ''} onClick={() => setSelectedOpportunityType(type)}>{type === 'ALL' ? 'All requests' : type}</button>)}</div>
         <div className="market-opportunity-grid">{visibleOpportunities.map(item => <article className="market-opportunity-card" key={item.id}>
           <div className={`market-opportunity-art market-art-${item.art}`} aria-hidden="true">
@@ -793,27 +759,27 @@ function MarketLanding() {
           <div className="market-opportunity-content"><div className="market-opportunity-meta"><span className={`market-type-badge badge-${item.type.toLowerCase()}`}>{item.type} <i>{item.type === 'RFQ' ? 'Request for quotation' : item.type === 'RFS' ? 'Request for services' : 'Request for proposal'}</i></span><span className="market-sample-id">{item.id} · SAMPLE</span></div>
             <p className="market-opportunity-category">{item.category}</p><h3>{item.title}</h3><p className="market-opportunity-scope">{item.scope}</p>
             <div className="market-opportunity-facts"><div><small>LOCATION</small><b>{item.place}</b></div><div><small>BUDGET GUIDE</small><b>{item.budget}</b></div></div>
-            <div className="market-opportunity-footer"><span>◷ &nbsp;{item.closes}</span><span>Invite-only concept</span></div>
+            <div className="market-opportunity-footer"><span>◷ &nbsp;{item.closes}</span><span>Illustrative request</span></div>
           </div>
         </article>)}</div>
-        <p className="market-feed-footnote">Request types and example details are mock data for product discussion. No application, invitation, or proposal is sent from this page.</p>
+        <p className="market-feed-footnote">All requests and deadlines shown here are examples. Create a free iQuote account to use the live request, invitation, and proposal workflow.</p>
       </section>
       <section className="market-audience" id="how-market">
-        <div className="market-audience-heading"><p className="site-kicker">HOW IT WORKS</p><h2>One marketplace.<br /><em>Two clear paths.</em></h2><p>The pilot concept is designed to make the next step simple for both the customer asking and the business responding.</p></div>
+        <div className="market-audience-heading"><p className="site-kicker">HOW IT WORKS</p><h2>One marketplace.<br /><em>Two clear paths.</em></h2><p>iQuote keeps each request, supplier invitation, and proposal together so buyers and businesses can manage the next step in one workspace.</p></div>
         <div className="market-audience-cards">
           <article><span className="market-audience-icon">⌕</span><p className="market-audience-kicker">FOR CUSTOMERS</p><h3>Describe the work you need.</h3><p>Share the scope, location, timing, and budget guide. Review proposals from businesses invited for the request, then choose who to work with.</p><a href="#customer-steps">Customer journey <span>↓</span></a></article>
           <article className="vendor-card"><span className="market-audience-icon">↗</span><p className="market-audience-kicker">FOR SERVICE BUSINESSES</p><h3>Get invited to work that fits.</h3><p>Show what your business does and where you work. Review private opportunities that match, then submit a clear proposal when you’re interested.</p><a href="#vendor-steps">Vendor journey <span>↓</span></a></article>
         </div>
       </section>
       <section className="market-journeys" id="vendor-steps">
-        <div className="market-journey-heading"><p className="site-kicker">HOW TO BECOME A VENDOR</p><h2>Set up your profile.<br /><em>Be ready for the right invite.</em></h2><p>When the pilot opens, joining is expected to build on an iQuote business workspace. Here’s the proposed onboarding path.</p></div>
+        <div className="market-journey-heading"><p className="site-kicker">HOW TO BECOME A SUPPLIER</p><h2>Set up your profile.<br /><em>Be ready for the right invite.</em></h2><p>Create an iQuote workspace, add your services and coverage area, then manage relevant private invitations and proposals from your account.</p></div>
         <div className="market-vendor-steps">
           <article><span>01</span><h3>Create your business workspace</h3><p>Register for iQuote and add your business name and contact details.</p></article>
           <article><span>02</span><h3>Tell us what you offer</h3><p>Select services, categories, delivery areas, and the kind of work you can take on.</p></article>
           <article><span>03</span><h3>Review private invitations</h3><p>See the request scope and deadline before deciding whether to respond.</p></article>
           <article><span>04</span><h3>Send a clear proposal</h3><p>Share your price, timing, and approach. If selected, continue with the customer through iQuote.</p></article>
         </div>
-        <div className="market-vendor-callout"><div><span className="market-direction-chip"><span>iQ</span> JOIN AS A SUPPLIER</span><h3>Create your supplier profile today.</h3><p>Add your service categories and coverage area, and start receiving invitations to submit proposals. Sign up for a free iQuote account to get started.</p></div><a className="market-back-link" href="/">Create a supplier account <span>↗</span></a></div>
+        <div className="market-vendor-callout"><div><span className="market-direction-chip"><span>iQ</span> JOIN AS A SUPPLIER</span><h3>Create your supplier profile.</h3><p>Add your service categories and coverage area so buyers can match your profile to relevant requests. Manage any invitations and proposals inside iQuote.</p></div><a className="market-back-link" href="/">Create a supplier account <span>↗</span></a></div>
       </section>
       <section className="market-customer-steps" id="customer-steps"><div><p className="site-kicker">FOR CUSTOMERS</p><h2>From a request to a confident choice.</h2></div><div className="market-customer-flow"><div><span>01</span><b>Post the essentials</b><small>Scope, location, budget guide, and deadline.</small></div><div><span>02</span><b>Compare proposals</b><small>Invited businesses respond privately.</small></div><div><span>03</span><b>Choose who to work with</b><small>Continue into a quote and delivery workflow.</small></div></div></section>
     </main>
