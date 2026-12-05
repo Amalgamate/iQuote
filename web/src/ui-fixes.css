@@ -112,6 +112,51 @@
 .proposal-totals strong { font-size: 16px; }
 .proposal-award-result { display: grid; gap: 12px; padding: 14px var(--ui-inset); border: 1px solid #bfe3cb; border-radius: var(--ui-radius); background: #f6fbf7; }
 
+/* Ranked comparison — the buyer's decision aid. Read-only: nothing is awarded here. */
+.proposal-ranking { display: grid; gap: 12px; padding: 16px var(--ui-inset); border: 1px solid var(--line); border-radius: var(--ui-radius); background: var(--surface); }
+.proposal-ranking-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.proposal-ranking-head h4 { margin: 2px 0 0; font-family: var(--font-heading); font-size: 16px; font-weight: 700; color: var(--ink); }
+.proposal-ranking-summary { margin: 0; max-width: 78ch; font-size: 14px; line-height: 1.6; color: var(--ink); }
+.proposal-ranking-note { margin: 0; font-size: 12px; color: var(--muted); }
+.proposal-ranking-spread { margin: 0; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.proposal-ranking-spread strong { color: var(--ink); font-weight: 600; }
+.proposal-ranking-warning { margin: 0; padding: 8px 10px; border: 1px solid #f0dcb4; border-radius: 8px; background: #fffbf2; font-size: 12.5px; color: #7a5410; }
+.proposal-ranking-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.proposal-rank-item { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: #fcfdfc; }
+.proposal-rank-item.is-recommended { border-color: #b6ddc4; background: #f5fbf7; box-shadow: inset 3px 0 0 var(--brand); }
+.proposal-rank-item.is-noncompliant { border-color: #f0dcb4; background: #fffdf8; }
+.proposal-rank-line { display: flex; align-items: center; gap: 12px; }
+.proposal-rank-number { display: grid; place-items: center; width: 24px; height: 24px; flex: 0 0 24px; border-radius: 50%; background: var(--line); font-size: 12px; font-weight: 700; color: var(--muted); }
+.proposal-rank-item.is-recommended .proposal-rank-number { background: var(--brand); color: #fff; }
+.proposal-rank-name { display: grid; min-width: 0; flex: 1; }
+.proposal-rank-name strong { font-size: 14px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proposal-rank-name small { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.proposal-rank-score { display: flex; align-items: baseline; gap: 1px; font-variant-numeric: tabular-nums; }
+.proposal-rank-score span { font-family: var(--font-heading); font-size: 20px; font-weight: 700; color: var(--ink); }
+.proposal-rank-score small { font-size: 11px; color: var(--muted); }
+.proposal-rank-badge { padding: 3px 8px; border-radius: 999px; background: var(--brand); color: #fff; font-size: 10.5px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; white-space: nowrap; }
+.proposal-rank-badge.is-warning { background: #fff4e0; color: #8a5a09; border: 1px solid #f0dcb4; }
+.proposal-rank-note { margin: 0; font-size: 13px; line-height: 1.55; color: #3d4a45; }
+.proposal-rank-criteria { display: grid; gap: 4px; }
+.proposal-rank-criterion { display: grid; grid-template-columns: 132px minmax(60px, 1fr) 110px; align-items: center; gap: 10px; font-size: 12px; }
+.proposal-rank-criterion-label { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proposal-rank-criterion-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.proposal-rank-criterion-bar > span { display: block; height: 100%; border-radius: 3px; background: var(--brand); transition: width .3s ease; }
+.proposal-rank-criterion-bar > span.is-missing { background: repeating-linear-gradient(90deg, var(--line) 0 4px, #f3f6f4 4px 8px); }
+.proposal-rank-criterion-value { text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
+.proposal-rank-problems { margin: 0; padding-left: 18px; font-size: 12px; color: #8a5a09; }
+.proposal-ranking-method { font-size: 12px; color: var(--muted); }
+.proposal-ranking-method summary { cursor: pointer; font-weight: 600; color: var(--ink); }
+.proposal-ranking-method p { margin: 6px 0 0; line-height: 1.6; }
+.proposal-ranking-cautions { margin: 0; padding-left: 18px; font-size: 12.5px; line-height: 1.6; color: #5a4a2a; }
+.proposal-ranking-disclaimer { margin: 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: 11.5px; line-height: 1.55; color: var(--muted); }
+
+@media (max-width: 720px) {
+  .proposal-rank-line { flex-wrap: wrap; }
+  .proposal-rank-criterion { grid-template-columns: 1fr; gap: 3px; }
+  .proposal-rank-criterion-value { text-align: left; }
+}
+
 /* ---- Dashboards / settings / admin / public ---- */
 .customer-activity-chart, .customer-top-customers { min-width: 0; }
 .subscription-settings-card { display: grid; gap: 0; }

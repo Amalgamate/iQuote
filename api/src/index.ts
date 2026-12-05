@@ -36,6 +36,8 @@ import { draftScopeQuote, type ScopeAiDraft } from './scope-ai.js'
 import { SCOPES, publicScopeSummary, resolveScopeForBusiness, scopeByRequestSlug, scopeBySlug } from './scope-forms.js'
 import { LEGACY_INDUSTRY_SLUGS, publicScopeCatalogue } from './scope-marketing.js'
 import { prepareSourcingRequest } from './marketplace-sourcing-ai.js'
+import { normaliseCriteria, parseDeliveryDays, scoreProposals, type ScorableProposal } from './proposal-scoring.js'
+import { explainComparison } from './proposal-ai.js'
 import { ENQUIRY_CHANNEL, enquiryDraftExternalId, enquiryDraftMessage, enquiryExternalKey, enquiryRequestExternalId, enquiryRequestMessage, enquirySubject, parseEnquiryExternalKey, type EnquiryConversationRow, type EnquiryKind } from './enquiry-inbox.js'
 import { publishToOrganisation, subscribeToNotifications } from './notification-hub.js'
 
@@ -8818,6 +8820,109 @@ app.get('/api/marketplace/rfqs/:id/proposals', requireAuth, async (req, res) => 
 })
 
 // ─── End proposal endpoints ────────────────────────────────────────────────────
+
+// POST /api/marketplace/rfqs/:id/compare — rank the proposals against the request
+//
+// This is the buyer's decision aid. The ranking is computed here, in code, from
+// the proposals that already exist. The model is only asked to explain the
+// finished ranking in plain language, and its text is checked against the
+// computed facts before it is returned (see proposal-ai.ts).
+//
+// It awards nothing. Choosing a supplier remains a deliberate human action on
+// POST /api/marketplace/rfqs/:id/award.
+app.post('/api/marketplace/rfqs/:id/compare', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const actor = await getMarketplaceOrganisationForRoles(user.id, ['BUYER', 'BOTH'])
+  if (!actor.organisationId) return res.status(actor.errorStatus ?? 409).json({ message: actor.errorMessage })
+
+  const rfqId = String(req.params.id)
+  const rfq = await prisma.rFQ.findFirst({
+    where: { id: rfqId, organisationId: actor.organisationId },
+    select: {
+      id: true, title: true, status: true, deadline: true,
+      lineItems: { select: { id: true } },
+      invitations: { select: { supplierOrgId: true, sentAt: true } },
+    },
+  })
+  if (!rfq) return res.status(404).json({ message: 'RFQ not found.' })
+  if (!['OPEN', 'CLOSED', 'AWARDED'].includes(rfq.status)) {
+    return res.status(409).json({ message: 'Publish the request and collect proposals before comparing them.' })
+  }
+
+  const proposals = await prisma.marketplaceProposal.findMany({
+    where: { rfqId, status: { not: 'WITHDRAWN' } },
+    select: {
+      id: true, supplierOrgId: true, status: true, timeline: true, currency: true,
+      total: true, submittedAt: true, lineItems: true,
+      revisions: { select: { id: true } },
+    },
+    orderBy: { submittedAt: 'asc' },
+  })
+  if (!proposals.length) {
+    return res.json({
+      comparison: { proposals: [], recommendedProposalId: null, noRecommendation: true, spread: null, currencyWarning: null, method: 'No proposals have been submitted yet.' },
+      narrative: null,
+      criteria: normaliseCriteria(req.body?.criteria),
+    })
+  }
+
+  const profiles = await prisma.marketplaceProfile.findMany({
+    where: { organisationId: { in: proposals.map((proposal) => proposal.supplierOrgId) } },
+    select: { organisationId: true, displayName: true },
+  })
+  const nameByOrg = new Map(profiles.map((profile) => [profile.organisationId, profile.displayName]))
+  const sentAtByOrg = new Map(rfq.invitations.map((invitation) => [invitation.supplierOrgId, invitation.sentAt]))
+  const requestedLines = rfq.lineItems.length
+
+  const scorable: ScorableProposal[] = proposals.map((proposal) => {
+    // The line items are stored as JSON, so the priced count has to be derived
+    // rather than queried. A line counts as priced only when it carries a
+    // positive unit price — a zero-price line is a placeholder, not an offer.
+    const lines = Array.isArray(proposal.lineItems) ? proposal.lineItems as Array<Record<string, unknown>> : []
+    const priced = lines.filter((line) => {
+      const unitPrice = Number(line?.unitPrice)
+      return Number.isFinite(unitPrice) && unitPrice > 0 && typeof line?.description === 'string' && line.description.trim()
+    }).length
+    const sentAt = sentAtByOrg.get(proposal.supplierOrgId)
+    return {
+      proposalId: proposal.id,
+      supplierOrgId: proposal.supplierOrgId,
+      supplierDisplayName: nameByOrg.get(proposal.supplierOrgId) ?? null,
+      currency: proposal.currency,
+      total: Number(proposal.total),
+      deliveryDays: parseDeliveryDays(proposal.timeline, sentAt ?? proposal.submittedAt),
+      revisionCount: Math.max(1, proposal.revisions.length),
+      responseHours: sentAt ? Math.max(0, (proposal.submittedAt.getTime() - sentAt.getTime()) / 3_600_000) : null,
+      lineItemsPriced: priced,
+      lineItemsRequested: requestedLines,
+      submittedAt: proposal.submittedAt,
+    }
+  })
+
+  const criteria = normaliseCriteria(req.body?.criteria)
+  const comparison = scoreProposals(scorable, criteria)
+
+  // The narrative is a convenience, not the product. If the model is slow or
+  // unavailable the deterministic text is returned instead, and the scores are
+  // identical either way.
+  const wantNarrative = req.body?.narrative !== false
+  const narrative = wantNarrative ? await explainComparison(comparison, rfq.title) : null
+
+  const statusById = new Map(proposals.map((proposal) => [proposal.id, proposal.status]))
+  return res.json({
+    comparison: {
+      ...comparison,
+      proposals: comparison.proposals.map((proposal) => ({
+        ...proposal,
+        status: statusById.get(proposal.proposalId) ?? 'SUBMITTED',
+      })),
+    },
+    narrative,
+    criteria,
+    alreadyAwarded: rfq.status === 'AWARDED',
+  })
+})
 
 app.put('/api/marketplace/rfqs/:id', requireAuth, async (req, res) => {
   const user = getRequestUser(req)

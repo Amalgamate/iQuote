@@ -9,7 +9,7 @@
 
 ## 1. Executive summary
 
-iQuote is a self-serve business operations platform for Kenyan SMEs, built around a single core loop: **quote → approve → deliver → invoice → get paid → know your profit.** It is a working product in production today, not a prototype — roughly 21,000 lines of API code, 55 web modules, 90 database models, 333 API routes, 77 reviewed migrations, and 473 passing automated tests.
+iQuote is a self-serve business operations platform for Kenyan SMEs, built around a single core loop: **quote → approve → deliver → invoice → get paid → know your profit.** It is a working product in production today, not a prototype — roughly 21,000 lines of API code, 55 web modules, 90 database models, 337 API routes, 77 reviewed migrations, and 502 passing automated tests.
 
 Three things make it hard to copy, and none of them is the quoting engine:
 
@@ -107,6 +107,40 @@ That is the gap. "Delivery management" as a product is a separate build, not a c
 **What exists for the Play Store.**
 
 The web app is already a PWA — manifest, service worker, offline queue for quote drafting. That is what makes a store listing cheap later: a Trusted Web Activity wrapper can ship the existing build to Play with no rewrite. What is *not* in place is everything the store itself demands: a privacy policy URL, a data-deletion route, store screenshots and listing copy, a signing key, and a review of whether the offline queue behaves correctly when the app is backgrounded by Android rather than sitting in a browser tab.
+
+#### How the marketplace actually works — RFQ to award
+
+The marketplace is the most complete non-billing module in the platform, and it is worth describing precisely because the last step — choosing between quotations — was the weakest part and has just been rebuilt.
+
+**The full cycle, as it ships:**
+
+| Stage | What happens | Where |
+|---|---|---|
+| 1. Request | Buyer drafts an RFQ — title, category, location, budget (optionally hidden), deadline, line items | `RFQ` + `RFQLineItem` |
+| 2. Publish | `DRAFT → OPEN`; requires a title, a category and at least one line item | `POST /rfqs/:id/publish` |
+| 3. Match | Verified suppliers in the same category and coverage area are ranked; a dedicated supplier pool scores +50, a featured listing adds its priority | `GET /rfqs/:id/matches` |
+| 4. Invite | Up to 10 suppliers per RFQ, by email and/or WhatsApp (both opt-in gated) | `POST /rfqs/:id/invite` |
+| 5. Accept / decline | Supplier accepts and may then quote | `RFQInvitation` |
+| 6. Quote | Supplier prices each line, adds notes and a timeline; every submission is versioned | `MarketplaceProposal` + `ProposalRevision` |
+| 7. Close | `OPEN → CLOSED`; no further proposals accepted | `POST /rfqs/:id/close` |
+| 8. **Compare** | **Every proposal is scored 0–100 on a weighted rubric and ranked** | `POST /rfqs/:id/compare` |
+| 9. Award | Buyer selects one or more proposals; all others are rejected, supplier contact details are revealed for the first time | `POST /rfqs/:id/award` |
+| 10. Purchase order | POs are generated from the awarded proposals, with the platform fee attached | `POST /rfqs/:id/purchase-orders` |
+
+**Matching, stage 3, is deterministic.** It is an exact category match plus a coverage-area match, filtered to `VERIFIED` profiles in the pilot cohort, with the supplier pool and featured listings acting as tie-breakers. It does **not** use the language model. That is deliberate: a supplier wrongly excluded never sees the request at all, and there is no way for them to complain about it. The AI's role in sourcing is upstream — turning a messy buyer request into structured line items (`marketplace-sourcing-ai.ts`), not deciding who is eligible.
+
+**Comparison, stage 8, was the gap.** Until now the buyer saw an unranked table of totals and had to hold five quotations in their head. There was no score, no ranking, and no recommendation — the "best man is chosen" step was entirely manual.
+
+It is now a computed ranking, and the design rule is the same one that governs AI drafting: **the model never decides who wins.**
+
+- The score is arithmetic. Each proposal is scored 0–100 on price (45%), delivery speed (20%), completeness of offer (15%), responsiveness (10%) and willingness to negotiate (10%). Weights are normalised, so the buyer can re-weight the rubric without changing the scale.
+- Scores are **relative to the field**: the best offer on a criterion scores 100, the worst 0. A criterion where every supplier is identical scores 100 for all of them rather than distorting the result.
+- A **missing value is excluded, not scored as zero.** A supplier who did not state delivery is not treated as the slowest possible — silence lowers confidence instead of inventing a fact.
+- **Compliance is separate from score.** A proposal that fails a hard limit the buyer set, or that prices only part of the list, is flagged and can never be recommended. It stays visible, because a partial offer is sometimes deliberate.
+- The model then receives the finished ranking and writes two or three sentences of plain-English explanation. Its output is **checked against the computed facts**: any sentence quoting a money figure or score that is not in the data is discarded, and so is any summary that names a different winner than the arithmetic chose. When the model is unavailable, a deterministic narrative is used and the scores are identical.
+- Nothing is awarded automatically. Stage 9 remains a human action, and contact details are still only revealed at award.
+
+The engine lives in `api/src/proposal-scoring.ts` (pure functions, no database) with narration in `api/src/proposal-ai.ts`. It is covered by 29 tests, including the cases that matter: a cheapest-but-incomplete proposal must not win, a missing value must not score zero, a hallucinated price must be rejected, and a summary naming the wrong supplier must be thrown away.
 
 ### 3.3 The operations desk
 
@@ -319,7 +353,7 @@ AWS_TEXTRACT_BUCKET=iquote-textract
 | API routes | 333 |
 | Prisma models | 90 |
 | Migrations (reviewed, versioned) | 77 |
-| API test files / test cases | 41 / 473 passing |
+| API test files / test cases | 42 / 502 passing |
 | Web modules | 55 |
 | API source lines | ~21,000 |
 
@@ -348,7 +382,7 @@ Stated plainly, because a proposal that overstates readiness is worth nothing.
 ### Verified
 
 - Core loop end to end: register → verify → configure → quote → share → approve → PDF.
-- 473 automated tests passing, including tenant-isolation, authorization, upload rejection and quote-math suites.
+- 502 automated tests passing, including tenant-isolation, authorization, upload rejection and quote-math suites.
 - Both type checks clean; production web build succeeds.
 - Production live with three healthy containers; `/health` reports database connectivity; live notification stream reachable and correctly authenticated.
 - Quote math deterministic: decimal precision, tax-before-discount policy, round-half-up with epsilon, `Decimal(14,2)` storage.
@@ -548,6 +582,8 @@ Two further sequencing notes:
 | Branded PDF documents (quotes, invoices, receipts) | Production |
 | Contacts, catalogue, price lists | Production |
 | Projects, milestones, costs, customer progress links | Production |
+| Marketplace RFQ cycle — draft, match, invite, quote, close, award, purchase order | Production (behind pilot flags) |
+| Marketplace proposal ranking — weighted scoring, compliance checks, AI-explained ranking | Built — read-only, awards nothing |
 | Document intake — PDF text layer, XLSX, CSV | Production |
 | Document intake — AWS Textract (photos, scanned PDFs) | **Built, not configured** — no AWS credentials |
 | Invoices, payments, allocations, refunds, reconciliation events | Production |

@@ -39,6 +39,46 @@ type Props = {
   onOpenPurchaseOrders: () => void
 }
 
+type CriterionScore = {
+  key: string
+  label: string
+  weight: number
+  score: number | null
+  basis: string
+}
+
+type ScoredProposal = {
+  proposalId: string
+  supplierOrgId: string
+  supplierDisplayName: string | null
+  total: number
+  rank: number
+  currency: string
+  totalValue: number
+  criteria: CriterionScore[]
+  disqualifications: string[]
+  nonCompliant: boolean
+  strengths: string[]
+  weaknesses: string[]
+  status?: string
+}
+
+type Comparison = {
+  proposals: ScoredProposal[]
+  recommendedProposalId: string | null
+  noRecommendation: boolean
+  spread: { lowest: number; highest: number; currency: string; difference: number; percent: number } | null
+  currencyWarning: string | null
+  method: string
+}
+
+type Narrative = {
+  summary: string
+  perProposal: Record<string, string>
+  cautions: string[]
+  fallback: boolean
+}
+
 function whatsAppMessage(proposal: Proposal, rfqTitle?: string) {
   return [
     `Supplier quotation: ${proposal.supplierDisplayName ?? 'iQuote supplier'}`,
@@ -62,6 +102,10 @@ export default function ProposalComparison({ rfqId, rfq, onAwarded, onOpenPurcha
   const [whatsAppSending, setWhatsAppSending] = useState(false)
   const [whatsAppError, setWhatsAppError] = useState('')
   const [whatsAppNotice, setWhatsAppNotice] = useState('')
+  const [comparison, setComparison] = useState<Comparison | null>(null)
+  const [narrative, setNarrative] = useState<Narrative | null>(null)
+  const [comparing, setComparing] = useState(false)
+  const [compareError, setCompareError] = useState('')
 
   const loadProposals = useCallback(async () => {
     setLoading(true)
@@ -81,6 +125,30 @@ export default function ProposalComparison({ rfqId, rfq, onAwarded, onOpenPurcha
   useEffect(() => {
     void loadProposals()
   }, [loadProposals])
+
+  const runComparison = useCallback(async (withNarrative = true) => {
+    setComparing(true)
+    setCompareError('')
+    try {
+      const result = await apiRequest<{ comparison: Comparison; narrative: Narrative | null }>(
+        `/api/marketplace/rfqs/${encodeURIComponent(rfqId)}/compare`,
+        { method: 'POST', body: JSON.stringify({ narrative: withNarrative }) },
+      )
+      setComparison(result.comparison)
+      setNarrative(result.narrative)
+    } catch (requestError) {
+      setCompareError(requestError instanceof Error ? requestError.message : 'Could not compare these proposals.')
+    } finally {
+      setComparing(false)
+    }
+  }, [rfqId])
+
+  // Comparison runs on its own once proposals exist, so the buyer sees a ranked
+  // list rather than an unranked table. It is read-only: nothing is awarded here.
+  useEffect(() => {
+    if (loading || !proposals.length || comparison) return
+    void runComparison()
+  }, [loading, proposals.length, comparison, runComparison])
 
   const loadPurchaseOrders = useCallback(async () => {
     if (rfq.status !== 'AWARDED') return
@@ -195,7 +263,87 @@ export default function ProposalComparison({ rfqId, rfq, onAwarded, onOpenPurcha
       {loading ? (
         <div className="rfq-match-skeleton" aria-label="Loading proposals"><span /><span /><span /></div>
       ) : proposals.length ? (
-        <div className="table-scroll">
+        <>
+          {compareError && <p className="form-error" role="alert">{compareError}</p>}
+          {(comparison || comparing) && (
+            <section className="proposal-ranking" aria-labelledby="proposal-ranking-title">
+              <div className="proposal-ranking-head">
+                <div>
+                  <p className="workspace-eyebrow">RANKED COMPARISON</p>
+                  <h4 id="proposal-ranking-title">
+                    {comparing ? 'Comparing proposals…' : comparison?.recommendedProposalId ? 'Best value, by the numbers' : 'No compliant proposal'}
+                  </h4>
+                </div>
+                <button type="button" className="quiet-button" disabled={comparing} onClick={() => void runComparison()}>
+                  {comparing ? 'Working…' : 'Recalculate'}
+                </button>
+              </div>
+
+              {narrative?.summary && <p className="proposal-ranking-summary">{narrative.summary}</p>}
+              {narrative?.fallback && <p className="proposal-ranking-note">Written from the computed scores, without AI commentary.</p>}
+
+              {comparison?.spread && (
+                <p className="proposal-ranking-spread">
+                  Compliant offers range from <strong>{formatMoney(comparison.spread.lowest, comparison.spread.currency)}</strong> to{' '}
+                  <strong>{formatMoney(comparison.spread.highest, comparison.spread.currency)}</strong> — a {comparison.spread.percent}% difference.
+                </p>
+              )}
+              {comparison?.currencyWarning && <p className="proposal-ranking-warning" role="note">{comparison.currencyWarning}</p>}
+
+              {comparison?.proposals.length ? (
+                <ol className="proposal-ranking-list">
+                  {comparison.proposals.map((entry) => {
+                    const isRecommended = entry.proposalId === comparison.recommendedProposalId
+                    return (
+                      <li key={entry.proposalId} className={isRecommended ? 'proposal-rank-item is-recommended' : entry.nonCompliant ? 'proposal-rank-item is-noncompliant' : 'proposal-rank-item'}>
+                        <div className="proposal-rank-line">
+                          <span className="proposal-rank-number">{entry.rank}</span>
+                          <div className="proposal-rank-name">
+                            <strong>{entry.supplierDisplayName ?? entry.supplierOrgId}</strong>
+                            <small>{formatMoney(entry.totalValue, entry.currency)}</small>
+                          </div>
+                          <div className="proposal-rank-score" aria-label={`Score ${entry.total} out of 100`}>
+                            <span>{entry.total}</span><small>/100</small>
+                          </div>
+                          {isRecommended && <span className="proposal-rank-badge">Recommended</span>}
+                          {entry.nonCompliant && <span className="proposal-rank-badge is-warning">Does not fully meet the request</span>}
+                        </div>
+                        {narrative?.perProposal[entry.proposalId] && <p className="proposal-rank-note">{narrative.perProposal[entry.proposalId]}</p>}
+                        <div className="proposal-rank-criteria">
+                          {entry.criteria.map((criterion) => (
+                            <div key={criterion.key} className="proposal-rank-criterion">
+                              <span className="proposal-rank-criterion-label">{criterion.label}</span>
+                              <span className="proposal-rank-criterion-bar" aria-hidden="true">
+                                <span style={{ width: `${criterion.score ?? 0}%` }} className={criterion.score === null ? 'is-missing' : ''} />
+                              </span>
+                              <span className="proposal-rank-criterion-value">{criterion.basis}</span>
+                            </div>
+                          ))}
+                        </div>
+                        {entry.disqualifications.length > 0 && (
+                          <ul className="proposal-rank-problems">{entry.disqualifications.map((problem) => <li key={problem}>{problem}</li>)}</ul>
+                        )}
+                        {canInteract && !awardResult && entry.status === 'SUBMITTED' && (
+                          <button type="button" className="quiet-button" onClick={() => toggleSelected(entry.proposalId)}>
+                            {selectedIds.includes(entry.proposalId) ? 'Remove from selection' : 'Select this proposal'}
+                          </button>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ol>
+              ) : null}
+
+              {comparison?.method && <details className="proposal-ranking-method"><summary>How this ranking was calculated</summary><p>{comparison.method}</p></details>}
+              {narrative?.cautions.length ? (
+                <ul className="proposal-ranking-cautions">{narrative.cautions.map((caution) => <li key={caution}>{caution}</li>)}</ul>
+              ) : null}
+              <p className="proposal-ranking-disclaimer">
+                Scores are a guide, not a decision. iQuote does not award work automatically — selecting and awarding is your choice, and supplier contact details are only revealed after you award.
+              </p>
+            </section>
+          )}
+          <div className="table-scroll">
           <table className="data-table">
             <thead>
               <tr>
@@ -237,6 +385,7 @@ export default function ProposalComparison({ rfqId, rfq, onAwarded, onOpenPurcha
             </tbody>
           </table>
         </div>
+        </>
       ) : (
         <div className="panel-empty">
           <h4>No proposals yet</h4>
