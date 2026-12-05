@@ -70,6 +70,44 @@ Navigation groups as they ship today:
 
 \* Behind feature flags / plan entitlements.
 
+#### Where delivery and project management actually stand
+
+This is worth stating precisely, because "projects" and "delivery management" are easy to conflate and the gap between them is the next substantial piece of work.
+
+**What exists — project management, internal-facing.**
+
+| Capability | Model | State |
+|---|---|---|
+| Job per accepted quote | `Job` with `acceptedQuoteSnapshot` frozen at acceptance | Production |
+| Status lifecycle | `PLANNED → IN_PROGRESS → COMPLETED`, plus `ON_HOLD` / `CANCELLED` | Production |
+| Milestones | `JobMilestone` — title, due date, completion, `customerVisible` flag | Production |
+| Cost tracking | `JobCost` — category, amount, currency, incurred by, date | Production |
+| Activity log | `JobActivity` — actor, action, JSON detail | Production |
+| Attachments | `JobAttachment` — stored on the `iquote_uploads` volume, served behind auth | Production |
+| Customer progress link | Tokenised public page (`/job-progress/{token}`), hash-stored, opt-in per job | Production |
+| Profit by job | Costs against quoted value, per currency | Production |
+
+**What exists — delivery, but only for procurement.**
+
+Purchase orders carry a delivery leg: `POST /api/purchase-orders/:id/deliveries` records delivery notes and a tracking reference, gated on the PO being acknowledged. That is a *supplier-to-us* delivery trail.
+
+**What does not exist — delivery to the customer.**
+
+There is no delivery entity. A "delivery note" today is a document template rendered from an invoice, not a record with its own identity, lines, quantities, driver, or proof of delivery. Specifically missing:
+
+- No partial delivery — a job of 500 printed programmes cannot be recorded as 300 delivered, 200 outstanding.
+- No delivery line items — nothing links a delivered quantity back to a quote line.
+- No proof of delivery — no signature, no photo, no recipient name, no timestamp.
+- No driver or vehicle assignment, no route, no dispatch scheduling.
+- No delivery status visible to the customer on the progress link.
+- No stock movement — delivery does not decrement `ServiceItem.stockQty`.
+
+That is the gap. "Delivery management" as a product is a separate build, not a configuration change.
+
+**What exists for the Play Store.**
+
+The web app is already a PWA — manifest, service worker, offline queue for quote drafting. That is what makes a store listing cheap later: a Trusted Web Activity wrapper can ship the existing build to Play with no rewrite. What is *not* in place is everything the store itself demands: a privacy policy URL, a data-deletion route, store screenshots and listing copy, a signing key, and a review of whether the offline queue behaves correctly when the app is backgrounded by Android rather than sitting in a browser tab.
+
 ### 3.3 The operations desk
 
 The single most differentiated piece of the product. Every incoming commercial conversation lands in **one inbox**, regardless of channel:
@@ -140,7 +178,51 @@ The code in Settings that links a device. It expires in 55 seconds, is cleared o
 
 One design system controls preview, download and email attachment for **quotes, invoices and receipts** — five templates, tenant-selectable colour, logo sizing, layout and wording. Documents are frozen at send time: a quote sent in November looks the same in March, which is what makes it evidence.
 
-### 3.8 Platform operations
+### 3.8 Document intake and OCR
+
+Booklists arrive as a photo of a page, a Word export, a spreadsheet, or a PDF from a school. The intake pipeline turns any of them into text the AI can quote from. It is built in two tiers, and **only the second tier is unconfigured**.
+
+**Tier 1 — local extraction, works today with no cloud account.**
+
+| Input | Method | Cost |
+|---|---|---|
+| PDF with a text layer | `pdfjs` — reads the embedded text | none |
+| XLSX | `xlsx`, sheet by sheet, cells joined with `\|` | none |
+| CSV | read directly, BOM stripped | none |
+
+This covers the common case: a booklist exported from Word or Excel, or a supplier's quote as a PDF. No credentials, no network call, no per-page charge.
+
+**Tier 2 — AWS Textract, built but switched off.**
+
+`api/src/ocr-service.ts` is complete. It handles the two cases local extraction cannot:
+
+- **Photos** (JPEG/PNG) via synchronous `DetectDocumentText`. WebP is converted to PNG with `sharp` first, because Textract does not accept WebP.
+- **Scanned PDFs** via asynchronous `StartDocumentTextDetection` — upload to S3, poll for up to 120 seconds, page through results with `NextToken`, then delete the object in a `finally` block. The S3 object is always removed, including on failure.
+
+**It has never run in production.** `.env.prod` contains no `AWS_*` keys. The pipeline is honest about this rather than degrading quietly: a photo returns `OCR_UNAVAILABLE` with the message *"Reading text from a photo is not switched on yet. Type or paste the list instead — it is just as fast"*, and a scanned PDF returns `SCANNED_PDF` with a similar prompt. A user is never shown an empty quote that looks like it worked.
+
+The UI already knows the state — `GET` workspace settings reports `attachmentReadable: ocrConfigured()` — so the upload control can be hidden or explained rather than letting a user fail into it.
+
+**What is needed to switch it on.** Nothing in code. Four environment variables on the production host, plus the AWS resources behind them:
+
+1. **S3 bucket** in `AWS_REGION` — transient scratch space for scanned PDFs. Objects are deleted after each job, so lifecycle expiry is a backstop, not a requirement.
+2. **IAM user or role** limited to `textract:DetectDocumentText`, `textract:StartDocumentTextDetection`, `textract:GetDocumentTextDetection`, and `s3:PutObject` / `s3:DeleteObject` on that one bucket. No other AWS service is used anywhere in the platform.
+3. The four values into `/srv/iquote/.env.prod`:
+
+```
+AWS_REGION=ap-south-1
+AWS_ACCESS_KEY_ID=…
+AWS_SECRET_ACCESS_KEY=…
+AWS_TEXTRACT_BUCKET=iquote-textract
+```
+
+`docker-compose.prod.yml` already passes all four into the API container (lines 86–89), so no compose change is required. Because they are environment-only changes, the container must be recreated — `docker compose --env-file .env.prod up -d api` — a rebuild is not needed.
+
+**Cost note.** Textract bills per page (roughly $1.50 per 1,000 pages for text detection). At the volumes this product targets — a few hundred booklists a month — the cost is negligible. It is worth setting an AWS budget alarm anyway, since the endpoint is reachable by any signed-in user and a loop would be expensive.
+
+**Why it is deliberately not a launch blocker.** Local extraction covers the majority of real booklists. Turning Textract on improves the photo case; leaving it off costs a "please type it instead" prompt, not a broken product. That is the right trade until there is evidence that photos are the dominant input.
+
+### 3.9 Platform operations
 
 - **Super-admin console** — workspace list and detail, reasoned suspend/restore, mandatory encrypted TOTP MFA, session management, delivery operations, currency-separated financial reporting, auditable activity log.
 - **Live notifications** over server-sent events — bell, toast and chime react to the same event, so a customer message arriving at 09:00:05 is visible at 09:00:05.
@@ -372,12 +454,20 @@ Full email draft: `docs/NCBA-OPENBANKING-EMAIL.md`.
 | Horizon | Work | Commercial meaning |
 |---|---|---|
 | **Now → Jan 2027** | Verified email sender; monitoring and alerting; refund policy; domain split of the API and quote workspace | Platform is supportable at scale |
+| **Now (cheap)** | Switch on AWS Textract — four env vars, no code | Photos and scanned booklists work |
 | **Q1 2027** | NCBA Open Banking: plumbing, then PesaLink/bank-to-wallet payout leg | "Pay supplier" and "refund" ship |
 | **Q2 2027** | Reconciliation and statement ingestion; merchant settlement ledger | Marketplace fees become collectable |
 | **Q2–Q3 2027** | Marketplace pilot against pre-agreed thresholds; GO/NARROW/STOP decision | Demand evidence before further build |
+| **Q3 2027** | **Delivery management** — delivery entity, partial delivery, proof of delivery, dispatch, customer-visible status | Closes the gap between "job tracked" and "goods handed over" |
+| **Q3 2027** | **Play Store release** — TWA wrapper, privacy policy, data-deletion route, store listing | Distribution beyond the browser |
 | **Q3 2027 →** | Industry packs, eTIMS, inventory | Vertical depth after validation |
 
 Sequencing rule: **no marketplace build work before pilot evidence**, and **no merchant settlement before the payout leg is proven on ourselves**.
+
+Two further sequencing notes:
+
+- **Textract is the cheapest win on this list.** Four environment variables against built, tested code. It should not wait for a quarter boundary.
+- **Delivery management before the Play Store.** Shipping an app that cannot record a partial delivery puts the weakest part of the product in front of the widest audience. The store is distribution; delivery is the product.
 
 ---
 
@@ -389,6 +479,8 @@ Sequencing rule: **no marketplace build work before pilot evidence**, and **no m
 | Branded PDF documents (quotes, invoices, receipts) | Production |
 | Contacts, catalogue, price lists | Production |
 | Projects, milestones, costs, customer progress links | Production |
+| Document intake — PDF text layer, XLSX, CSV | Production |
+| Document intake — AWS Textract (photos, scanned PDFs) | **Built, not configured** — no AWS credentials |
 | Invoices, payments, allocations, refunds, reconciliation events | Production |
 | Expenses, profit & loss, chart of accounts | Production |
 | Reports (funnel, receivables, job profitability, currency-aware) | Production |
