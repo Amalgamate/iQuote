@@ -2911,6 +2911,93 @@ async function applySupplierBillingPayment(paymentId: string, providerStatus: st
   })
 }
 
+/**
+ * Finish Flow A (platform revenue) payments that were abandoned mid-flight.
+ *
+ * Subscription and supplier payments are confirmed by polling, and the poll only
+ * runs while the customer keeps the tab open. If they pay the M-Pesa prompt and
+ * then close the browser, the money is taken but the payment stays PENDING — and
+ * after fifteen minutes a later request expires it. The customer has paid for a
+ * plan they do not have.
+ *
+ * This sweep closes that window by asking NCBA directly. Two rules make it safe:
+ *
+ *  - Only rows with a transactionId are queried. A row without one never reached
+ *    NCBA, so there is nothing to ask about and it stays on the normal expiry path.
+ *  - Both ledgers are re-read through the same activation function the poll uses,
+ *    which returns immediately unless the row is still PENDING. A sweep racing a
+ *    poll therefore cannot activate the same payment twice.
+ *
+ * A failed or timed-out query is not a failed payment. Unreachable NCBA leaves the
+ * row alone; only an explicit FAILED or CANCELLED from the provider moves it.
+ */
+async function reconcilePendingBillingPayments() {
+  const now = Date.now()
+  // A payment can only be confirmed once NCBA has had time to process it.
+  const confirmAfter = new Date(now - 30 * 1000)
+  // Old rows are left to the expiry path rather than resurrected as paid.
+  const ignoreBefore = new Date(now - 24 * 60 * 60 * 1000)
+  const where = {
+    status: 'PENDING',
+    transactionId: { not: null },
+    updatedAt: { lte: confirmAfter, gte: ignoreBefore },
+  } as const
+  const select = { id: true, transactionId: true } as const
+
+  const [platformPayments, supplierPayments] = await Promise.all([
+    prisma.billingPayment.findMany({ where, select, orderBy: { updatedAt: 'asc' }, take: 50 }),
+    prisma.supplierBillingPayment.findMany({ where, select, orderBy: { updatedAt: 'asc' }, take: 50 }),
+  ])
+  if (platformPayments.length === 0 && supplierPayments.length === 0) {
+    return { checked: 0, completed: 0, failed: 0, unreachable: 0 }
+  }
+
+  await hydratePlatformNcbaConfig()
+  if (!ncbaStkConfigured()) return { checked: 0, completed: 0, failed: 0, unreachable: 0 }
+
+  let checked = 0
+  let completed = 0
+  let failed = 0
+  let unreachable = 0
+
+  const settle = async (
+    payment: { id: string; transactionId: string | null },
+    activate: (id: string, status: string, description: string | null) => Promise<{ status: string } | null>,
+    label: string,
+  ) => {
+    if (!payment.transactionId) return
+    checked += 1
+    let result: { status?: string; description?: string }
+    try {
+      result = await queryNcbaStkPush(payment.transactionId)
+    } catch (error) {
+      // NCBA being unreachable says nothing about the payment. Leave it pending.
+      unreachable += 1
+      console.error(`[billing] ${label} reconciliation could not reach NCBA for ${payment.id}:`, error instanceof Error ? error.message : 'unknown error')
+      return
+    }
+    const providerStatus = String(result.status ?? 'PENDING')
+    const before = providerStatus.trim().toUpperCase()
+    const updated = await activate(payment.id, providerStatus, result.description ?? null)
+    const after = updated?.status ?? 'PENDING'
+    if (before === 'SUCCESS' && after === 'PAID') {
+      completed += 1
+      console.log(`[billing] ${label} payment ${payment.id} completed by reconciliation sweep`)
+    } else if ((before === 'FAILED' || before === 'CANCELLED') && after === 'FAILED') {
+      failed += 1
+    }
+  }
+
+  for (const payment of platformPayments) {
+    await settle(payment, activateSubscriptionFromPayment, 'subscription')
+  }
+  for (const payment of supplierPayments) {
+    await settle(payment, applySupplierBillingPayment, 'supplier')
+  }
+
+  return { checked, completed, failed, unreachable }
+}
+
 app.get('/api/billing/status', requireAuth, async (req, res) => {
   await hydratePlatformNcbaConfig()
   const user = (req as Request & { user?: { id: string } }).user
@@ -14474,7 +14561,7 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
   })
 })
 
-export { app, prisma, issueSession, hashToken, checkLoginRateLimit, recordFailedLogin, clearLoginAttempts, expireDueTrials }
+export { app, prisma, issueSession, hashToken, checkLoginRateLimit, recordFailedLogin, clearLoginAttempts, expireDueTrials, reconcilePendingBillingPayments }
 
 // The sweep is not time-critical, so a slow pass overlapping a fast one is
 // harmless. The flag only stops this process from stacking runs.
@@ -14483,6 +14570,38 @@ export { app, prisma, issueSession, hashToken, checkLoginRateLimit, recordFailed
 function trialSweepIntervalMs() {
   const configured = Number(process.env.TRIAL_SWEEP_INTERVAL_MS ?? 15 * 60 * 1000)
   return Number.isFinite(configured) && configured >= 60_000 ? configured : 15 * 60 * 1000
+}
+
+// Two minutes: a customer who pays and closes the tab should not wait long for
+// their plan, and the query is one cheap NCBA call per open payment.
+function billingSweepIntervalMs() {
+  const configured = Number(process.env.BILLING_SWEEP_INTERVAL_MS ?? 2 * 60 * 1000)
+  return Number.isFinite(configured) && configured >= 30_000 ? configured : 2 * 60 * 1000
+}
+
+function startBillingReconciliationSweep() {
+  if (process.env.BILLING_SWEEP_DISABLED === '1') return
+  let running = false
+  const run = async () => {
+    // A slow pass overlapping a fast one is harmless — activation is a no-op on
+    // any row that is no longer PENDING — but the flag keeps this process from
+    // stacking runs when NCBA is slow.
+    if (running) return
+    running = true
+    try {
+      const result = await reconcilePendingBillingPayments()
+      if (result.completed > 0 || result.failed > 0) {
+        console.log(`[billing] reconciliation swept ${result.checked} pending payment(s): ${result.completed} completed, ${result.failed} failed, ${result.unreachable} unreachable`)
+      }
+    } catch (error) {
+      console.error('[billing] reconciliation sweep failed', error)
+    } finally {
+      running = false
+    }
+  }
+  // Run once shortly after boot so a restart catches payments abandoned before it.
+  setTimeout(() => { void run() }, 45_000).unref?.()
+  setInterval(() => { void run() }, billingSweepIntervalMs()).unref?.()
 }
 
 function startTrialExpirySweep() {
@@ -14515,6 +14634,7 @@ if (isMainModule) {
     console.error('[config] PLATFORM_URL is not set in production: emailed links will point at localhost. Set it to the public web URL.')
   }
   startTrialExpirySweep()
+  startBillingReconciliationSweep()
   startRestockingScheduler()
   void hydratePlatformNcbaConfig().catch((error: unknown) => console.error('[billing] Could not load saved NCBA configuration:', error instanceof Error ? error.message : 'unknown error')).finally(() => {
     const server = app.listen(port, () => {
