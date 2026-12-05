@@ -132,13 +132,80 @@ A shared, self-hosted inference gateway serves drafting assistance across the pl
 
 **The architecture.** One self-hosted Ollama instance (`qwen2.5:1.5b-instruct`) sits behind a shared gateway that serves every app in the group — iQuote, Metrics, Maku, Merrytales, RetailPOS, Guardian Exams, Platform Console. Each app holds its own bearer key, so one app cannot exhaust another's capacity and usage is attributable. The gateway is reachable only over the private Docker network; port 11435 is blocked in `DOCKER-USER` because Docker's DNAT publishes ports ahead of `ufw` and `INPUT` rules would not protect it.
 
-This is deliberately **not** a per-seat OpenAI bill. Inference runs on hardware already owned, at roughly 5.5–6.4 tokens/second on CPU. That is slow enough that the product had to be designed around it — drafts are generated in the background and shown when ready, never behind a spinner the user is waiting on.
+This is deliberately **not** a per-seat OpenAI bill. Inference runs on hardware already owned, measured at **4.8–6.8 tokens/second, settling near 5 tokens/second sustained** on 1 CPU core — see the measurements below. That is slow enough that the product had to be designed around it — drafts are generated in the background and shown when ready, never behind a spinner the user is waiting on. The tighter constraint is prompt evaluation, not generation: a long booklist can cost 15–20 seconds before the model writes anything.
 
 **Hard constraint, by design:** every AI-drafted price passes through `validateProposal` — the catalogue price or a number the customer wrote, and nothing else. The model is never allowed to invent a price. Where the model cannot produce structured output, a deterministic fallback answers from live database facts instead.
 
 This constraint is the whole reason the feature is safe to ship. A small model will confidently hallucinate a price when asked to; the guardrail means the worst case is a *wrong item*, never a wrong price. Two further defences: the WhatsApp assistant only ever writes a `DRAFT` message a human must send, and `ollama-client.ts` salvages JSON from prose answers rather than trusting the model to emit clean structure.
 
 **Cost control.** AI drafting is metered per plan — 100 drafts/month included, then credit packs. `AiDraftLog` is the meter, and `requireAiDraftEntitlement` is the gate.
+
+#### The model, measured — not estimated
+
+Everything above was written from assumed figures. It was then measured on the production host, and one of the assumptions turned out to be wrong in a way that matters.
+
+**What is actually running.**
+
+| Item | Value | Where it is set |
+|---|---|---|
+| Model | `qwen2.5:1.5b-instruct`, Q4_K_M | `ollama/ollama:0.40.18-rocm` image, `OLLAMA_MODEL` |
+| On-disk size | 986 MB | — |
+| Loaded in memory | **1.2 GB** | `ollama ps` |
+| Context window | **4,096 tokens** | `OLLAMA_CONTEXT_LENGTH` |
+| Hardware | 2 vCPU Intel Xeon Sapphire Rapids @ 2.6 GHz, no GPU | host |
+| Ollama CPU budget | **1.0 core** (`cpus: 1.0`), 2.2 GB RAM limit | `docker-compose.ai.yml` |
+| Concurrency | `OLLAMA_NUM_PARALLEL=1`, one model resident | same |
+| Gateway limits | queue 24 global / 4 per app, 120 s timeout | `GATEWAY_MAX_QUEUE*` |
+
+**Measured throughput, five independent runs:**
+
+| Test | Prompt tokens | Output tokens | Decode rate |
+|---|---|---|---|
+| Short greeting | 37 | 10 | **6.8 tok/s** |
+| Three-item list | 42 | 14 | 6.0 tok/s |
+| Two-sentence customer reply | 52 | 29 | 6.1 tok/s |
+| Count to 40 (sustained) | 45 | 111 | 5.4 tok/s |
+| Four sentences | 37 | 80 | **4.8 tok/s** |
+
+So the honest range is **4.8–6.8 tokens/second, settling at about 5 tokens/second sustained** as generation length grows. The original claim of 5.5–6.4 came from short generations; a long draft runs at the bottom of that range.
+
+**The number that matters is prompt evaluation, not generation.** Prefill costs 7–10 ms *per token* — far more than emitting one:
+
+| Prompt tokens | Prompt eval time | Effective |
+|---|---|---|
+| 37 (cached) | 0.12 s | cache hit |
+| 42 | 1.01 s | 41 ms/token |
+| 52 | 1.11 s | 21 ms/token |
+| 67 | 2.45 s | 37 ms/token |
+| 2,000 (projected) | 15–21 s | — |
+
+A 2,000-token booklist therefore costs 15–20 seconds *before the model writes a single word*, against 4,096 tokens of total context. **This, not token generation, is the real constraint on the product.** The practical consequences:
+
+- A booklist over roughly **2,500 tokens (about 100–150 line items) cannot be quoted in one pass** — prompt plus answer would exceed the 4,096-token window. Long booklists need chunking, a larger context, or both.
+- The 120-second gateway timeout becomes binding once prompt evaluation is counted: a draft beyond roughly **500 output tokens will time out**. The compose comment already anticipates this ("120s covers a 500-token draft at ~5.5 tok/s").
+- **Nothing in the code caps generation length.** There is no `num_predict` and no `max_tokens` anywhere in `api/src` — the only guard is the gateway timeout. One runaway generation occupies the single worker for two full minutes. A per-call `num_predict` is a one-line fix and should land before AI drafting is exposed to more workspaces.
+
+**What it costs to run.** The model sits on hardware already paid for, so there is no marginal inference bill — but the hardware is not free:
+
+| Path | Monthly cost | Throughput | Notes |
+|---|---|---|---|
+| **Today** — existing 2 vCPU host, shared | **~$0 marginal** | ~5 tok/s, 1 concurrent | Ollama capped at 1 core; ~50% of host CPU under load |
+| Add 2 vCPU to this host | ~$12–24 | ~10 tok/s | Doubles prefill and decode; a VPS resize |
+| Add 4 vCPU / 16 GB dedicated | ~$24–48 | ~20 tok/s | Comfortable for the whole app group at current volume |
+| GPU host (RTX 4000 Ada / L4 class) | ~$150–400 | 60–120 tok/s | 15–20× faster; justified only by real volume |
+| Managed API (GPT-4o-mini class) | ~$2–6 per 1,000 drafts | 50+ tok/s | Fast, but a per-draft bill and customer data leaves the host |
+
+At 5 tokens/second and roughly 500 tokens per draft, **one draft occupies the AI worker for about 100 seconds**. With a single worker slot that is **~30 drafts per hour, platform-wide, across all seven apps** — enough for early adoption, not for a busy day.
+
+The economic argument for staying self-hosted is simple: 1,000 drafts a month at ~500 tokens each is about 500,000 tokens, which a managed API would price at a few dollars. On owned hardware the marginal cost is zero and stays zero. What is being traded is speed and context length, not money — and both are cheap to buy back.
+
+**Three cheap upgrades, in order.**
+
+1. **Raise the CPU cap and the context window.** `cpus: 1.0` → `2.0` on the Ollama container and `OLLAMA_CONTEXT_LENGTH: 4096` → `8192`, on a host with the cores to spare. Roughly doubles throughput and doubles the booklist ceiling. No code change.
+2. **Cap generation per call** — `num_predict` of about 600 on the booklist path — so one bad request cannot hold the only worker for two minutes.
+3. **Pin the prompt template.** With prompt caching already active, a fixed system prompt prefix turns repeated 2-second prefill into a cache hit. This is the highest-leverage change per line of code on the list.
+
+**The known operational failure.** The gateway forwards to Ollama's `/api/chat`, and a native `/api/generate` call sent through it returns an empty body with `done_reason: "load"` rather than a completion. iQuote is unaffected — `ollama-client.ts` already uses `/api/chat` — but any future caller that reaches for `/api/generate` will appear to succeed and return nothing. Worth normalising in the gateway before a second consumer is written against it.
 
 ### 3.5 WhatsApp integration
 
@@ -455,6 +522,7 @@ Full email draft: `docs/NCBA-OPENBANKING-EMAIL.md`.
 |---|---|---|
 | **Now → Jan 2027** | Verified email sender; monitoring and alerting; refund policy; domain split of the API and quote workspace | Platform is supportable at scale |
 | **Now (cheap)** | Switch on AWS Textract — four env vars, no code | Photos and scanned booklists work |
+| **Now (cheap)** | AI capacity: raise Ollama to 2 cores and 8k context, cap `num_predict` per call | Drafts twice as fast; booklists twice as long |
 | **Q1 2027** | NCBA Open Banking: plumbing, then PesaLink/bank-to-wallet payout leg | "Pay supplier" and "refund" ship |
 | **Q2 2027** | Reconciliation and statement ingestion; merchant settlement ledger | Marketplace fees become collectable |
 | **Q2–Q3 2027** | Marketplace pilot against pre-agreed thresholds; GO/NARROW/STOP decision | Demand evidence before further build |
@@ -467,6 +535,7 @@ Sequencing rule: **no marketplace build work before pilot evidence**, and **no m
 Two further sequencing notes:
 
 - **Textract is the cheapest win on this list.** Four environment variables against built, tested code. It should not wait for a quarter boundary.
+- **AI capacity is the second cheapest.** Two compose values and a `num_predict` cap. The current 1-core, 4k-context setup is the tightest constraint in the product and the least expensive to lift.
 - **Delivery management before the Play Store.** Shipping an app that cannot record a partial delivery puts the weakest part of the product in front of the widest audience. The store is distribution; delivery is the product.
 
 ---
@@ -489,6 +558,7 @@ Two further sequencing notes:
 | WhatsApp linked-device sessions, live message arrival, session restore | Production |
 | WhatsApp AI reply drafts (human sends) | Production, per-workspace toggle |
 | AI drafting with price-safety guardrails | Production |
+| AI throughput and context headroom | **Thin** — 1 CPU core, 4,096-token context, ~5 tok/s sustained |
 | Catalogue QR + booklist request QR (verified suppliers) | Production |
 | QR code on quote/invoice PDFs | Production, per-template toggle |
 | Marketplace, procurement, restocking | Built, feature-flagged, awaiting pilot |
