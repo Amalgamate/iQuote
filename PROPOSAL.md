@@ -9,7 +9,13 @@
 
 ## 1. Executive summary
 
-iQuote is a self-serve business operations platform for Kenyan SMEs, built around a single core loop: **quote → approve → deliver → invoice → get paid → know your profit.** It is a working product in production today, not a prototype — roughly 21,000 lines of API code, 55 web modules, 90 database models, 333 API routes, 77 reviewed migrations, and 466 passing automated tests.
+iQuote is a self-serve business operations platform for Kenyan SMEs, built around a single core loop: **quote → approve → deliver → invoice → get paid → know your profit.** It is a working product in production today, not a prototype — roughly 21,000 lines of API code, 55 web modules, 90 database models, 333 API routes, 77 reviewed migrations, and 473 passing automated tests.
+
+Three things make it hard to copy, and none of them is the quoting engine:
+
+1. **One inbox for every channel.** WhatsApp, quote links, booklist requests and industry request forms all arrive in the same place. A business owner does not want four apps.
+2. **AI that is not allowed to invent a price.** Self-hosted inference drafts quotes, replies and scope responses — but every price is checked against the catalogue or the customer's own words before it can be sent.
+3. **The offline-to-online bridge.** QR codes on shop signs and noticeboards turn a physical surface into a live enquiry in the inbox, with a drafted quote attached.
 
 The platform has two commercial faces:
 
@@ -77,19 +83,64 @@ Each channel is a **projection**, not a parallel data store: the source record r
 
 ### 3.4 AI assistance
 
-A shared, self-hosted inference gateway serves drafting assistance across the platform:
+A shared, self-hosted inference gateway serves drafting assistance across the platform. It is not a chatbot bolted onto the side — it is wired into the four places where a Kenyan SME actually loses time:
 
-- **Bookshop AI drafting** — a booklist pasted or photographed becomes a priced draft quote.
-- **Scope AI** — an industry request form becomes a structured draft response.
-- **Workspace assistant** — answers operational questions from live workspace data.
+| Surface | What the model does | Where the answer goes |
+|---|---|---|
+| **Bookshop AI drafting** | A booklist pasted or photographed becomes a priced draft quote | `BookshopEnquiry.aiDraft`, editable before sending |
+| **Scope AI** | An industry request form (printing, signage, branding, fabrication) becomes a structured draft response | `ScopeEnquiry` draft reply |
+| **Workspace assistant** | Answers operational questions from live workspace data | In-app chat, entitlement-gated |
+| **WhatsApp assistant** | Suggests a reply to an inbound customer message | A **draft** in the inbox, never sent automatically |
+
+**The architecture.** One self-hosted Ollama instance (`qwen2.5:1.5b-instruct`) sits behind a shared gateway that serves every app in the group — iQuote, Metrics, Maku, Merrytales, RetailPOS, Guardian Exams, Platform Console. Each app holds its own bearer key, so one app cannot exhaust another's capacity and usage is attributable. The gateway is reachable only over the private Docker network; port 11435 is blocked in `DOCKER-USER` because Docker's DNAT publishes ports ahead of `ufw` and `INPUT` rules would not protect it.
+
+This is deliberately **not** a per-seat OpenAI bill. Inference runs on hardware already owned, at roughly 5.5–6.4 tokens/second on CPU. That is slow enough that the product had to be designed around it — drafts are generated in the background and shown when ready, never behind a spinner the user is waiting on.
 
 **Hard constraint, by design:** every AI-drafted price passes through `validateProposal` — the catalogue price or a number the customer wrote, and nothing else. The model is never allowed to invent a price. Where the model cannot produce structured output, a deterministic fallback answers from live database facts instead.
 
-### 3.5 Documents
+This constraint is the whole reason the feature is safe to ship. A small model will confidently hallucinate a price when asked to; the guardrail means the worst case is a *wrong item*, never a wrong price. Two further defences: the WhatsApp assistant only ever writes a `DRAFT` message a human must send, and `ollama-client.ts` salvages JSON from prose answers rather than trusting the model to emit clean structure.
+
+**Cost control.** AI drafting is metered per plan — 100 drafts/month included, then credit packs. `AiDraftLog` is the meter, and `requireAiDraftEntitlement` is the gate.
+
+### 3.5 WhatsApp integration
+
+WhatsApp is not a notification channel in iQuote. It is **the primary customer channel**, and the product treats it as a first-class inbox rather than an afterthought.
+
+**How a workspace connects.** A business owner opens Settings, scans a QR code with WhatsApp → *Linked devices*, and their number is linked. Each workspace gets its own independent session; there is no shared number and no per-message fee to Meta. The pairing code expires after 55 seconds and is cleared the moment the phone accepts the scan, so the panel never shows a code that can no longer be used.
+
+**What the inbox then does:**
+
+- **Inbound messages** land in the unified inbox alongside quote, bookshop and scope enquiries — one reply window, not four apps.
+- **Outbound replies** go back on the same thread, with delivery status.
+- **Live arrival** — the bell, toast and chime all fire from the same SSE event, so a message arriving at 09:00:05 is visible at 09:00:05 rather than on the next poll.
+- **AI draft suggestions** — when the assistant is enabled for that workspace, an inbound message gets a suggested reply written into the thread as `iQuote AI · suggested reply` with `DRAFT` status. A human sends it. The assistant never speaks for the business on its own.
+- **Enquiry replies** are normalised to a valid WhatsApp JID first — a form phone like `0712 345 678` is not a JID, and sending to it fails silently without the normalisation step.
+- **Session restore** — linked sessions reconnect on API restart, so a deploy does not silently disconnect every workspace.
+
+**The honest risk.** The link is built on Baileys, an unofficial WhatsApp Web client. WhatsApp can ban a number for using it. This is accepted risk, recorded in §7.8, and the mitigation is architectural rather than technical: the inbox is channel-agnostic, so a workspace that loses WhatsApp keeps quote, bookshop and scope enquiries. It is the one place in this platform where a third party can unilaterally break a customer's workflow, and it is documented as such rather than hidden.
+
+### 3.6 QR codes — the offline-to-online bridge
+
+Kenyan SMEs win work in the physical world: a shop counter, a noticeboard, a delivery van, a business card. iQuote turns those surfaces into entry points. There are **three distinct QR codes**, and only two of them are marketing surfaces:
+
+**1. Catalogue QR** — the shop sign that sells for you.
+`GET /api/marketplace/profile/catalogue-qr` returns a URL and an 800px SVG, rendered at error-correction level **H** so it survives being printed small, dirty, or partly scuffed. Scanning opens the supplier's public catalogue page, tagged `utm_source=shop-qr` so the owner can see which scans turned into enquiries.
+
+**2. Booklist request QR** — the noticeboard that fills your inbox.
+`GET /api/marketplace/profile/booklist-enquiry-qr` returns a code pointing at the supplier's public request form. A school posts it, a parent scans it, submits a booklist — and the enquiry arrives in the supplier's unified inbox with an AI-drafted quote already attached. This is the whole marketplace thesis in one physical artefact: the customer never installs anything, and the supplier never types the request out.
+
+Both marketing QRs are gated on a **verified** supplier profile, which is what stops the codes becoming a spam vector. Both carry the brand green (`#0F765D`) rather than default black.
+
+**3. WhatsApp pairing QR** — plumbing, not marketing.
+The code in Settings that links a device. It expires in 55 seconds, is cleared on successful pairing, and is only shown to users who can manage the connection. It is listed here only so the three are not confused: two are printed and scanned by customers, one is scanned once by the owner.
+
+**A fourth surface worth noting.** Quote and invoice PDFs carry a QR code pointing at the document's public URL, coloured with the tenant's own brand colour, toggled per document template. A printed invoice becomes scannable — the customer lands on the live document, not a static image of it. The code is part of the PDF cache key, so changing the brand colour cannot serve a stale PDF with the wrong-coloured code.
+
+### 3.7 Documents
 
 One design system controls preview, download and email attachment for **quotes, invoices and receipts** — five templates, tenant-selectable colour, logo sizing, layout and wording. Documents are frozen at send time: a quote sent in November looks the same in March, which is what makes it evidence.
 
-### 3.6 Platform operations
+### 3.8 Platform operations
 
 - **Super-admin console** — workspace list and detail, reasoned suspend/restore, mandatory encrypted TOTP MFA, session management, delivery operations, currency-separated financial reporting, auditable activity log.
 - **Live notifications** over server-sent events — bell, toast and chime react to the same event, so a customer message arriving at 09:00:05 is visible at 09:00:05.
@@ -119,7 +170,7 @@ One design system controls preview, download and email attachment for **quotes, 
 | API routes | 333 |
 | Prisma models | 90 |
 | Migrations (reviewed, versioned) | 77 |
-| API test files / test cases | 40 / 466 passing |
+| API test files / test cases | 41 / 473 passing |
 | Web modules | 55 |
 | API source lines | ~21,000 |
 
@@ -148,7 +199,7 @@ Stated plainly, because a proposal that overstates readiness is worth nothing.
 ### Verified
 
 - Core loop end to end: register → verify → configure → quote → share → approve → PDF.
-- 466 automated tests passing, including tenant-isolation, authorization, upload rejection and quote-math suites.
+- 473 automated tests passing, including tenant-isolation, authorization, upload rejection and quote-math suites.
 - Both type checks clean; production web build succeeds.
 - Production live with three healthy containers; `/health` reports database connectivity; live notification stream reachable and correctly authenticated.
 - Quote math deterministic: decimal precision, tax-before-discount policy, round-half-up with epsilon, `Decimal(14,2)` storage.
@@ -310,7 +361,8 @@ Full email draft: `docs/NCBA-OPENBANKING-EMAIL.md`.
 | iQuote treated as holding customer deposits | Regulatory | Written agency arrangement with NCBA; funds settled same day |
 | Payout bug moves real money irreversibly | Severe | Dual approval, daily caps, per-beneficiary allowlist, kill switch — before the first merchant |
 | 98 UAT cases underestimated | Schedule | Budget explicitly; treat the execution record as a deliverable |
-| Baileys is an unofficial WhatsApp library | Product | Accepted risk; numbers can be banned. Inbox supports other channels |
+| Baileys is an unofficial WhatsApp library | Product | Accepted risk; numbers can be banned. Inbox is channel-agnostic, so a lost WhatsApp session does not lose quote, bookshop or scope enquiries. WhatsApp Business API is the upgrade path if bans become frequent |
+| QR codes point at a page that requires a verified profile | Product | Gating is deliberate — it stops the codes becoming a spam vector. Cost is that an unverified supplier cannot print one |
 | Single-host deployment | Availability | Backups and restore rehearsed; vertical scaling available |
 
 ---
@@ -342,7 +394,11 @@ Sequencing rule: **no marketplace build work before pilot evidence**, and **no m
 | Reports (funnel, receivables, job profitability, currency-aware) | Production |
 | Team, roles, invitations | Production |
 | Unified inbox (WhatsApp, quote, bookshop, scope) | Production |
+| WhatsApp linked-device sessions, live message arrival, session restore | Production |
+| WhatsApp AI reply drafts (human sends) | Production, per-workspace toggle |
 | AI drafting with price-safety guardrails | Production |
+| Catalogue QR + booklist request QR (verified suppliers) | Production |
+| QR code on quote/invoice PDFs | Production, per-template toggle |
 | Marketplace, procurement, restocking | Built, feature-flagged, awaiting pilot |
 | NCBA M-Pesa collection — merchant invoices (Flow B) | Production, pending merchant activation |
 | NCBA M-Pesa collection — platform subscriptions and supplier billing (Flow A) | Production, pending merchant activation |
