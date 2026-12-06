@@ -29,6 +29,20 @@ function clients() {
   }
 }
 
+/** Report only non-secret environment state for the super-admin operations screen. */
+export function ocrEnvironmentStatus() {
+  const credentialsConfigured = Boolean(process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY && process.env.AWS_REGION)
+  return {
+    configured: credentialsConfigured,
+    photoConfigured: credentialsConfigured,
+    scannedPdfConfigured: credentialsConfigured && Boolean(process.env.AWS_TEXTRACT_BUCKET),
+    region: process.env.AWS_REGION || null,
+    accessKeyConfigured: Boolean(process.env.AWS_ACCESS_KEY_ID),
+    secretKeyConfigured: Boolean(process.env.AWS_SECRET_ACCESS_KEY),
+    bucketConfigured: Boolean(process.env.AWS_TEXTRACT_BUCKET),
+  }
+}
+
 function textFromBlocks(blocks: Block[]) {
   return blocks.filter((block) => block.BlockType === 'LINE' && block.Text).map((block) => block.Text as string).join('\n')
 }

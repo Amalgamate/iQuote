@@ -26,6 +26,7 @@ import { documentFlags } from './feature-flags.js'
 import { MAX_INPUT_CHARS, PROPOSE_QUOTE_TOOL, validateProposal } from './ai-quote.js'
 import { callOllamaTool, OllamaClientError } from './ollama-client.js'
 import { DocumentIntakeError, documentWordCount, extractTextFromDocument, ocrConfigured } from './document-intake.js'
+import { ocrEnvironmentStatus } from './ocr-service.js'
 import { freezePdfSnapshot, freezeReceiptBalance, loadPdfLogo, pdfFilename, quotePdfLineAmounts, readReceiptBalance, renderDocumentPdf, resolveEffectiveDesign, resolvePdfSnapshot, withLogo } from './pdf-service.js'
 import { pdfRenderClient } from './pdf-worker-client.js'
 import { preparePdfEmailAttachment } from './pdf-email-attachment.js'
@@ -11056,6 +11057,7 @@ app.get('/api/superadmin/operations', requireSuperadmin, async (req, res) => {
     deliveryCounts7d: toCounts(deliveryCounts7d),
     incidents: incidents.map((event) => ({ id: event.id, status: event.status, recipientEmail: event.recipientEmail, errorMessage: event.errorMessage, createdAt: event.createdAt, quote: event.quote })),
     webhook: { latest: latestWebhook, events24h: webhookCount24h, failures24h: webhookFailures24h, failures: webhookFailures },
+    ocr: ocrEnvironmentStatus(),
   })
 })
 
