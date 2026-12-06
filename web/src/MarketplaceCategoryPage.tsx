@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import './Marketplace.css'
+import MarketplaceTopNav from './MarketplaceTopNav'
 
 interface SupplierCard {
   orgId: string
@@ -83,19 +84,7 @@ export default function MarketplaceCategoryPage() {
 
   return (
     <div className="profile-page">
-      {/* Nav */}
-      <nav className="mp-nav">
-        <a href="/" className="mp-nav-brand">
-          <span className="mp-nav-brand-mark">iQ</span>
-          iQuote Market
-        </a>
-        <div className="mp-nav-links">
-          <a href="/marketplace">Browse</a>
-          <a href="/marketplace#categories">Categories</a>
-          <a href="/business">For businesses</a>
-        </div>
-        <a href="/" className="mp-nav-signin">Sign in</a>
-      </nav>
+      <MarketplaceTopNav />
 
       <section className="mp-section">
         {/* Breadcrumb */}

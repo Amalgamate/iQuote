@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo, type FormEvent, type DragEvent } from 'react'
 import './Marketplace.css'
+import MarketplaceTopNav from './MarketplaceTopNav'
 
 // One public request form for every industry scope.
 //
@@ -263,6 +264,7 @@ export default function ScopeRequestForm({ requestSlug }: { requestSlug: string 
   if (!config || !scope) {
     return (
       <div className="enquiry-page">
+        <MarketplaceTopNav />
         <div className="loading-state">Loading the request form…</div>
       </div>
     )
@@ -271,11 +273,7 @@ export default function ScopeRequestForm({ requestSlug }: { requestSlug: string 
   if (reference) {
     return (
       <div className="enquiry-page">
-        <nav className="mp-nav">
-          <a href="/" className="mp-nav-brand"><span className="mp-nav-brand-mark">iQ</span>iQuote Market</a>
-          <div className="mp-nav-links"><a href="/marketplace">Browse</a></div>
-          <a href="/" className="mp-nav-signin">Sign in</a>
-        </nav>
+        <MarketplaceTopNav />
         <div className="enquiry-confirmation">
           <span className="confirm-icon">✅</span>
           <h2>Request submitted!</h2>
@@ -298,11 +296,7 @@ export default function ScopeRequestForm({ requestSlug }: { requestSlug: string 
 
   return (
     <div className="enquiry-page">
-      <nav className="mp-nav">
-        <a href="/" className="mp-nav-brand"><span className="mp-nav-brand-mark">iQ</span>iQuote Market</a>
-        <div className="mp-nav-links"><a href="/marketplace">Browse</a></div>
-        <a href="/" className="mp-nav-signin">Sign in</a>
-      </nav>
+      <MarketplaceTopNav />
 
       <form className="enquiry-form enquiry-form-quick" onSubmit={handleSubmit} noValidate>
         <div className="mp-breadcrumb" style={{ marginBottom: 20 }}>

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import './Marketplace.css'
+import MarketplaceTopNav from './MarketplaceTopNav'
 
 interface ServiceItem {
   name: string
@@ -77,25 +78,10 @@ export default function SupplierPublicProfile() {
     return () => { cancelled = true }
   }, [orgId])
 
-  const Nav = () => (
-    <nav className="mp-nav">
-      <a href="/" className="mp-nav-brand">
-        <span className="mp-nav-brand-mark">iQ</span>
-        iQuote Market
-      </a>
-      <div className="mp-nav-links">
-        <a href="/marketplace">Browse</a>
-        <a href="/marketplace/bookshops">Bookshops</a>
-        <a href="/business">For businesses</a>
-      </div>
-      <a href="/" className="mp-nav-signin">Sign in</a>
-    </nav>
-  )
-
   if (state === 'loading') {
     return (
       <div className="profile-page">
-        <Nav />
+        <MarketplaceTopNav />
         <div className="mp-loading" style={{ paddingTop: 80 }}>Loading supplier profile…</div>
       </div>
     )
@@ -104,7 +90,7 @@ export default function SupplierPublicProfile() {
   if (state === 'notfound') {
     return (
       <div className="profile-page">
-        <Nav />
+        <MarketplaceTopNav />
         <div className="enquiry-confirmation" style={{ paddingTop: 80 }}>
           <span className="confirm-icon">🔍</span>
           <h2>Supplier not found</h2>
@@ -120,7 +106,7 @@ export default function SupplierPublicProfile() {
   if (state === 'error' || !profile) {
     return (
       <div className="profile-page">
-        <Nav />
+        <MarketplaceTopNav />
         <div className="enquiry-confirmation" style={{ paddingTop: 80 }}>
           <span className="confirm-icon">⚠️</span>
           <h2>Something went wrong</h2>
@@ -139,7 +125,7 @@ export default function SupplierPublicProfile() {
 
   return (
     <div className="profile-page">
-      <Nav />
+      <MarketplaceTopNav />
 
       <div className="profile-layout">
         {/* Sidebar */}
