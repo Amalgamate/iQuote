@@ -1,0 +1,130 @@
+import { useEffect, useState } from 'react'
+import './Marketplace.css'
+import MarketplaceTopNav from './MarketplaceTopNav'
+import { publicApiUrl } from './api'
+
+/**
+ * Verified supplier directory at `/marketplace/suppliers`.
+ * Reads the existing `GET /api/public/marketplace/suppliers`, so it adds no API surface.
+ */
+
+type Supplier = {
+  orgId: string
+  displayName: string
+  description: string | null
+  serviceCategories: string[]
+  coverageAreas: string[]
+  logoUrl: string | null
+  businessType: string | null
+  country: string | null
+  verified?: boolean
+  pilotCohort?: boolean
+}
+
+type IndustryType = { slug: string; name: string }
+
+const PAGE_SIZE = 24
+
+export default function MarketplaceSuppliers() {
+  const [suppliers, setSuppliers] = useState<Supplier[]>([])
+  const [types, setTypes] = useState<IndustryType[]>([])
+  const [category, setCategory] = useState('')
+  const [page, setPage] = useState(1)
+  const [pages, setPages] = useState(1)
+  const [total, setTotal] = useState(0)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    fetch(publicApiUrl('/api/public/industry-types'))
+      .then((response) => (response.ok ? response.json() : { types: [] }))
+      .then((data: { types?: IndustryType[] }) => setTypes(data.types ?? []))
+      .catch(() => setTypes([]))
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    setLoading(true)
+    setError('')
+    const params = new URLSearchParams({ page: String(page), limit: String(PAGE_SIZE) })
+    if (category) params.set('category', category)
+    fetch(publicApiUrl(`/api/public/marketplace/suppliers?${params.toString()}`))
+      .then(async (response) => {
+        if (!response.ok) throw new Error('Could not load suppliers.')
+        return response.json() as Promise<{ suppliers?: Supplier[]; total?: number; pages?: number }>
+      })
+      .then((data) => {
+        if (cancelled) return
+        setSuppliers(data.suppliers ?? [])
+        setTotal(data.total ?? 0)
+        setPages(data.pages ?? 1)
+      })
+      .catch((caught: unknown) => {
+        if (!cancelled) setError(caught instanceof Error ? caught.message : 'Could not load suppliers.')
+      })
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [category, page])
+
+  return (
+    <div className="mh-root">
+      <MarketplaceTopNav />
+      <main className="msr-main">
+        <div className="msr-head">
+          <h1 className="msr-title">Verified service providers</h1>
+          <p className="msr-sub">
+            {loading ? 'Loading…' : `${total} verified supplier${total === 1 ? '' : 's'} on iQuote Market`}
+          </p>
+        </div>
+
+        <div className="msr-chip-list msr-filter">
+          <button type="button" className={`msr-chip${category === '' ? ' is-active' : ''}`} onClick={() => { setCategory(''); setPage(1) }}>All</button>
+          {types.map((type) => (
+            <button
+              key={type.slug}
+              type="button"
+              className={`msr-chip${category === type.name ? ' is-active' : ''}`}
+              onClick={() => { setCategory(type.name); setPage(1) }}
+            >
+              {type.name}
+            </button>
+          ))}
+        </div>
+
+        {error && <p className="msr-state msr-state--error" role="alert">{error}</p>}
+        {loading && <p className="msr-state">Loading suppliers…</p>}
+
+        {!loading && !error && (suppliers.length === 0 ? (
+          <div className="msr-empty">
+            <p>{category ? `No verified suppliers in ${category} yet.` : 'No verified suppliers have joined yet.'}</p>
+            <a href="/marketplace/source?mode=conversation" className="msr-empty-link">Describe what you need and we will find matches →</a>
+          </div>
+        ) : (
+          <div className="msr-supplier-grid">
+            {suppliers.map((supplier) => (
+              <a key={supplier.orgId} className="msr-supplier" href={`/suppliers/${supplier.orgId}`}>
+                <span className="msr-supplier-logo">
+                  {supplier.logoUrl ? <img src={supplier.logoUrl} alt="" /> : supplier.displayName.charAt(0)}
+                </span>
+                <span className="msr-supplier-body">
+                  <span className="msr-supplier-name">{supplier.displayName}</span>
+                  <span className="msr-supplier-type">{supplier.serviceCategories[0] ?? supplier.businessType ?? 'Verified supplier'}</span>
+                  {supplier.country && <span className="msr-supplier-meta">{supplier.country}</span>}
+                  {supplier.description && <span className="msr-supplier-desc">{supplier.description}</span>}
+                </span>
+              </a>
+            ))}
+          </div>
+        ))}
+
+        {pages > 1 && (
+          <div className="msr-pager">
+            <button type="button" disabled={page <= 1} onClick={() => setPage((current) => Math.max(current - 1, 1))}>← Previous</button>
+            <span>Page {page} of {pages}</span>
+            <button type="button" disabled={page >= pages} onClick={() => setPage((current) => Math.min(current + 1, pages))}>Next →</button>
+          </div>
+        )}
+      </main>
+    </div>
+  )
+}

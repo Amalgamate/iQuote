@@ -1,6 +1,9 @@
 import { useState, useEffect, useRef } from 'react'
 import './Marketplace.css'
 import { Icon } from './ScopeRequestForm'
+import MarketplaceTopNav from './MarketplaceTopNav'
+import MarketplaceLanes from './MarketplaceLanes'
+import { publicApiUrl } from './api'
 
 /* ─── Types ─────────────────────────────────────────────────────── */
 interface SupplierCard {
@@ -90,11 +93,9 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
   const [assistantOpen, setAssistantOpen] = useState(false)
   const [assistantMessages, setAssistantMessages] = useState<AssistantMessage[]>([])
   const [assistantInput, setAssistantInput] = useState('')
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [suppliers, setSuppliers] = useState<SupplierCard[]>([])
   const [scopeTiles, setScopeTiles] = useState<ScopeTile[]>([])
   const [suppliersLoaded, setSuppliersLoaded] = useState(false)
-  const [navSearchQuery, setNavSearchQuery] = useState('')
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -102,7 +103,7 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
 
   useEffect(() => {
     let cancelled = false
-    fetch('/api/public/marketplace/suppliers?limit=6')
+    fetch(publicApiUrl('/api/public/marketplace/suppliers?limit=6'))
       .then(r => r.json())
       .then((d: { suppliers?: SupplierCard[] }) => { if (!cancelled) { setSuppliers(d.suppliers ?? []); setSuppliersLoaded(true) } })
       .catch(() => { if (!cancelled) setSuppliersLoaded(true) })
@@ -111,7 +112,7 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
 
   useEffect(() => {
     let cancelled = false
-    fetch('/api/public/scopes')
+    fetch(publicApiUrl('/api/public/scopes'))
       .then((response) => response.json())
       .then((data: { scopes?: ScopeTile[] }) => { if (!cancelled) setScopeTiles(data.scopes ?? []) })
       .catch(() => { if (!cancelled) setScopeTiles([]) })
@@ -130,11 +131,6 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
   const displayedSuppliers = suppliersLoaded && suppliers.length === 0 ? DEMO_SUPPLIERS : suppliers
   const isDemo = suppliersLoaded && suppliers.length === 0
 
-  const handleNavSearch = (e: React.FormEvent) => {
-    e.preventDefault()
-    if (navSearchQuery.trim()) window.location.href = '/marketplace/search?q=' + encodeURIComponent(navSearchQuery.trim())
-  }
-
   const handleStartSourcing = async () => {
     if (!inputText.trim() && !selectedFile) {
       textareaRef.current?.focus()
@@ -146,7 +142,7 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
       const body = new FormData()
       if (inputText.trim()) body.append('text', inputText.trim())
       if (selectedFile) body.append('document', selectedFile)
-      const response = await fetch('/api/public/marketplace/source-preview', { method: 'POST', body, credentials: 'include' })
+      const response = await fetch(publicApiUrl('/api/public/marketplace/source-preview'), { method: 'POST', body, credentials: 'include' })
       const result = await response.json().catch(() => ({})) as { message?: string }
       if (!response.ok) throw new Error(result.message || 'Could not read this sourcing request.')
       sessionStorage.setItem('iquote_pending_sourcing_request', JSON.stringify(result))
@@ -176,8 +172,8 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
   }
 
   const handleScrollToPanel = () => {
-    document.getElementById('sourcing-panel')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    setTimeout(() => textareaRef.current?.focus(), 400)
+    textareaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    window.setTimeout(() => textareaRef.current?.focus(), 400)
   }
 
   /* ─── Render ─────────────────────────────────────────────────── */
@@ -185,150 +181,81 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
     <div className="mh-root">
 
       {/* ══ NAVIGATION ══════════════════════════════════════════════ */}
-      <header className="mh-header">
-        <a href="/" className="mh-brand">
-          <span className="mh-brand-mark">iQ</span>
-          <span className="mh-brand-sep"> </span>
-          <span className="mh-brand-name">Market</span>
-        </a>
+      <MarketplaceTopNav onSignIn={onNavigateToAuth} />
 
-        <form className="mh-search" onSubmit={handleNavSearch}>
-          <svg className="mh-search-icon-svg" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            <circle cx="8.5" cy="8.5" r="5.5"/><path d="M17 17l-3.5-3.5"/>
-          </svg>
-          <input type="search" placeholder="Search suppliers, products, services..." value={navSearchQuery} onChange={e => setNavSearchQuery(e.target.value)} />
-        </form>
+      {/* ══ HERO — single input card, matching the screenshot ═══════ */}
+      <section className="mh-hero">
+        <div className="mh-hero-inner">
+          <h1 className="mh-hero-title">What do you need to source?</h1>
+          <p className="mh-hero-sub">Be specific for better matches.</p>
 
-        <nav className="mh-nav-links">
-          <a href="/marketplace">Explore</a>
-          <a href="/marketplace#categories">Categories</a>
-          <a href="/marketplace">Suppliers</a>
-          <a href="/business">For businesses</a>
-        </nav>
-
-        {onNavigateToAuth
-          ? <button className="mh-nav-signin" onClick={onNavigateToAuth} type="button">Sign in</button>
-          : <a href="/business?screen=login" className="mh-nav-signin">Sign in</a>}
-
-        <button className="mh-hamburger" type="button" aria-label="Open menu" onClick={() => setMobileMenuOpen(o => !o)}>
-          <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-            {mobileMenuOpen
-              ? <><path d="M4 4l12 12"/><path d="M16 4L4 16"/></>
-              : <><path d="M3 6h14"/><path d="M3 10h14"/><path d="M3 14h14"/></>}
-          </svg>
-        </button>
-
-        {mobileMenuOpen && (
-          <div className="mh-mobile-menu">
-            <div className="mh-mobile-search-row">
-              <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                <circle cx="8.5" cy="8.5" r="5.5"/><path d="M17 17l-3.5-3.5"/>
-              </svg>
-              <input type="search" placeholder="Search..." value={navSearchQuery} onChange={e => setNavSearchQuery(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter' && navSearchQuery.trim()) window.location.href = '/marketplace/search?q=' + encodeURIComponent(navSearchQuery.trim()) }} />
-            </div>
-            {['Explore|/marketplace','Categories|/marketplace#categories','Suppliers|/marketplace','For businesses|/business','Sign in|/business?screen=login'].map(item => {
-              const [label, href] = item.split('|')
-              return <a key={label} href={href} className="mh-mobile-link" onClick={() => setMobileMenuOpen(false)}>{label}</a>
-            })}
-          </div>
-        )}
-      </header>
-
-      {/* ══ HERO — two-column ════════════════════════════════════════ */}
-      <section className="mh-hero2">
-        <div className="mh-hero2-left">
-          <span className="mh-hero-eyebrow">AI-Powered Sourcing · Africa &amp; Beyond</span>
-          <h1 className="mh-hero2-headline">
-            We find the right suppliers.<br />
-            <span className="mh-headline-accent">You make the best decision.</span>
-          </h1>
-          <p className="mh-hero2-sub">
-            One request connects you to multiple verified suppliers. We collect, compare and help you choose with confidence.
-          </p>
-          <div className="mh-hero2-actions">
-            <button className="mh-cta-btn-primary" type="button" onClick={handleScrollToPanel}>Start sourcing →</button>
-            <a href="/marketplace" className="mh-hero2-browse">Browse suppliers</a>
-          </div>
-          <p className="mh-hero2-note">No account required to get started.</p>
-        </div>
-        <div className="mh-hero2-right">
-          <div className="mh-hero2-img-wrap">
-            <img src="/iq-bot.png" alt="iQ — AI-powered sourcing assistant" className="mh-hero2-img" />
-          </div>
-        </div>
-      </section>
-
-      {/* ══ SOURCING INPUT ════════════════════════════════════════════ */}
-      <section className="mh-sourcing-section" id="sourcing-panel">
-        <div className="mh-sourcing-container">
-          <div className="mh-sourcing-header">
-            <h2 className="mh-sourcing-title">What do you need to source?</h2>
-            <p className="mh-sourcing-subtitle">Be specific for better matches.</p>
-          </div>
-
-          <div className="mh-sourcing-panel">
-            {sourcingState === 'idle' && (<>
-              <textarea
-                ref={textareaRef}
-                className="mh-sourcing-textarea"
-                placeholder="Describe what you need (e.g. office chairs, building materials, clinic supplies, printing...)"
-                value={inputText}
-                onChange={e => setInputText(e.target.value)}
-                rows={4}
-              />
-              <div className="mh-sourcing-toolbar">
-                <button type="button" className="mh-sourcing-action" onClick={() => fileInputRef.current?.click()}>
-                  <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M10 3v10M6 7l4-4 4 4"/><path d="M4 15v1a2 2 0 002 2h8a2 2 0 002-2v-1"/>
+          <div className="mh-hero-card">
+            <textarea
+              ref={textareaRef}
+              className="mh-hero-textarea"
+              placeholder="Describe what you need (e.g. office chairs, building materials, clinic supplies, printing...)"
+              value={inputText}
+              onChange={e => setInputText(e.target.value)}
+              rows={3}
+              onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleStartSourcing() }}
+            />
+            <div className="mh-hero-actions">
+              <div className="mh-hero-actions-left">
+                <button type="button" className="mh-hero-tool" onClick={() => fileInputRef.current?.click()}>
+                  <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M10 3v10M6 7l4-4 4 4" /><path d="M4 15v1a2 2 0 002 2h8a2 2 0 002-2v-1" />
                   </svg>
                   Upload document
                 </button>
-                <input ref={fileInputRef} type="file" accept=".pdf,.xlsx,.xls,.docx,.doc,.csv" style={{ display: 'none' }} onChange={e => setSelectedFile(e.target.files?.[0] ?? null)} />
+                <input ref={fileInputRef} type="file" accept=".pdf,.xlsx,.xls,.docx,.doc,.csv" className="mh-visually-hidden" onChange={e => setSelectedFile(e.target.files?.[0] ?? null)} aria-label="Upload a document" />
 
-                <button type="button" className="mh-sourcing-action" onClick={() => photoInputRef.current?.click()}>
-                  <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="2" y="6" width="16" height="11" rx="1.5"/><circle cx="10" cy="12" r="3"/><path d="M7 6l1-2h4l1 2"/>
+                <button type="button" className="mh-hero-tool" onClick={() => photoInputRef.current?.click()}>
+                  <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="2" y="6" width="16" height="11" rx="1.5" /><circle cx="10" cy="12" r="3" /><path d="M7 6l1-2h4l1 2" />
                   </svg>
                   Add photo
                 </button>
-                <input ref={photoInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={e => setSelectedFile(e.target.files?.[0] ?? null)} />
+                <input ref={photoInputRef} type="file" accept="image/*" className="mh-visually-hidden" onChange={e => setSelectedFile(e.target.files?.[0] ?? null)} aria-label="Add a photo" />
 
-                <button type="button" className="mh-sourcing-action" onClick={handlePasteList}>
-                  <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="5" y="4" width="10" height="13" rx="1"/><path d="M8 4V3h4v1"/><path d="M8 9h4M8 12h4M8 15h2"/>
+                <button type="button" className="mh-hero-tool" onClick={handlePasteList}>
+                  <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="5" y="4" width="10" height="13" rx="1" /><path d="M8 4V3h4v1" /><path d="M8 9h4M8 12h4M8 15h2" />
                   </svg>
                   Paste list
                 </button>
-
-                <button type="button" className="mh-sourcing-submit" onClick={handleStartSourcing}>
-                  Start sourcing →
-                </button>
               </div>
-              {selectedFile && <div className="mh-sourcing-file-name">📎 {selectedFile.name}</div>}
-              {sourcingError && <p className="mh-sourcing-error" role="alert" style={{ color: '#a33131', fontSize: 12 }}>{sourcingError}</p>}
-            </>)}
 
-            {sourcingState === 'searching' && (
-              <div className="mh-sourcing-searching">
-                <div className="mh-spinner" />
-                <p>Finding relevant suppliers for your request...</p>
+              <button
+                type="button"
+                className="mh-hero-submit"
+                onClick={handleStartSourcing}
+                disabled={sourcingState === 'searching' || (!inputText.trim() && !selectedFile)}
+              >
+                {sourcingState === 'searching' ? 'Preparing…' : 'Start sourcing →'}
+              </button>
+            </div>
+
+            {selectedFile && (
+              <div className="mh-hero-file">
+                <span>📎 {selectedFile.name}</span>
+                <button type="button" onClick={() => setSelectedFile(null)} aria-label="Remove attachment">×</button>
               </div>
             )}
-
-
+            {sourcingError && <p className="mh-hero-error" role="alert">{sourcingError}</p>}
           </div>
 
-          <p className="mh-sourcing-hint">PDF, Excel, CSV, and clear photos · Preview suppliers before signing in.</p>
+          <p className="mh-hero-help">PDF, Excel, CSV, and clear photos · Preview suppliers before signing in.</p>
 
-          <div className="mh-prompts">
-            <span className="mh-prompts-label">Try:</span>
+          <div className="mh-hero-chips">
             {EXAMPLE_PROMPTS.map(prompt => (
-              <button key={prompt} type="button" className="mh-prompt-item" onClick={() => handlePromptClick(prompt)}>{prompt}</button>
+              <button key={prompt} type="button" className="mh-hero-chip" onClick={() => handlePromptClick(prompt)}>{prompt}</button>
             ))}
           </div>
         </div>
       </section>
+
+      {/* ══ LANES ════════════════════════════════════════════════════ */}
+      <MarketplaceLanes />
 
       {/* ══ 4-STEP PROCESS ═══════════════════════════════════════════ */}
       <section className="mh-steps-section">
