@@ -30,6 +30,9 @@ const africanMarkets = [
   { country: 'Uganda', currency: 'UGX', name: 'Ugandan shilling' },
   { country: 'Tanzania', currency: 'TZS', name: 'Tanzanian shilling' },
   { country: 'Rwanda', currency: 'RWF', name: 'Rwandan franc' },
+  { country: 'Burundi', currency: 'BIF', name: 'Burundian franc' },
+  { country: 'South Sudan', currency: 'SSP', name: 'South Sudanese pound' },
+  { country: 'Somalia', currency: 'SOS', name: 'Somali shilling' },
   { country: 'Nigeria', currency: 'NGN', name: 'Nigerian naira' },
   { country: 'Ghana', currency: 'GHS', name: 'Ghanaian cedi' },
   { country: 'South Africa', currency: 'ZAR', name: 'South African rand' },
@@ -52,6 +55,15 @@ const africanMarkets = [
   { country: 'Tunisia', currency: 'TND', name: 'Tunisian dinar' },
   { country: 'Zimbabwe', currency: 'ZWG', name: 'Zimbabwe Gold' },
   { country: 'Eswatini', currency: 'SZL', name: 'Swazi lilangeni' },
+  { country: 'China', currency: 'USD', name: 'US dollar (international quotes)' },
+  { country: 'India', currency: 'INR', name: 'Indian rupee' },
+  { country: 'United Arab Emirates', currency: 'AED', name: 'UAE dirham' },
+  { country: 'Malaysia', currency: 'MYR', name: 'Malaysian ringgit' },
+  { country: 'Japan', currency: 'JPY', name: 'Japanese yen' },
+  { country: 'Germany', currency: 'EUR', name: 'Euro' },
+  { country: 'Italy', currency: 'EUR', name: 'Euro' },
+  { country: 'United Kingdom', currency: 'GBP', name: 'British pound' },
+  { country: 'United States', currency: 'USD', name: 'US dollar' },
 ]
 
 const featuredAfricanMarkets = [

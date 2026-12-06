@@ -25,12 +25,20 @@ type Supplier = {
 
 type IndustryType = { slug: string; name: string }
 
+const supplierRegions = [
+  { label: 'East Africa', countries: ['Kenya', 'Uganda', 'Tanzania', 'Rwanda', 'Burundi', 'South Sudan', 'DR Congo', 'Somalia'] },
+  { label: 'Other Africa', countries: ['South Africa', 'Nigeria', 'Ghana', 'Ethiopia'] },
+  { label: 'Asia & Middle East', countries: ['China', 'India', 'United Arab Emirates', 'Malaysia', 'Japan'] },
+  { label: 'Europe', countries: ['Germany', 'United Kingdom', 'Italy'] },
+]
+
 const PAGE_SIZE = 24
 
 export default function MarketplaceSuppliers() {
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
   const [types, setTypes] = useState<IndustryType[]>([])
   const [category, setCategory] = useState('')
+  const [country, setCountry] = useState('')
   const [page, setPage] = useState(1)
   const [pages, setPages] = useState(1)
   const [total, setTotal] = useState(0)
@@ -50,6 +58,7 @@ export default function MarketplaceSuppliers() {
     setError('')
     const params = new URLSearchParams({ page: String(page), limit: String(PAGE_SIZE) })
     if (category) params.set('category', category)
+    if (country) params.set('country', country)
     fetch(publicApiUrl(`/api/public/marketplace/suppliers?${params.toString()}`))
       .then(async (response) => {
         if (!response.ok) throw new Error('Could not load suppliers.')
@@ -66,14 +75,14 @@ export default function MarketplaceSuppliers() {
       })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [category, page])
+  }, [category, country, page])
 
   return (
     <div className="mh-root">
       <MarketplaceTopNav />
       <main className="msr-main">
         <div className="msr-layout">
-          <aside className="msr-sidebar" aria-label="Categories">
+          <aside className="msr-sidebar" aria-label="Supplier filters">
             <h2 className="msr-sidebar-title">Categories</h2>
             <div className="msr-category-list" role="tablist" aria-label="Filter by category">
               <button
@@ -98,6 +107,16 @@ export default function MarketplaceSuppliers() {
                 </button>
               ))}
             </div>
+            <label className="msr-country-label" htmlFor="msr-country">Supplier based in</label>
+            <select id="msr-country" className="msr-country-select" value={country} onChange={(event) => { setCountry(event.target.value); setPage(1) }}>
+              <option value="">All markets</option>
+              {supplierRegions.map((region) => (
+                <optgroup key={region.label} label={region.label}>
+                  {region.countries.map((name) => <option key={name} value={name}>{name}</option>)}
+                </optgroup>
+              ))}
+            </select>
+            <p className="msr-country-note">Shows the supplier’s registered business country. Shipping availability is confirmed with each supplier.</p>
           </aside>
 
           <section className="msr-content" aria-label="Suppliers">
@@ -128,7 +147,7 @@ export default function MarketplaceSuppliers() {
 
             {!loading && !error && (suppliers.length === 0 ? (
               <div className="msr-empty">
-                <p>{category ? `No verified suppliers in ${category} yet.` : 'No verified suppliers have joined yet.'}</p>
+                <p>{category || country ? `No verified suppliers${category ? ` in ${category}` : ''}${country ? ` based in ${country}` : ''} yet.` : 'No verified suppliers have joined yet.'}</p>
                 <a href="/marketplace/source?mode=conversation" className="msr-empty-link">Describe what you need and we will find matches →</a>
               </div>
             ) : (
