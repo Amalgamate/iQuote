@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
 import './Marketplace.css'
-import { Icon } from './ScopeRequestForm'
 import MarketplaceTopNav from './MarketplaceTopNav'
 import PublicFooter from './PublicFooter'
 import MarketplaceLanes from './MarketplaceLanes'
@@ -19,14 +18,6 @@ interface SupplierCard {
   verified?: boolean
 }
 
-/** One tile per scope, read from /api/public/scopes so the server list is the single source of truth. */
-interface ScopeTile {
-  slug: string
-  requestSlug: string
-  label: string
-  heroIcon: string
-}
-
 type SourcingState = 'idle' | 'searching'
 
 /* ─── Demo suppliers ─────────────────────────────────────────────── */
@@ -36,8 +27,6 @@ const DEMO_SUPPLIERS: SupplierCard[] = [
   { orgId: 'demo-3', displayName: 'Brightprint Studio', businessType: 'Printing & Branding', country: 'Kampala, Uganda', logoUrl: null, description: 'Printing, signage and branded merchandise.', serviceCategories: [], verified: false },
 ]
 
-
-/* ─── Tiles load from /api/public/scopes ───────────────────────────────────────────── */
 
 /* ─── Example prompts ────────────────────────────────────────────── */
 const EXAMPLE_PROMPTS = [
@@ -84,7 +73,6 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
   const [sourcingState, setSourcingState] = useState<SourcingState>('idle')
   const [sourcingError, setSourcingError] = useState('')
   const [suppliers, setSuppliers] = useState<SupplierCard[]>([])
-  const [scopeTiles, setScopeTiles] = useState<ScopeTile[]>([])
   const [suppliersLoaded, setSuppliersLoaded] = useState(false)
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -97,15 +85,6 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
       .then(r => r.json())
       .then((d: { suppliers?: SupplierCard[] }) => { if (!cancelled) { setSuppliers(d.suppliers ?? []); setSuppliersLoaded(true) } })
       .catch(() => { if (!cancelled) setSuppliersLoaded(true) })
-    return () => { cancelled = true }
-  }, [])
-
-  useEffect(() => {
-    let cancelled = false
-    fetch(publicApiUrl('/api/public/scopes'))
-      .then((response) => response.json())
-      .then((data: { scopes?: ScopeTile[] }) => { if (!cancelled) setScopeTiles(data.scopes ?? []) })
-      .catch(() => { if (!cancelled) setScopeTiles([]) })
     return () => { cancelled = true }
   }, [])
 
@@ -125,7 +104,14 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
       if (selectedFile) body.append('document', selectedFile)
       const response = await fetch(publicApiUrl('/api/public/marketplace/source-preview'), { method: 'POST', body, credentials: 'include' })
       const result = await response.json().catch(() => ({})) as { message?: string }
-      if (!response.ok) throw new Error(result.message || 'Could not read this sourcing request.')
+      if (!response.ok) {
+        // A gateway timeout returns an HTML page, not JSON. Falling through to
+        // the generic message there made a slow request look like a bad file.
+        if (response.status === 504 || response.status === 502) {
+          throw new Error('That took too long to work out. Our reading service is busy — please try again in a moment.')
+        }
+        throw new Error(result.message || 'Could not read this sourcing request.')
+      }
       sessionStorage.setItem('iquote_pending_sourcing_request', JSON.stringify(result))
       window.location.href = '/marketplace/source'
     } catch (error) {
@@ -245,37 +231,6 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
               </div>
             ))}
           </div>
-        </div>
-      </section>
-
-      {/* ══ TRUST / INDUSTRIES ═══════════════════════════════════════ */}
-      <section className="mh-trust-section">
-        <div className="mh-trust-inner">
-          <p className="mh-trust-headline">Trusted by businesses and organisations across Africa and beyond.</p>
-          <div className="mh-trust-grid">
-            {scopeTiles.slice(0, 6).map((scope) => (
-              <div key={scope.slug} className="mh-trust-item">
-                <span className="mh-trust-icon"><Icon path={scope.heroIcon} size={26} /></span>
-                <span className="mh-trust-name">{scope.label}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* ══ CATEGORY GRID ════════════════════════════════════════════ */}
-      <section className="mh-categories-section" id="categories">
-        <div className="mh-section-header">
-          <h2 className="mh-section-title">Explore by industry</h2>
-          <a className="mh-section-link" href="/marketplace">View all →</a>
-        </div>
-        <div className="mh-category-grid">
-          {scopeTiles.map((scope) => (
-            <a key={scope.slug} className="mh-category-card" href={'/marketplace/' + scope.slug}>
-              <span className="mh-category-icon"><Icon path={scope.heroIcon} size={22} /></span>
-              <span className="mh-category-name">{scope.label}</span>
-            </a>
-          ))}
         </div>
       </section>
 
