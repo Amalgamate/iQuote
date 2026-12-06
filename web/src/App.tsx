@@ -21,6 +21,7 @@ import ScopeRequestForm from './ScopeRequestForm'
 import SupplierPublicProfile from './SupplierPublicProfile'
 import AcceptInvite from './AcceptInvite'
 import PageLoader from './PageLoader'
+import ChatbotWidget from './ChatbotWidget'
 import usePrefetchOnIntent from './usePrefetchOnIntent'
 
 type User = {
@@ -32,6 +33,30 @@ type User = {
 }
 
 type ActingOrganisation = { id: string; name: string | null; status: string }
+
+/**
+ * Pages that must never show the assistant.
+ *
+ * `/quote/:token` and `/job-progress/:token` are opened by a *customer* to
+ * approve a quote or watch a job; a sales assistant there is noise, and it is
+ * the one place where a wrong AI answer touches someone's money.
+ * `/accept-invite` is a single-purpose action with no room for a chat bubble.
+ *
+ * The workspace is excluded for a different reason: `QuoteWorkspace` already
+ * renders `WorkspaceAssistant` at the same bottom-right corner, so showing
+ * both would stack two launchers on top of each other.
+ */
+function assistantHidden(pathname: string) {
+  return /^\/quote\/[^/]+\/?$/.test(pathname)
+    || /^\/job-progress\/[^/]+\/?$/.test(pathname)
+    || pathname === '/accept-invite'
+}
+
+/**
+ * `MarketingSite` owns its own widget (its "Get started" button lives in that
+ * component's state), and it is only reachable while signed out — so the three
+ * `MarketingSite` returns below stay bare rather than mounting a second one.
+ */
 
 function App() {
   // Every public navigation is a full document request, so the wait starts at
@@ -154,24 +179,37 @@ function App() {
     }
   }
 
+  // One assistant, mounted once. `audience` only changes the greeting and the
+  // quick prompts; the endpoint reads the session itself to decide whether
+  // workspace facts may be shared.
+  const withAssistant = (page: React.ReactNode) => assistantHidden(pathname)
+    ? page
+    : (
+      <>
+        {page}
+        <ChatbotWidget audience={user ? 'member' : 'visitor'} />
+      </>
+    )
+
+  // Customer-facing pages: no assistant (see `assistantHidden`).
   if (publicMatch) {
     return <PublicQuote token={decodeURIComponent(publicMatch[1])} />
   }
   if (publicJobMatch) {
     return <PublicJobProgress token={decodeURIComponent(publicJobMatch[1])} />
   }
+  if (acceptInviteMatch) return <AcceptInvite />
 
   // Always-public routes — render before auth check
-  if (acceptInviteMatch) return <AcceptInvite />
-  if (marketingPagePath) return <MarketingPages pathname={pathname.replace(/\/+$/, '')} />
-  if (scopeRequestMatch) return <ScopeRequestForm requestSlug={decodeURIComponent(scopeRequestMatch[1])} />
-  if (mpBooklistRequest) return <BooklistEnquiryForm businessId={bookshopRequestMatch ? decodeURIComponent(bookshopRequestMatch[1]) : undefined} />
-  if (mpBookshops) return <BookshopLanding />
-  if (supplierProfile) return <SupplierPublicProfile />
-  if (mpSearch) return <MarketplaceSearchResults />
-  if (mpSuppliers) return <MarketplaceSuppliers />
-  if (mpChina) return <MarketplaceChina />
-  if (mpCategory) return <MarketplaceCategoryPage />
+  if (marketingPagePath) return withAssistant(<MarketingPages pathname={pathname.replace(/\/+$/, '')} />)
+  if (scopeRequestMatch) return withAssistant(<ScopeRequestForm requestSlug={decodeURIComponent(scopeRequestMatch[1])} />)
+  if (mpBooklistRequest) return withAssistant(<BooklistEnquiryForm businessId={bookshopRequestMatch ? decodeURIComponent(bookshopRequestMatch[1]) : undefined} />)
+  if (mpBookshops) return withAssistant(<BookshopLanding />)
+  if (supplierProfile) return withAssistant(<SupplierPublicProfile />)
+  if (mpSearch) return withAssistant(<MarketplaceSearchResults />)
+  if (mpSuppliers) return withAssistant(<MarketplaceSuppliers />)
+  if (mpChina) return withAssistant(<MarketplaceChina />)
+  if (mpCategory) return withAssistant(<MarketplaceCategoryPage />)
 
   if (loading) {
     return <PageLoader loading immediate label="Opening your workspace" minMs={0} />
@@ -180,16 +218,16 @@ function App() {
   // The marketplace landing page is public for signed-out visitors; signed-in users
   // still land in their workspace below, so a bookmark to `/` behaves as before.
   if (!user) {
-    if (mpSourceConversation) return <SourcingConversation signedIn={false} />
-    if (mpSource) return <SourcingFlow signedIn={false} />
+    if (mpSourceConversation) return withAssistant(<SourcingConversation signedIn={false} />)
+    if (mpSource) return withAssistant(<SourcingFlow signedIn={false} />)
     if (mpAbout) return <MarketingSite />
-    if (mpMarketplace) return <MarketplaceHome />
+    if (mpMarketplace) return withAssistant(<MarketplaceHome />)
     if (isBusinessPage) return <MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} />
     return <MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} />
   }
 
-  if (mpSourceConversation) return <SourcingConversation signedIn />
-  if (mpSource) return <SourcingFlow signedIn />
+  if (mpSourceConversation) return withAssistant(<SourcingConversation signedIn />)
+  if (mpSource) return withAssistant(<SourcingFlow signedIn />)
 
   // Everything below is the workspace. A signed-in user opening `/` therefore lands
   // in their workspace, while `/marketplace` always shows the public marketplace.

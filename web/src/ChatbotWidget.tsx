@@ -14,18 +14,28 @@ interface Message {
 
 interface ChatbotWidgetProps {
   onStartTrial?: () => void
+  /**
+   * Who the widget is talking to. The endpoint is the same either way — it
+   * reads the session and decides whether to share workspace facts — but the
+   * greeting and prompts have to match, or a signed-in user is offered
+   * "What is included in the trial?".
+   */
+  audience?: 'visitor' | 'member'
 }
 
-export default function ChatbotWidget({ onStartTrial }: ChatbotWidgetProps) {
+export default function ChatbotWidget({ onStartTrial, audience = 'visitor' }: ChatbotWidgetProps) {
+  const isMember = audience === 'member'
   const [isOpen, setIsOpen] = useState(false)
   const [hasUnread, setHasUnread] = useState(true)
   const [input, setInput] = useState('')
   const [isTyping, setIsTyping] = useState(false)
-  const [messages, setMessages] = useState<Message[]>([
+  const [messages, setMessages] = useState<Message[]>(() => [
     {
       id: 'welcome-1',
       sender: 'ai',
-      text: "👋 Hi! I'm iQ Assistant. Ask me how iQuote handles quotes, customer requests, and business workflows."
+      text: isMember
+        ? "👋 Hi! I'm iQ Assistant. I can explain how iQuote works and share your workspace totals. For drafting quotes or editing records, use the assistant inside your dashboard."
+        : "👋 Hi! I'm iQ Assistant. Ask me how iQuote handles quotes, customer requests, and business workflows."
     }
   ])
 
@@ -75,12 +85,19 @@ export default function ChatbotWidget({ onStartTrial }: ChatbotWidgetProps) {
     void handleSend()
   }
 
-  const quickPrompts = [
-    'How do clients approve quotes?',
-    'What is included in the trial?',
-    'Can I customize currencies & VAT?',
-    'How does quote tracking work?'
-  ]
+  const quickPrompts = isMember
+    ? [
+        'How many quotes do I have?',
+        'How do customers approve quotes?',
+        'Can I customize currencies & VAT?',
+        'Where do I draft a quote?'
+      ]
+    : [
+        'How do clients approve quotes?',
+        'What is included in the trial?',
+        'Can I customize currencies & VAT?',
+        'How does quote tracking work?'
+      ]
 
   return (
     <div className="iq-chatbot-root">
@@ -88,7 +105,7 @@ export default function ChatbotWidget({ onStartTrial }: ChatbotWidgetProps) {
       {!isOpen && hasUnread && (
         <div className="iq-chat-teaser" onClick={() => setIsOpen(true)}>
           <span className="teaser-dot" />
-          <p>Questions about iQuote? <b>Ask AI Assistant</b></p>
+          <p>{isMember ? <>Need help? <b>Ask iQ Assistant</b></> : <>Questions about iQuote? <b>Ask AI Assistant</b></>}</p>
           <button 
             type="button" 
             className="teaser-close" 
@@ -128,7 +145,7 @@ export default function ChatbotWidget({ onStartTrial }: ChatbotWidgetProps) {
               </div>
               <div>
                 <b>iQ Assistant</b>
-                <small><span className="status-live-dot" /> AI Quoting Specialist · Online</small>
+                <small><span className="status-live-dot" /> {isMember ? 'Product help · Online' : 'AI Quoting Specialist · Online'}</small>
               </div>
             </div>
             {onStartTrial && <button type="button" className="iq-chat-start-btn" onClick={() => { onStartTrial(); setIsOpen(false) }}>Get started</button>}
