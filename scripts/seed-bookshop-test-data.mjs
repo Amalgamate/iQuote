@@ -16,12 +16,13 @@
 
 import { createRequire } from 'node:module'
 import { randomBytes, scryptSync } from 'node:crypto'
-import { fileURLToPath, pathToFileURL } from 'node:url'
-import { resolve, dirname } from 'node:path'
 
-const __dirname = dirname(fileURLToPath(import.meta.url))
-const require = createRequire(pathToFileURL(resolve(__dirname, '../api/node_modules/@prisma/client/package.json')).href)
-const { PrismaClient } = await import(pathToFileURL(resolve(__dirname, '../api/node_modules/@prisma/client/default.js')).href)
+// Resolve Prisma from wherever this script runs. A hard-coded
+// "../api/node_modules" path only works from a checkout, and the script is
+// also run inside the API container on the production host, where node_modules
+// sits at /app/node_modules.
+const require = createRequire(import.meta.url)
+const { PrismaClient } = require('@prisma/client')
 
 const prisma = new PrismaClient()
 const CLEAN = process.argv.includes('--clean')
