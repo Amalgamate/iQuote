@@ -14791,7 +14791,14 @@ async function runRestockingSchedule(scheduleId: string, organisationId: string,
           currency: schedule.currency,
           location: schedule.deliveryAddress,
           status: 'OPEN',
-          lineItems: { create: baseItems.map((item, index) => ({ ...item, sortPosition: index })) },
+          lineItems: {
+            create: baseItems.map((item, index) => ({
+              description: item.description,
+              quantity: item.quantity,
+              unit: item.unit,
+              sortPosition: index,
+            })),
+          },
         },
         select: { id: true },
       })
