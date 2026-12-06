@@ -92,6 +92,10 @@ export async function runPublicAssistant(
     // Public answers are two or three sentences. Without a cap the CPU-only
     // gateway can spend minutes on a reply the visitor has already given up on.
     maxTokens: 400,
+    // The 1.5B model reliably answers this prompt in prose and never calls the
+    // tool. Without this the client discarded the answer and returned a 502
+    // saying it "could not structure this request as quote lines".
+    textResultKey: 'reply',
   })
   const reply = response.result && typeof response.result.reply === 'string' ? response.result.reply.trim().slice(0, 2000) : ''
   if (!reply) throw new OllamaClientError('The assistant returned an empty reply. Please try again.', 'INVALID_RESPONSE')

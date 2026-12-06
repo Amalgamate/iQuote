@@ -40,6 +40,16 @@ export async function callOllamaTool<T>(options: {
   maxTokens?: number
   /** Return an empty result instead of throwing when nothing structured can be recovered. */
   tolerateUnstructured?: boolean
+  /**
+   * Field to place a plain prose answer in when the model ignores the tool.
+   *
+   * The 1.5B model answers product questions in fluent prose and never calls
+   * the tool, even when the schema is one string. Discarding that content threw
+   * away a perfectly good answer and surfaced "could not structure this request
+   * as quote lines" to a visitor asking what a quote approval is. With this set,
+   * the prose becomes `{ [textResultKey]: content }`.
+   */
+  textResultKey?: string
 }): Promise<{ result: T; rawResponse: OllamaChatResponse; tokensUsed: number | null }> {
   const baseUrl = (process.env.OLLAMA_BASE_URL?.trim() || 'http://localhost:11434').replace(/\/$/, '')
   // The shared trendscore AI gateway requires a per-app bearer key. A direct
@@ -121,6 +131,16 @@ export async function callOllamaTool<T>(options: {
     // not thrown away over formatting.
     const salvaged = salvageJsonFromText(rawResponse.message?.content)
     if (salvaged === null) {
+      // A prose answer is still an answer. Keep it when the caller named a
+      // field for it, before falling back to tolerate-or-throw below.
+      const prose = rawResponse.message?.content?.trim()
+      if (options.textResultKey && prose) {
+        return {
+          result: { [options.textResultKey]: prose } as T,
+          rawResponse,
+          tokensUsed: tokenCount(rawResponse),
+        }
+      }
       // Nothing structured could be recovered. The assistant tolerates this
       // and falls back to a deterministic answer, but the sourcing path
       // needs a hard failure so it does not pretend it drafted a request.

@@ -137,4 +137,22 @@ describe('public assistant', () => {
     const { options } = await captureSystemPrompt(workspace)
     expect(options.num_predict).toBe(400)
   })
+
+  it('keeps a prose answer when the model never calls the tool', async () => {
+    // This is the exact shape qwen2.5:1.5b-instruct returns for a product
+    // question in production: fluent prose, no tool call. It used to be
+    // discarded, and the visitor saw a 502 about "quote lines".
+    const prose = 'A quote approval is the process of verifying a quote before it is finalised and sent to the customer.'
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = (async () => new Response(JSON.stringify({
+      message: { role: 'assistant', content: prose },
+      eval_count: 80,
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })) as typeof fetch
+    try {
+      const result = await runPublicAssistant('What is a quote approval?')
+      expect(result.reply).toBe(prose)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
 })
