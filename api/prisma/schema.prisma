@@ -298,9 +298,30 @@ model RFQ {
   proposals        MarketplaceProposal[]
   purchaseOrders   PurchaseOrder[]
   requisitions     ProcurementRequisition[]
+  guestRequest     GuestSourcingRequest?
 
   @@index([organisationId, status])
   @@index([status, deadline])
+}
+
+// A marketplace sourcing request submitted by a visitor who did not sign in.
+// The real contact details live here; the RFQ itself is created under a system
+// guest-buyer organisation so the existing invitation/proposal flow works.
+model GuestSourcingRequest {
+  id        String   @id @default(cuid())
+  email     String?
+  phone     String?
+  name      String?
+  rfqId     String?  @unique
+  rfq       RFQ?     @relation(fields: [rfqId], references: [id], onDelete: SetNull)
+  status    String   @default("PENDING")
+  source    String   @default("MARKETPLACE")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, createdAt])
+  @@index([email])
+  @@index([phone])
 }
 
 model RFQLineItem {

@@ -36,7 +36,10 @@ export default function SourcingFlow({ signedIn }: { signedIn: boolean }) {
   const [busy, setBusy] = useState(false)
   const [refreshingMatches, setRefreshingMatches] = useState(false)
   const [error, setError] = useState('')
-  const [sent, setSent] = useState<{ rfqId: string; emailSent: number; emailSkipped: number; whatsAppSent: number; whatsAppFailed: number } | null>(null)
+  const [sent, setSent] = useState<{ rfqId: string; emailSent: number; emailSkipped: number; whatsAppSent: number; whatsAppFailed: number; reference?: string; guest?: boolean } | null>(null)
+  const [guestName, setGuestName] = useState('')
+  const [guestEmail, setGuestEmail] = useState('')
+  const [guestPhone, setGuestPhone] = useState('')
 
   useEffect(() => {
     if (preview) sessionStorage.setItem(PENDING_KEY, JSON.stringify(preview))
@@ -129,6 +132,42 @@ export default function SourcingFlow({ signedIn }: { signedIn: boolean }) {
     } finally { setBusy(false) }
   }
 
+  const sendGuestRequest = async () => {
+    if (!preview) return
+    const hasContact = guestEmail.trim() || guestPhone.trim()
+    if (!hasContact) {
+      setError('Please provide an email address or a WhatsApp number so suppliers can send you quotes.')
+      return
+    }
+    setBusy(true); setError('')
+    try {
+      // No supplier can be selected when the category is ambiguous. The request
+      // is still worth sending — the guest cannot invite later, so blocking here
+      // would discard work the assistant has already read correctly.
+      const response = await apiRequest<{ rfqId: string; reference: string; invited: number; emailSent: number; emailSkipped: number; message?: string }>('/api/public/marketplace/guest-rfqs', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: guestName.trim(),
+          email: guestEmail.trim(),
+          phone: guestPhone.trim(),
+          title: preview.request.title,
+          description: [preview.request.description, message.trim()].filter(Boolean).join('\n\n'),
+          category: preview.request.category,
+          location: preview.request.location,
+          currency: 'KES',
+          lineItems: preview.request.lineItems.map((line) => ({ ...line, specification: line.specification || '' })),
+          supplierOrgIds: selected,
+          emailSupplierOrgIds: emailTargets,
+          message: message.trim(),
+        }),
+      })
+      setSent({ rfqId: response.rfqId, emailSent: response.emailSent, emailSkipped: response.emailSkipped, whatsAppSent: 0, whatsAppFailed: 0, reference: response.reference, guest: true })
+      sessionStorage.removeItem(PENDING_KEY)
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Could not send this request.')
+    } finally { setBusy(false) }
+  }
+
   return <main className="source-flow">
     <header className="source-flow-header"><a href="/marketplace" className="source-back">← iQuote marketplace</a><p className="workspace-eyebrow">AI SOURCING ASSISTANT</p><h1>Get quotes from iQuote suppliers</h1><p>Share a list, review what iQuote understood, then choose verified suppliers on the marketplace.</p></header>
 
@@ -145,8 +184,8 @@ export default function SourcingFlow({ signedIn }: { signedIn: boolean }) {
       <div className="source-review-heading"><div><p className="workspace-eyebrow">REVIEW BEFORE SENDING</p><h2>Your sourcing request</h2><p>Correct anything iQuote misread. Prices and stock are confirmed by suppliers.</p></div><button type="button" className="quiet-button" onClick={() => { setPreview(null); setError(''); sessionStorage.removeItem(PENDING_KEY) }}>Start over</button></div>
       <div className="source-request-fields">
         <label>Request title<input value={preview.request.title} onChange={(event) => updateRequest('title', event.target.value)} /></label>
-        <label>Supplier category<input value={preview.request.category} onChange={(event) => updateRequest('category', event.target.value)} placeholder="Choose the closest supplier category" /></label>
-        <label>Delivery or service location<input value={preview.request.location} onChange={(event) => updateRequest('location', event.target.value)} placeholder="Town, area, or project site" /></label>
+        <label>Supplier category<input list="source-supplier-categories" value={preview.request.category} onChange={(event) => updateRequest('category', event.target.value)} placeholder="Search supplier categories" /><datalist id="source-supplier-categories">{[...new Set([preview.request.category, ...preview.suppliers.flatMap((supplier) => supplier.serviceCategories)].filter(Boolean))].map((category) => <option key={category} value={category} />)}</datalist></label>
+        <label>Location<input value={preview.request.location} onChange={(event) => updateRequest('location', event.target.value)} placeholder="Town, area, or project site" /></label>
         <label className="source-wide">Notes for suppliers<textarea rows={3} value={preview.request.description} onChange={(event) => updateRequest('description', event.target.value)} /></label>
       </div>
       {preview.request.questions.length > 0 && <div className="source-ai-note"><strong>Details that may affect quotations</strong><ul>{preview.request.questions.map((question) => <li key={question}>{question}</li>)}</ul><p>You can send now and let suppliers clarify, or add the answers in your notes.</p></div>}
@@ -173,17 +212,26 @@ export default function SourcingFlow({ signedIn }: { signedIn: boolean }) {
       </article>)}</div> : <div className="source-no-matches"><strong>No verified iQuote suppliers match this request yet.</strong><p>Try adding a nearby delivery area or choosing a broader category. iQuote will not suggest businesses from outside the platform.</p></div>}
 
       <label className="source-message-field">Message to selected suppliers<textarea rows={3} value={message} onChange={(event) => setMessage(event.target.value)} maxLength={1500} /></label>
-      {!signedIn && <p className="source-signin-note">Your reviewed request stays in this browser. Sign in or create an account to invite suppliers and track their replies.</p>}
+      {!signedIn && (
+        <div className="source-guest-contact">
+          <p className="source-signin-note">No account needed. Leave your email or WhatsApp and verified suppliers will send quotes directly to you.</p>
+          <div className="source-guest-fields">
+            <label>Name (optional)<input value={guestName} onChange={(event) => setGuestName(event.target.value)} placeholder="Your name" /></label>
+            <label>Email<input type="email" value={guestEmail} onChange={(event) => setGuestEmail(event.target.value)} placeholder="you@example.com" /></label>
+            <label>WhatsApp<input type="tel" value={guestPhone} onChange={(event) => setGuestPhone(event.target.value)} placeholder="+254 712 345 678" /></label>
+          </div>
+        </div>
+      )}
       {error && <p className="source-error" role="alert">{error}</p>}
       {signedIn
         ? <button className="button button-primary source-submit" type="button" disabled={busy || !selected.length || !preview.suppliers.length || preview.request.lineItems.some((line) => !line.quantity || !line.description.trim()) || !preview.request.category.trim()} onClick={() => void sendRequest()}>{busy ? 'Sending to suppliers…' : `Send RFQ to ${selected.length || 'selected'} supplier${selected.length === 1 ? '' : 's'} →`}</button>
-        : <button className="button button-primary source-submit" type="button" disabled={!selected.length || preview.request.lineItems.some((line) => !line.quantity || !line.description.trim()) || !preview.request.category.trim()} onClick={() => { sessionStorage.setItem(PENDING_KEY, JSON.stringify(preview)); window.location.href = '/business?screen=login&next=%2Fmarketplace%2Fsource' }}>Sign in to send this request →</button>}
-      <small>Invitations and supplier replies are tracked in iQuote. Email or Baileys WhatsApp is used only when the supplier opted in.</small>
+        : <button className="button button-primary source-submit" type="button" disabled={busy || preview.request.lineItems.some((line) => !line.quantity || !line.description.trim()) || !preview.request.category.trim() || (!guestEmail.trim() && !guestPhone.trim())} onClick={() => void sendGuestRequest()}>{busy ? 'Sending your request…' : selected.length ? `Get quotes from ${selected.length} supplier${selected.length === 1 ? '' : 's'} →` : 'Send this request →'}</button>}
+      <small>Invitations and supplier replies are tracked in iQuote. Email is used only when the supplier opted in.</small>
     </section>}
 
-    {sent && <section className="source-sent-card"><div className="source-sent-check">✓</div><p className="workspace-eyebrow">REQUEST SENT</p><h2>Your RFQ is live in iQuote</h2><p>{sent.emailSent} supplier email{sent.emailSent === 1 ? '' : 's'} sent. Suppliers can also respond inside the iQuote marketplace.</p>{sent.emailSkipped > 0 && <p className="source-muted">{sent.emailSkipped} selected supplier{sent.emailSkipped === 1 ? '' : 's'} will receive the in-app invitation only because email delivery was unavailable or not enabled.</p>}
+    {sent && <section className="source-sent-card"><div className="source-sent-check">✓</div><p className="workspace-eyebrow">REQUEST SENT</p><h2>{sent.guest ? 'Your request is live' : 'Your RFQ is live in iQuote'}</h2>{sent.reference && <p className="source-muted">Reference: <strong>{sent.reference}</strong></p>}<p>{sent.emailSent} supplier email{sent.emailSent === 1 ? '' : 's'} sent.{sent.guest ? ' Quotes will be forwarded to your email or WhatsApp.' : ' Suppliers can also respond inside the iQuote marketplace.'}</p>{sent.emailSkipped > 0 && <p className="source-muted">{sent.emailSkipped} selected supplier{sent.emailSkipped === 1 ? '' : 's'} will receive the in-app invitation only because email delivery was unavailable or not enabled.</p>}
       {sent.whatsAppSent > 0 && <p className="source-muted">{sent.whatsAppSent} supplier WhatsApp invitation{sent.whatsAppSent === 1 ? '' : 's'} sent from your connected Baileys number.</p>}{sent.whatsAppFailed > 0 && <p className="source-error">{sent.whatsAppFailed} WhatsApp invitation{sent.whatsAppFailed === 1 ? '' : 's'} could not be sent. Check your Baileys connection in Settings.</p>}
-      <a className="button button-primary source-submit" href="/">Open iQuote workspace →</a>
+      <a className="button button-primary source-submit" href={sent.guest ? '/marketplace' : '/'}>{sent.guest ? 'Back to marketplace →' : 'Open iQuote workspace →'}</a>
     </section>}
   </main>
 }

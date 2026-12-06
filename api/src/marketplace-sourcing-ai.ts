@@ -270,6 +270,16 @@ export async function prepareSourcingRequest(text: string, candidates: SourcingC
       toolName: SOURCING_TOOL.name,
       // Category, questions, and supplier matches — no free prose.
       maxTokens: 1500,
+      // The shared gateway runs a 1.5B model on one vCPU, and this prompt
+      // carries up to 120 suppliers with their catalogues. That routinely takes
+      // 20-30s, and a cold start longer still — long enough for the edge proxy
+      // to cut the request off with a 504 before the buyer saw anything.
+      //
+      // Line items are extracted in code and do not depend on the model, so
+      // giving up on the suggestions still returns a usable request. Cap the
+      // wait well inside the proxy's limit and fall through to the
+      // model-free result rather than letting the caller time out.
+      timeoutMs: Number(process.env.SOURCING_AI_TIMEOUT_MS ?? 40_000),
     })
     tokensUsed = response.tokensUsed
     if (response.result && typeof response.result === 'object') raw = response.result as Record<string, unknown>

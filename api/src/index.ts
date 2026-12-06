@@ -1717,7 +1717,9 @@ app.post('/api/auth/google/signup', publicRateLimit, async (req, res) => {
             'South Africa': 'ZAR', Egypt: 'EGP', Morocco: 'MAD', Ethiopia: 'ETB', Algeria: 'DZD', Angola: 'AOA',
             Botswana: 'BWP', Zambia: 'ZMW', Malawi: 'MWK', Mozambique: 'MZN', Namibia: 'NAD', Mauritius: 'MUR',
             Madagascar: 'MGA', Senegal: 'XOF', 'Côte d’Ivoire': 'XOF', Cameroon: 'XAF', 'DR Congo': 'CDF',
-            Tunisia: 'TND', Zimbabwe: 'ZWG', Eswatini: 'SZL', 'United Kingdom': 'GBP', 'United States': 'USD',
+            Tunisia: 'TND', Zimbabwe: 'ZWG', Eswatini: 'SZL', Burundi: 'BIF', 'South Sudan': 'SSP', Somalia: 'SOS',
+            China: 'USD', India: 'INR', 'United Arab Emirates': 'AED', Malaysia: 'MYR', Japan: 'JPY', Germany: 'EUR', Italy: 'EUR',
+            'United Kingdom': 'GBP', 'United States': 'USD',
           } as Record<string, string>)[country] ?? 'USD',
           quotePrefix: 'QT',
           serviceItems: { create: industryPack.services.map((item) => ({ ...item, isStarter: true })) },
@@ -3148,6 +3150,7 @@ app.get('/api/public/plans', publicRateLimit, async (_req, res) => {
 app.get('/api/public/marketplace/suppliers', publicRateLimit, async (req, res) => {
   const category = req.query?.category ? String(req.query.category).trim() : undefined
   const location = req.query?.location ? String(req.query.location).trim() : undefined
+  const country = req.query?.country ? String(req.query.country).trim() : undefined
   const page = Math.max(Number(req.query?.page ?? 1), 1)
   const limit = Math.min(Math.max(Number(req.query?.limit ?? 20), 1), 50)
   const offset = (page - 1) * limit
@@ -3161,6 +3164,9 @@ app.get('/api/public/marketplace/suppliers', publicRateLimit, async (req, res) =
   }
   if (location) {
     where.coverageAreas = { array_contains: location }
+  }
+  if (country) {
+    where.organisation = { country }
   }
 
   const [profiles, total] = await Promise.all([
@@ -5651,6 +5657,193 @@ app.post('/api/public/marketplace/source-preview', publicRateLimit, parseDocumen
     const code = error instanceof OllamaClientError ? error.code : 'REQUEST_FAILED'
     return res.status(code === 'OFFLINE' || code === 'MODEL_NOT_FOUND' ? 503 : 502).json({ message, code: `OLLAMA_${code}` })
   }
+})
+
+const GUEST_BUYER_EMAIL = 'guest-buyer@iquote.internal'
+const GUEST_BUYER_NAME = 'iQuote Guest Buyers'
+
+/**
+ * The workspace that owns every guest-sourced RFQ.
+ *
+ * RFQs are relational to an Organisation and the invitation/proposal flow is
+ * built around that, so a visitor without an account still needs a real owner.
+ * One shared buyer org is created on first use; the visitor's own contact
+ * details are kept on GuestSourcingRequest, never on this workspace.
+ *
+ * `upsert` rather than find-then-create: two visitors can submit at the same
+ * moment on a cold start, and the unique constraint on User.email would make
+ * the loser throw.
+ */
+async function getOrCreateGuestBuyerContext(): Promise<{ userId: string; organisationId: string }> {
+  const existingUser = await prisma.user.findUnique({ where: { email: GUEST_BUYER_EMAIL }, select: { id: true } })
+  const user = existingUser ?? await prisma.user.upsert({
+    where: { email: GUEST_BUYER_EMAIL },
+    update: {},
+    create: {
+      name: 'iQuote Guest Buyer',
+      email: GUEST_BUYER_EMAIL,
+      passwordHash: await bcrypt.hash(randomBytes(32).toString('hex'), 10),
+    },
+    select: { id: true },
+  })
+
+  // Organisation.ownerId is unique, so at most one workspace belongs to this user.
+  const organisation = await prisma.organisation.upsert({
+    where: { ownerId: user.id },
+    update: {},
+    create: { name: GUEST_BUYER_NAME, ownerId: user.id, currency: 'KES' },
+    select: { id: true },
+  })
+
+  await prisma.marketplaceProfile.upsert({
+    where: { organisationId: organisation.id },
+    update: {},
+    create: {
+      organisationId: organisation.id,
+      role: 'BUYER',
+      verificationStatus: 'VERIFIED',
+      displayName: GUEST_BUYER_NAME,
+      serviceCategories: [],
+      coverageAreas: [],
+    },
+  })
+
+  return { userId: user.id, organisationId: organisation.id }
+}
+
+function looksLikeEmail(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
+}
+
+app.post('/api/public/marketplace/guest-rfqs', publicRateLimit, async (req, res) => {
+  const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 120) : ''
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase().slice(0, 254) : ''
+  const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim().slice(0, 40) : ''
+  if (!email && !phone) {
+    return res.status(400).json({ message: 'Please provide an email address or a WhatsApp number so suppliers can send you quotes.' })
+  }
+  if (email && !looksLikeEmail(email)) {
+    return res.status(400).json({ message: 'Please enter a valid email address.' })
+  }
+
+  const parsed = parseRfqInput(req.body)
+  if ('error' in parsed) return res.status(400).json({ message: parsed.error })
+
+  const rawSupplierIds = req.body?.supplierOrgIds ?? []
+  if (!Array.isArray(rawSupplierIds) || rawSupplierIds.some((id: unknown) => typeof id !== 'string')) {
+    return res.status(400).json({ message: 'Supplier selections are invalid.' })
+  }
+  const supplierOrgIds = (rawSupplierIds as string[]).map((id) => id.trim()).filter(Boolean)
+  if (supplierOrgIds.length > 10) {
+    return res.status(400).json({ message: 'A request can be sent to no more than 10 suppliers.' })
+  }
+  if (new Set(supplierOrgIds).size !== supplierOrgIds.length) {
+    return res.status(400).json({ message: 'Each supplier can only be selected once.' })
+  }
+  const rawEmailIds = req.body?.emailSupplierOrgIds ?? []
+  if (!Array.isArray(rawEmailIds) || rawEmailIds.some((id: unknown) => typeof id !== 'string')) {
+    return res.status(400).json({ message: 'Contact channel selections are invalid.' })
+  }
+  // Trim before the membership test. Comparing raw ids let a padded value pass
+  // the allow-list check here and then fail the match below, which invited the
+  // supplier without ever sending them the email the visitor had ticked.
+  const emailSupplierOrgIds = (rawEmailIds as string[]).map((id) => id.trim()).filter(Boolean)
+  if (emailSupplierOrgIds.some((id) => !supplierOrgIds.includes(id))) {
+    return res.status(400).json({ message: 'Contact channels can only be selected for invited suppliers.' })
+  }
+
+  const { lineItems, ...fields } = parsed.value
+
+  // Validate the supplier selection BEFORE creating anything. Creating the RFQ
+  // first and only then discovering that one id is unknown left an empty,
+  // permanently unquotable request sitting in the marketplace.
+  const profiles = supplierOrgIds.length
+    ? await prisma.marketplaceProfile.findMany({
+        where: {
+          organisationId: { in: supplierOrgIds },
+          role: { in: ['SUPPLIER', 'BOTH'] },
+          verificationStatus: 'VERIFIED',
+          pilotCohort: true,
+        },
+        select: { id: true, organisationId: true, displayName: true, contactEmail: true, rfqEmailOptIn: true },
+      })
+    : []
+  if (profiles.length !== supplierOrgIds.length) {
+    return res.status(400).json({ message: 'One or more selected suppliers are not available for this request. Refresh the matches and choose again.' })
+  }
+
+  // Only now touch the shared guest workspace, so a rejected request does not
+  // create it as a side effect.
+  const { userId, organisationId } = await getOrCreateGuestBuyerContext()
+
+  const { rfq } = await prisma.$transaction(async (tx) => {
+    const created = await tx.rFQ.create({
+      data: {
+        organisationId,
+        ...fields,
+        buyerEmailNotifications: true,
+        priorityMatching: false,
+        // Open immediately: a guest cannot come back to publish a draft, and
+        // every write for this request happens inside this transaction anyway.
+        status: 'OPEN',
+        lineItems: { create: lineItems },
+      },
+      include: { lineItems: { orderBy: { sortPosition: 'asc' } } },
+    })
+    await tx.guestSourcingRequest.create({
+      data: {
+        email: email || null,
+        phone: phone || null,
+        name: name || null,
+        rfqId: created.id,
+        status: 'PENDING',
+        source: 'MARKETPLACE',
+      },
+    })
+    if (profiles.length) {
+      await tx.rFQInvitation.createMany({
+        data: profiles.map((profile) => ({
+          rfqId: created.id,
+          supplierOrgId: profile.organisationId,
+          supplierProfileId: profile.id,
+          createdBy: userId,
+        })),
+      })
+    }
+    return { rfq: created }
+  })
+
+  const invited = profiles.length
+  const escapeEmail = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!)
+  const platformUrl = (process.env.PLATFORM_URL ?? 'https://iquote.app').replace(/\/$/, '')
+
+  // Email delivery is best effort and deliberately outside the transaction: a
+  // slow SMTP server must not roll back a request that is already valid.
+  const messageText = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 1500) : ''
+  const emailOutcomes = await Promise.all(profiles.filter((profile) => emailSupplierOrgIds.includes(profile.organisationId) && profile.rfqEmailOptIn && profile.contactEmail).map(async (profile) => {
+    if (!profile.contactEmail) return false
+    const lines = rfq.lineItems.map((line) => `<li>${escapeEmail(line.description)} — ${escapeEmail(line.quantity.toString())} ${escapeEmail(line.unit)}${line.specification ? ` (${escapeEmail(line.specification)})` : ''}</li>`).join('')
+    const html = `<h2>New request for quotation on iQuote</h2><p>You were invited to quote on <strong>${escapeEmail(rfq.title)}</strong>.</p><p>Category: ${escapeEmail(rfq.category)}${rfq.location ? ` · Location: ${escapeEmail(rfq.location)}` : ''}</p><p>${escapeEmail(rfq.description ?? messageText)}</p><ul>${lines}</ul><p>Sign in to your iQuote supplier workspace to review the request and submit your quotation.</p><p><a href="${escapeEmail(platformUrl + '/business?screen=login')}">Open iQuote</a></p>`
+    try { return Boolean(await sendEmail(profile.contactEmail, `iQuote RFQ invitation: ${rfq.title}`, html, `rfq-invitation/${rfq.id}/${profile.organisationId}`, undefined, undefined, undefined, email || undefined)) } catch { return false }
+  }))
+  const emailSent = emailOutcomes.filter(Boolean).length
+
+  if (email && platformEmailReady()) {
+    const lines = rfq.lineItems.map((line) => `<li>${escapeEmail(line.description)} — ${escapeEmail(line.quantity.toString())} ${escapeEmail(line.unit)}</li>`).join('')
+    const html = `<h2>Your iQuote request is live</h2><p>Reference: <strong>${escapeEmail(rfq.id.slice(0, 8))}</strong></p><p>We have invited ${invited} supplier${invited === 1 ? '' : 's'} to quote on <strong>${escapeEmail(rfq.title)}</strong>. Replies will be sent to this email address.</p><ul>${lines}</ul><p><a href="${escapeEmail(platformUrl)}">Open iQuote</a></p>`
+    void sendEmail(email, `iQuote request received: ${rfq.title}`, html, `guest-rfq-confirmation/${rfq.id}`).catch(() => undefined)
+  }
+
+  res.status(201).json({
+    rfqId: rfq.id,
+    reference: rfq.id.slice(0, 8),
+    invited,
+    emailSent,
+    emailSkipped: Math.max(0, emailSupplierOrgIds.length - emailSent),
+    message: invited
+      ? 'Your request has been sent to verified suppliers. You will receive quotes by email or WhatsApp.'
+      : 'Your request is live. No verified suppliers matched, so our team will route it manually.',
+  })
 })
 
 app.post('/api/quotes/ai-draft', requireAuth, async (req, res) => {

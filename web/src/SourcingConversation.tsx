@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { apiRequest } from './api'
 import './SourcingFlow.css'
 
@@ -68,15 +68,41 @@ export default function SourcingConversation({ signedIn }: { signedIn: boolean }
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [draft, setDraft] = useState('')
   const [file, setFile] = useState<File | null>(null)
+  const [uploadError, setUploadError] = useState('')
+  const [dragActive, setDragActive] = useState(false)
   const [busy, setBusy] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
   const [emailTargets, setEmailTargets] = useState<string[]>([])
   const [whatsAppTargets, setWhatsAppTargets] = useState<string[]>([])
-  const [sent, setSent] = useState<{ rfqId: string; emailSent: number; whatsAppSent: number } | null>(null)
+  const [sent, setSent] = useState<{ rfqId: string; emailSent: number; whatsAppSent: number; reference?: string; guest?: boolean } | null>(null)
+  const [guestName, setGuestName] = useState('')
+  const [guestEmail, setGuestEmail] = useState('')
+  const [guestPhone, setGuestPhone] = useState('')
 
   const endRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+
+  const addAttachment = (candidate: File | null | undefined) => {
+    if (!candidate) return
+    const extension = candidate.name.toLowerCase().match(/\.[^.]+$/)?.[0] ?? ''
+    if (!['.pdf', '.xlsx', '.xls', '.csv', '.png', '.jpg', '.jpeg', '.webp'].includes(extension)) {
+      setUploadError('Choose a PDF, Excel, CSV, PNG, JPG, or WebP file.')
+      return
+    }
+    if (candidate.size > 10 * 1024 * 1024) {
+      setUploadError('Files must be 10 MB or smaller.')
+      return
+    }
+    setFile(candidate)
+    setUploadError('')
+  }
+
+  const dropFiles = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    setDragActive(false)
+    addAttachment(event.dataTransfer.files[0])
+  }
 
   // Seed from a hero submission, or from the pending request a signed-out visitor
   // left in this browser, so signing in does not lose their work.
@@ -237,6 +263,57 @@ export default function SourcingConversation({ signedIn }: { signedIn: boolean }
     preview.request.lineItems.every((line) => line.quantity && line.description.trim()) &&
     Boolean(preview.request.category.trim())
 
+  const canGuestInvite = (preview: Preview) =>
+    !signedIn &&
+    preview.request.lineItems.every((line) => line.quantity && line.description.trim()) &&
+    Boolean(preview.request.category.trim()) &&
+    (guestEmail.trim() || guestPhone.trim())
+
+  const guestInvite = async () => {
+    const preview = latestPreview()
+    if (!preview) return
+    if (!guestEmail.trim() && !guestPhone.trim()) return
+    setBusy(true)
+    try {
+      const response = await apiRequest<{ rfqId: string; reference: string; invited: number; emailSent: number; emailSkipped: number }>('/api/public/marketplace/guest-rfqs', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: guestName.trim(),
+          email: guestEmail.trim(),
+          phone: guestPhone.trim(),
+          title: preview.request.title,
+          description: preview.request.description,
+          category: preview.request.category,
+          location: preview.request.location,
+          currency: 'KES',
+          lineItems: preview.request.lineItems.map((line) => ({ ...line, specification: line.specification || '' })),
+          supplierOrgIds: selected,
+          emailSupplierOrgIds: emailTargets,
+          message: 'Please review the attached requirements and send your best quotation through iQuote.',
+        }),
+      })
+      sessionStorage.removeItem(PENDING_KEY)
+      setSent({ rfqId: response.rfqId, emailSent: response.emailSent, whatsAppSent: 0, reference: response.reference, guest: true })
+      setMessages((current) => [...current, {
+        id: nextId(),
+        role: 'agent',
+        kind: 'text',
+        text: selected.length
+          ? `Done — your request is live and ${selected.length} supplier${selected.length === 1 ? '' : 's'} ${selected.length === 1 ? 'has' : 'have'} been invited. Quotes will be sent to your email or WhatsApp.`
+          : 'Done — your request is live. No verified suppliers matched your category, so we will review and route it manually. Replies will be sent to your email or WhatsApp.',
+      }])
+    } catch (error) {
+      setMessages((current) => [...current, {
+        id: nextId(),
+        role: 'agent',
+        kind: 'error',
+        text: error instanceof Error ? error.message : 'Could not send this request.',
+      }])
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <main className="sc-shell">
       <header className="sc-header">
@@ -283,6 +360,7 @@ export default function SourcingConversation({ signedIn }: { signedIn: boolean }
 
             const preview = message.preview
             const isLatest = preview === latestPreview()
+            const categoryOptions = [...new Set([preview.request.category, ...preview.suppliers.flatMap((supplier) => supplier.serviceCategories)].filter(Boolean))]
             return (
               <div className="sc-row sc-row--agent" key={message.id}>
                 <span className="sc-avatar sc-avatar--sm" aria-hidden="true">iQ</span>
@@ -304,10 +382,11 @@ export default function SourcingConversation({ signedIn }: { signedIn: boolean }
 
                   <div className="sc-fields">
                     <label>Category
-                      <input value={preview.request.category} disabled={!isLatest} onChange={(event) => applyEdit(preview, { category: event.target.value })} placeholder="Closest supplier category" />
+                      <input list={`sc-categories-${message.id}`} value={preview.request.category} disabled={!isLatest} onChange={(event) => applyEdit(preview, { category: event.target.value })} placeholder="Search supplier categories" />
+                      <datalist id={`sc-categories-${message.id}`}>{categoryOptions.map((category) => <option key={category} value={category} />)}</datalist>
                     </label>
                     <label>Location
-                      <input value={preview.request.location} disabled={!isLatest} onChange={(event) => applyEdit(preview, { location: event.target.value })} placeholder="Delivery area or site" />
+                      <input value={preview.request.location} disabled={!isLatest} onChange={(event) => applyEdit(preview, { location: event.target.value })} placeholder="Town, area, or project site" />
                     </label>
                   </div>
 
@@ -362,6 +441,14 @@ export default function SourcingConversation({ signedIn }: { signedIn: boolean }
 
                   {isLatest && !sent && (
                     <div className="sc-card-actions">
+                      {!signedIn && (
+                        <div className="sc-guest-fields">
+                          <p className="sc-guest-hint">No account needed. Leave your email or WhatsApp and suppliers will send quotes directly to you.</p>
+                          <label>Name (optional)<input value={guestName} onChange={(event) => setGuestName(event.target.value)} placeholder="Your name" /></label>
+                          <label>Email<input type="email" value={guestEmail} onChange={(event) => setGuestEmail(event.target.value)} placeholder="you@example.com" /></label>
+                          <label>WhatsApp<input type="tel" value={guestPhone} onChange={(event) => setGuestPhone(event.target.value)} placeholder="+254 712 345 678" /></label>
+                        </div>
+                      )}
                       {signedIn ? (
                         <button
                           type="button"
@@ -381,16 +468,16 @@ export default function SourcingConversation({ signedIn }: { signedIn: boolean }
                         <button
                           type="button"
                           className="sc-primary"
-                          disabled={
-                            !preview.request.lineItems.every((line) => line.quantity && line.description.trim()) ||
-                            !preview.request.category.trim()
-                          }
-                          onClick={() => {
-                            sessionStorage.setItem(PENDING_KEY, JSON.stringify(preview))
-                            window.location.href = '/business?screen=login&next=%2Fmarketplace%2Fsource%3Fmode%3Dconversation'
-                          }}
+                          disabled={busy || !canGuestInvite(preview)}
+                          onClick={() => void guestInvite()}
                         >
-                          Sign in to send this request →
+                          {busy
+                            ? 'Sending…'
+                            : selected.length
+                              ? `Get quotes from ${selected.length} supplier${selected.length === 1 ? '' : 's'} →`
+                              : preview.suppliers.length
+                                ? 'Send without selecting suppliers →'
+                                : 'Send this request →'}
                         </button>
                       )}
                     </div>
@@ -412,12 +499,13 @@ export default function SourcingConversation({ signedIn }: { signedIn: boolean }
               <span className="sc-avatar sc-avatar--sm" aria-hidden="true">iQ</span>
               <div className="sc-card sc-card--sent">
                 <p className="sc-card-eyebrow">Request sent</p>
-                <h2 className="sc-card-title">Your RFQ is live</h2>
+                <h2 className="sc-card-title">{sent.guest ? 'Your request is live' : 'Your RFQ is live'}</h2>
+                {sent.reference && <p className="sc-sent-copy">Reference: <strong>{sent.reference}</strong></p>}
                 <p className="sc-sent-copy">
                   {sent.emailSent} email{sent.emailSent === 1 ? '' : 's'} sent{sent.whatsAppSent > 0 ? `, ${sent.whatsAppSent} WhatsApp invitation${sent.whatsAppSent === 1 ? '' : 's'} sent` : ''}.
-                  Replies appear in your iQuote inbox.
+                  {sent.guest ? ' Quotes will be sent to your email or WhatsApp.' : ' Replies appear in your iQuote inbox.'}
                 </p>
-                <a className="sc-primary" href="/">Open iQuote workspace →</a>
+                <a className="sc-primary" href={sent.guest ? '/marketplace' : '/'}>{sent.guest ? 'Back to marketplace →' : 'Open iQuote workspace →'}</a>
               </div>
             </div>
           )}
@@ -426,8 +514,9 @@ export default function SourcingConversation({ signedIn }: { signedIn: boolean }
         </div>
       </div>
 
-      <div className="sc-composer">
+      <div className={`sc-composer${dragActive ? ' sc-composer--dragging' : ''}`} onDragEnter={(event) => { event.preventDefault(); setDragActive(true) }} onDragOver={(event) => event.preventDefault()} onDragLeave={(event) => { if (event.currentTarget === event.target || !event.currentTarget.contains(event.relatedTarget as Node | null)) setDragActive(false) }} onDrop={dropFiles}>
         <div className="sc-composer-inner">
+          {dragActive && <div className="sc-drop-hint" aria-live="polite">Drop your document or photo to attach it</div>}
           {file && (
             <div className="sc-composer-file">
               <span>📎 {file.name}</span>
@@ -445,7 +534,7 @@ export default function SourcingConversation({ signedIn }: { signedIn: boolean }
               type="file"
               accept=".pdf,.xlsx,.xls,.csv,.png,.jpg,.jpeg,.webp"
               className="mh-visually-hidden"
-              onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+              onChange={(event) => { addAttachment(event.target.files?.[0]); event.currentTarget.value = '' }}
             />
             <textarea
               ref={textareaRef}
@@ -454,6 +543,10 @@ export default function SourcingConversation({ signedIn }: { signedIn: boolean }
               placeholder="Add a detail, change a quantity, or ask a question…"
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
+              onPaste={(event) => {
+                const pastedFile = Array.from(event.clipboardData.items).find((item) => item.kind === 'file')?.getAsFile()
+                if (pastedFile) { event.preventDefault(); addAttachment(pastedFile) }
+              }}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); send() }
               }}
@@ -464,6 +557,8 @@ export default function SourcingConversation({ signedIn }: { signedIn: boolean }
               </svg>
             </button>
           </div>
+          {uploadError && <p className="sc-upload-error" role="alert">{uploadError}</p>}
+          <p className="sc-upload-note">Drop a file here or paste a screenshot with Ctrl+V. PDF, Excel, CSV, or photo · up to 10 MB.</p>
           <p className="sc-composer-note">iQuote reads your list and matches verified suppliers. Prices and stock are confirmed by the suppliers themselves.</p>
         </div>
       </div>
