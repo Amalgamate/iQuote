@@ -28,6 +28,16 @@ const NOISE_PATTERNS: RegExp[] = [
   // "Books needed for Form 1:", "Items required:", "Shopping list:".
   /^(?:items?|list|shopping list|requirements?|order|goods|products?|supplies)\b[^:]{0,40}[:]\s*$/i,
   /^(?:books?|goods?|items?|products?|supplies|stationery|equipment)\b[^:]{0,40}\b(?:needed|required|requested|wanted|ordered)\b[^:]{0,40}[:]?\s*$/i,
+  // A document title that names the list rather than an item in it:
+  // "Grade 7 Booklist - Mombasa Road Academy", "Form 1 Stationery List".
+  // The dash is the giveaway: a document title pairs a label with the
+  // organisation it belongs to, and an item never carries one.
+  /^(?:grade\s+\d+\s+)?(?:booklist|book\s+list|stationery\s+list|supply\s+list|shopping\s+list|requirement\s+list|equipment\s+list|order\s+list|requisition)\b\s*[-–—:]\s*\S.{0,80}$/i,
+  /^(?:grade\s+\d+|form\s+\d+|year\s+\d+|class\s+\d+)\b\s*[-–—]\s*\S.{0,80}$/i,
+  // The same title without a dash: "Grade 7 Booklist for Mombasa Road
+  // Academy", "Term 2 Stationery Requirements". A title names a period and a
+  // document, so it is never a thing a supplier can quote.
+  /^(?:grade\s+\d+|term\s+\d+|form\s+\d+|year\s+\d+|class\s+\d+)\b(?:\s+[a-z]+)?\s+(?:booklist|book\s+list|stationery\s+list|supply\s+list|shopping\s+list|requirements?|requirement\s+list|equipment\s+list|order\s+list|requisition)\b(?:\s+(?:for|of)\s+\S.{0,80})?$/i,
   /^[-=_*~#]{3,}$/,
 ]
 

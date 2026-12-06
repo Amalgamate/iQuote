@@ -184,6 +184,45 @@ describe('extractLineItemsDeterministically', () => {
     expect(extractLineItemsDeterministically('hello there')).toEqual([])
     expect(extractLineItemsDeterministically('Hi, 50 chairs')[0]).toMatchObject({ description: 'chairs', quantity: '50' })
   })
+
+  /**
+   * Regression: a document title is not a line item.
+   *
+   * "Grade 7 Booklist - Mombasa Road Academy" is the heading on a school
+   * booklist, not something a supplier can quote. It used to be extracted as
+   * the first line item, which then polluted the request title and the
+   * category guess, and left the buyer staring at a fourth row they had to
+   * delete by hand.
+   */
+  it('drops a booklist title and keeps the books under it', () => {
+    const text = [
+      'Grade 7 Booklist – Mombasa Road Academy',
+      'Oxford Kiswahili Kitukuzwe x 40',
+      'Longhorn Mathematics Learner x 120',
+      'KLB Secondary Physics x 35',
+    ].join('\n')
+    expect(extractLineItemsDeterministically(text).map((item) => item.description)).toEqual([
+      'Oxford Kiswahili Kitukuzwe',
+      'Longhorn Mathematics Learner',
+      'KLB Secondary Physics',
+    ])
+  })
+
+  it('drops a booklist title that has no dash', () => {
+    expect(extractLineItemsDeterministically('Grade 7 Booklist for Mombasa Road Academy\nOxford Kiswahili Kitukuzwe x 40')
+      .map((item) => item.description)).toEqual(['Oxford Kiswahili Kitukuzwe'])
+  })
+
+  it('drops a term and period document title', () => {
+    expect(extractLineItemsDeterministically('Term 2 Stationery Requirements\nHB pencils pack of 10')
+      .map((item) => item.description)).toEqual(['HB pencils pack of 10'])
+  })
+
+  it('keeps a product whose name happens to contain "booklist"', () => {
+    // The title rule must not eat a real product.
+    expect(extractLineItemsDeterministically('Classroom Booklist Organiser').map((item) => item.description))
+      .toEqual(['Classroom Booklist Organiser'])
+  })
 })
 
 describe('splitBuyerLines', () => {
