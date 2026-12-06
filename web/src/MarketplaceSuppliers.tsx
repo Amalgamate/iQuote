@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import './Marketplace.css'
 import MarketplaceTopNav from './MarketplaceTopNav'
 import PublicFooter from './PublicFooter'
+import { Skeleton } from './PageLoader'
 import { publicApiUrl } from './api'
 
 /**
@@ -108,7 +109,22 @@ export default function MarketplaceSuppliers() {
             </div>
 
             {error && <p className="msr-state msr-state--error" role="alert">{error}</p>}
-            {loading && <p className="msr-state">Loading suppliers…</p>}
+            {loading && (
+              // Same grid and card dimensions as the real list, so the page
+              // does not reflow when the data lands.
+              <div className="msr-supplier-grid" aria-busy="true" aria-label="Loading suppliers">
+                {Array.from({ length: 6 }, (_, index) => (
+                  <div className="msr-supplier msr-supplier--skeleton" key={index}>
+                    <Skeleton className="skeleton-circle msr-skeleton-logo" />
+                    <span className="msr-supplier-body">
+                      <Skeleton className="msr-skeleton-title" />
+                      <Skeleton className="msr-skeleton-line" />
+                      <Skeleton className="msr-skeleton-line msr-skeleton-line--short" />
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {!loading && !error && (suppliers.length === 0 ? (
               <div className="msr-empty">

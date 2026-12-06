@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import './Marketplace.css'
 import MarketplaceTopNav from './MarketplaceTopNav'
 import PublicFooter from './PublicFooter'
+import { Skeleton } from './PageLoader'
 
 interface SupplierCard {
   orgId: string
@@ -81,7 +82,22 @@ export default function BookshopLanding() {
           <h2 className="mp-section-title">Verified bookshops</h2>
         </div>
 
-        {loading && <div className="mp-loading">Loading bookshops…</div>}
+        {loading && (
+          // Matches `.supplier-grid` and `.supplier-card` so the section keeps
+          // its height while the list loads.
+          <div className="supplier-grid" aria-busy="true" aria-label="Loading bookshops">
+            {Array.from({ length: 3 }, (_, index) => (
+              <div className="supplier-card supplier-card--skeleton" key={index}>
+                <Skeleton className="skeleton-circle supplier-skeleton-logo" />
+                <div>
+                  <Skeleton className="supplier-skeleton-name" />
+                  <Skeleton className="supplier-skeleton-type" />
+                </div>
+                <Skeleton className="supplier-skeleton-badge" />
+              </div>
+            ))}
+          </div>
+        )}
 
         {!loading && suppliers.length === 0 && (
           <div className="mp-empty">

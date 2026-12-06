@@ -20,6 +20,8 @@ import BooklistEnquiryForm from './BooklistEnquiryForm'
 import ScopeRequestForm from './ScopeRequestForm'
 import SupplierPublicProfile from './SupplierPublicProfile'
 import AcceptInvite from './AcceptInvite'
+import PageLoader from './PageLoader'
+import usePrefetchOnIntent from './usePrefetchOnIntent'
 
 type User = {
   id: string
@@ -32,6 +34,12 @@ type User = {
 type ActingOrganisation = { id: string; name: string | null; status: string }
 
 function App() {
+  // Every public navigation is a full document request, so the wait starts at
+  // the click. Warming the target on hover/focus moves most of that wait to
+  // the moment the pointer lands on the link, which is what makes the move
+  // between pages feel continuous instead of abrupt.
+  usePrefetchOnIntent()
+
   const pathname = window.location.pathname
 
   // Redirect /market to /marketplace (fires before any render)
@@ -166,11 +174,7 @@ function App() {
   if (mpCategory) return <MarketplaceCategoryPage />
 
   if (loading) {
-    return (
-      <div className="page-shell">
-        <div className="loading-state">Loading your workspace…</div>
-      </div>
-    )
+    return <PageLoader loading immediate label="Opening your workspace" minMs={0} />
   }
 
   // The marketplace landing page is public for signed-out visitors; signed-in users

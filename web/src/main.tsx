@@ -4,14 +4,35 @@ import './index.css'
 import App from './App.tsx'
 import './ui-fixes.css'
 
+/** The first-paint loader in `index.html`, if it is still on the page. */
+function dismissBootLoader() {
+  ;(window as unknown as { __iquoteMounted?: boolean }).__iquoteMounted = true
+  const loader = document.getElementById('boot-loader')
+  if (!loader) return
+  loader.classList.add('is-leaving')
+  // Matches the 220 ms transition in index.html. Removing it (rather than
+  // leaving an opacity-0 layer on top) restores clicks on the page beneath.
+  window.setTimeout(() => loader.remove(), 240)
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />
   </StrictMode>,
 )
 
+// Dismissed after the first paint, not before it: the fade should reveal the
+// app, not a blank frame.
+requestAnimationFrame(() => requestAnimationFrame(dismissBootLoader))
+
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
+    // `controllerchange` fires for two different reasons: the first-ever
+    // install claiming this page, and a deployed update taking over. Only the
+    // second needs a reload — reloading on the first meant every new visitor
+    // loaded the whole application twice, which also replayed the page
+    // entrance animation right after the user had started reading.
+    const hadController = Boolean(navigator.serviceWorker.controller)
     void navigator.serviceWorker.register('/sw.js').then((registration) => {
       const publishWaitingWorker = () => {
         if (!registration.waiting) return
@@ -27,7 +48,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
       window.setInterval(() => { if (document.visibilityState === 'visible') void registration.update() }, 60 * 60 * 1000)
       let reloaded = false
       navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (reloaded) return
+        if (reloaded || !hadController) return
         reloaded = true
         window.location.reload()
       })

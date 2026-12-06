@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import './Marketplace.css'
 import MarketplaceTopNav from './MarketplaceTopNav'
 import PublicFooter from './PublicFooter'
+import { Skeleton } from './PageLoader'
 import { publicApiUrl } from './api'
 
 /**
@@ -122,7 +123,22 @@ export default function MarketplaceSearchResults() {
           ))}
         </div>
 
-        {loading && <p className="msr-state">Searching…</p>}
+        {loading && (
+          // Results appear in the same grid as the loaded list, so switching
+          // tabs or querying again does not resize the page.
+          <div className="msr-supplier-grid" aria-busy="true" aria-label="Searching">
+            {Array.from({ length: 6 }, (_, index) => (
+              <div className="msr-supplier msr-supplier--skeleton" key={index}>
+                <Skeleton className="skeleton-circle msr-skeleton-logo" />
+                <span className="msr-supplier-body">
+                  <Skeleton className="msr-skeleton-title" />
+                  <Skeleton className="msr-skeleton-line" />
+                  <Skeleton className="msr-skeleton-line msr-skeleton-line--short" />
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
         {error && <p className="msr-state msr-state--error" role="alert">{error}</p>}
 
         {!loading && !error && (

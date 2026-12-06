@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import './Marketplace.css'
 import MarketplaceTopNav from './MarketplaceTopNav'
 import PublicFooter from './PublicFooter'
+import { Skeleton } from './PageLoader'
 
 interface ServiceItem {
   name: string
@@ -83,7 +84,24 @@ export default function SupplierPublicProfile() {
     return (
       <div className="profile-page">
         <MarketplaceTopNav />
-        <div className="mp-loading" style={{ paddingTop: 80 }}>Loading supplier profile…</div>
+        {/* Mirrors `.profile-layout` — sidebar plus main column — so the
+            profile does not jump sideways when it arrives. */}
+        <div className="profile-layout" aria-busy="true" aria-label="Loading supplier profile">
+          <aside className="profile-sidebar">
+            <div className="profile-header">
+              <Skeleton className="skeleton-circle profile-skeleton-logo" />
+              <Skeleton className="profile-skeleton-name" />
+              <Skeleton className="profile-skeleton-line" />
+            </div>
+            <Skeleton className="profile-skeleton-block" />
+          </aside>
+          <main className="profile-main">
+            <Skeleton className="profile-skeleton-heading" />
+            <div className="profile-skeleton-cards">
+              {Array.from({ length: 4 }, (_, index) => <Skeleton className="profile-skeleton-card" key={index} />)}
+            </div>
+          </main>
+        </div>
       </div>
     )
   }

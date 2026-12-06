@@ -55,6 +55,32 @@ button {
   min-height: 100vh;
 }
 
+/*
+ * Content entrance.
+ *
+ * Every public navigation is a full document load that finishes in roughly
+ * 70–150 ms once the bundle has been warmed, so the change from the old page
+ * to the new one lands as a hard cut — it reads as a flicker rather than a
+ * transition. A short decelerating rise makes the new page arrive instead of
+ * snap. It deliberately overlaps the boot loader's fade-out (220 ms) so the
+ * two motions read as one continuous move rather than two separate events.
+ *
+ * Only opacity and transform animate, so nothing here triggers layout, and a
+ * warm load still starts from a state that looks identical to the final one.
+ */
+@keyframes page-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+#root {
+  animation: page-enter 260ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #root { animation: none; }
+}
+
 a {
   color: inherit;
 }
