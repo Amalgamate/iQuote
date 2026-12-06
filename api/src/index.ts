@@ -15,6 +15,7 @@ import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { basename, join, extname, resolve, sep } from 'node:path'
 import sizeOf from 'image-size'
 import { getIndustryPack, setIndustryPackResolver } from './industry-packs.js'
+import { matchIndustryPack, suggestIndustryPacks } from './industry-match.js'
 import { initiateNcbaStkPush, ncbaPlanPrice, ncbaStkConfigured, normalizeKenyanPhone, queryNcbaStkPush, setPlatformNcbaConfig } from './ncba-client.js'
 import { initiateMerchantStkPush, NcbaMerchantRequestError, normalizeCustomerPhone, normalizeMerchantCode, queryMerchantStkPush, verifyNotificationHash } from './customer-mpesa.js'
 import { verificationEmailHtml, passwordResetEmailHtml, welcomeEmailHtml, quoteDecisionEmailHtml, quoteDeliveryEmailHtml, invoiceDeliveryEmailHtml, receiptDeliveryEmailHtml, trialLimitEmailHtml, trialEndedEmailHtml, emailSubjects } from './email-templates.js'
@@ -53,7 +54,7 @@ async function verifyGoogleIdentityToken(idToken: string, clientId: string) {
   return identity
 }
 setIndustryPackResolver(async (businessType) => {
-  const value = (businessType ?? '').trim().toLowerCase()
+  const value = (businessType ?? '').trim()
   if (!value) return null
   const packs = await prisma.industryPack.findMany({
     where: { active: true },
@@ -62,12 +63,12 @@ setIndustryPackResolver(async (businessType) => {
   })
   const totalPacks = await prisma.industryPack.count()
   if (!totalPacks) return undefined
-  const match = packs.find((pack) => {
-    const keywords = Array.isArray(pack.matchKeywords) ? pack.matchKeywords.filter((item): item is string => typeof item === 'string') : []
-    return [pack.slug, pack.name, ...keywords].some((keyword) => value.includes(keyword.toLowerCase()))
-  })
+  // Score every pack instead of taking the first substring hit, so "event transport"
+  // resolves to Transport rather than Event Planning. Returns null (generic pack) when
+  // nothing scores — the setup form then offers the closest partial matches.
+  const match = matchIndustryPack(value, packs)
   if (!match) return null
-  const fullPack = await prisma.industryPack.findUnique({ where: { id: match.id }, include: { items: { orderBy: { sortOrder: 'asc' } }, templates: { orderBy: { createdAt: 'asc' } } } })
+  const fullPack = await prisma.industryPack.findUnique({ where: { id: match.pack.id }, include: { items: { orderBy: { sortOrder: 'asc' } }, templates: { orderBy: { createdAt: 'asc' } } } })
   if (!fullPack) return null
   return {
     services: fullPack.items.map((item) => ({ name: item.name, category: item.category, subcategory: item.subcategory ?? undefined, kind: item.kind === 'PRODUCT' ? 'PRODUCT' as const : 'SERVICE' as const, description: item.description ?? '', unit: item.unit, publisher: item.publisher ?? undefined, gradeLevel: item.gradeLevel ?? undefined, defaultPrice: Number(item.defaultPrice) })),
@@ -3258,6 +3259,193 @@ app.get('/api/public/marketplace/suppliers/:orgId', publicRateLimit, async (req,
       gradeLevel: item.gradeLevel,
       publisher: item.publisher,
     })),
+  })
+})
+
+// ---- Public marketplace search ----
+// Type-ahead across verified suppliers, live industry packs, and their products.
+// Bounded on every axis: query capped at 80 chars, at most 120 profiles and 2000
+// catalogue rows read, and a hard cap of 10 results returned. Prisma parameterises
+// every value, so the query string is never interpolated into SQL.
+
+const MARKETPLACE_SEARCH_LIMITS = { suppliers: 4, categories: 3, products: 3, total: 10, profiles: 120, items: 2000 }
+
+function marketplaceSearchQuery(raw: unknown): string {
+  return String(raw ?? '').trim().toLowerCase().slice(0, 80)
+}
+
+app.get('/api/public/marketplace/search', publicRateLimit, async (req, res) => {
+  const q = marketplaceSearchQuery(req.query?.q)
+  res.set('Cache-Control', 'public, max-age=30')
+  if (q.length < 2) return res.json({ query: q, suppliers: [], categories: [], products: [] })
+
+  // Each group is searched independently. Gating products behind a supplier match
+  // meant "banner printing" returned no products at all, because no supplier's name
+  // contains that phrase — which is exactly the query a buyer types.
+  const supplierMatch: PrismaTypes.MarketplaceProfileWhereInput = {
+    verificationStatus: 'VERIFIED',
+    role: { in: ['SUPPLIER', 'BOTH'] },
+    OR: [
+      { displayName: { contains: q, mode: 'insensitive' } },
+      { description: { contains: q, mode: 'insensitive' } },
+      { serviceCategories: { array_contains: [q] } },
+      { coverageAreas: { array_contains: [q] } },
+      { organisation: { businessType: { contains: q, mode: 'insensitive' } } },
+    ],
+  }
+
+  const [matchedProfiles, allPacks] = await Promise.all([
+    prisma.marketplaceProfile.findMany({
+      where: supplierMatch,
+      orderBy: [{ verifiedAt: 'desc' }, { displayName: 'asc' }],
+      take: MARKETPLACE_SEARCH_LIMITS.profiles,
+      select: {
+        organisationId: true,
+        displayName: true,
+        description: true,
+        serviceCategories: true,
+        coverageAreas: true,
+        logoUrl: true,
+        organisation: { select: { businessType: true, country: true, logoUrl: true } },
+      },
+    }),
+    prisma.industryPack.findMany({
+      where: { active: true },
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+      select: { slug: true, name: true, matchKeywords: true },
+    }),
+  ])
+
+  // Categories come from the same scoring matcher the setup form uses, so the
+  // search cannot disagree with the pack a workspace actually gets.
+  const categoryMatches = suggestIndustryPacks(q, allPacks, MARKETPLACE_SEARCH_LIMITS.categories)
+    .filter((entry) => entry.score >= 40)
+
+  // Products are matched directly, then their verified suppliers are folded into the
+  // supplier list so a product hit always shows who sells it.
+  const productRows = await prisma.serviceItem.findMany({
+    where: {
+      active: true,
+      organisation: {
+        marketplaceProfile: { is: { verificationStatus: 'VERIFIED', role: { in: ['SUPPLIER', 'BOTH'] } } },
+      },
+      OR: [
+        { name: { contains: q, mode: 'insensitive' } },
+        { category: { contains: q, mode: 'insensitive' } },
+        { description: { contains: q, mode: 'insensitive' } },
+        { sku: { contains: q, mode: 'insensitive' } },
+        { isbn: { contains: q, mode: 'insensitive' } },
+      ],
+    },
+    orderBy: [{ name: 'asc' }],
+    take: MARKETPLACE_SEARCH_LIMITS.items,
+    select: { id: true, organisationId: true, name: true, category: true, defaultPrice: true },
+  })
+
+  const seen = new Set(matchedProfiles.map((profile) => profile.organisationId))
+  const missingSupplierIds = [...new Set(productRows.map((row) => row.organisationId))].filter((id) => !seen.has(id))
+  const productSuppliers = missingSupplierIds.length
+    ? await prisma.marketplaceProfile.findMany({
+        where: { organisationId: { in: missingSupplierIds }, verificationStatus: 'VERIFIED' },
+        select: {
+          organisationId: true, displayName: true, description: true, serviceCategories: true, coverageAreas: true, logoUrl: true,
+          organisation: { select: { businessType: true, country: true, logoUrl: true } },
+        },
+      })
+    : []
+
+  const profiles = [...matchedProfiles, ...productSuppliers]
+  const supplierNameById = new Map(profiles.map((profile) => [profile.organisationId, profile.displayName]))
+  const mapSupplier = (profile: (typeof profiles)[number]) => ({
+    orgId: profile.organisationId,
+    displayName: profile.displayName,
+    description: profile.description,
+    categories: marketplaceStringArray(profile.serviceCategories),
+    businessType: profile.organisation.businessType,
+    country: profile.organisation.country,
+    logoUrl: profile.logoUrl ?? profile.organisation.logoUrl,
+  })
+
+  const categories = categoryMatches.map((entry) => ({ slug: entry.pack.slug, name: entry.pack.name }))
+
+  const products = productRows.slice(0, MARKETPLACE_SEARCH_LIMITS.products).map((item) => ({
+    id: item.id,
+    supplierOrgId: item.organisationId,
+    supplierName: supplierNameById.get(item.organisationId) ?? 'Verified supplier',
+    name: item.name,
+    category: item.category,
+    defaultPrice: item.defaultPrice === null ? null : Number(item.defaultPrice),
+  }))
+
+  // Everything is capped at 10 in total. Spare slots after categories and products
+  // go to further suppliers rather than being left empty.
+  const suppliers = profiles.slice(0, MARKETPLACE_SEARCH_LIMITS.suppliers).map(mapSupplier)
+  const remaining = Math.max(MARKETPLACE_SEARCH_LIMITS.total - suppliers.length - categories.length - products.length, 0)
+  const extraSuppliers = remaining > 0
+    ? profiles.slice(MARKETPLACE_SEARCH_LIMITS.suppliers, MARKETPLACE_SEARCH_LIMITS.suppliers + remaining).map(mapSupplier)
+    : []
+
+  res.json({ query: q, suppliers: [...suppliers, ...extraSuppliers].slice(0, MARKETPLACE_SEARCH_LIMITS.total), categories, products })
+})
+
+// Full results page search: same matching as the type-ahead, but grouped and paginated.
+app.get('/api/public/marketplace/search-results', publicRateLimit, async (req, res) => {
+  const q = marketplaceSearchQuery(req.query?.q)
+  const group = String(req.query?.group ?? 'suppliers')
+  const page = Math.max(Number(req.query?.page ?? 1), 1)
+  const limit = Math.min(Math.max(Number(req.query?.limit ?? 20), 1), 50)
+  if (q.length < 2) return res.json({ query: q, group, results: [], total: 0, page, pages: 0 })
+
+  if (group === 'categories') {
+    const packs = await prisma.industryPack.findMany({ where: { active: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], select: { slug: true, name: true, matchKeywords: true } })
+    const matches = suggestIndustryPacks(q, packs, limit)
+    return res.json({ query: q, group, results: matches.map((entry) => ({ slug: entry.pack.slug, name: entry.pack.name, score: entry.score })), total: matches.length, page: 1, pages: 1 })
+  }
+
+  const where: PrismaTypes.MarketplaceProfileWhereInput = {
+    verificationStatus: 'VERIFIED',
+    role: { in: ['SUPPLIER', 'BOTH'] },
+    OR: [
+      { displayName: { contains: q, mode: 'insensitive' } },
+      { description: { contains: q, mode: 'insensitive' } },
+      { serviceCategories: { array_contains: [q] } },
+      { coverageAreas: { array_contains: [q] } },
+      { organisation: { businessType: { contains: q, mode: 'insensitive' } } },
+    ],
+  }
+  const [profiles, total] = await Promise.all([
+    prisma.marketplaceProfile.findMany({
+      where,
+      orderBy: [{ verifiedAt: 'desc' }, { displayName: 'asc' }],
+      skip: (page - 1) * limit,
+      take: limit,
+      select: {
+        organisationId: true,
+        displayName: true,
+        description: true,
+        serviceCategories: true,
+        coverageAreas: true,
+        logoUrl: true,
+        organisation: { select: { businessType: true, country: true, logoUrl: true } },
+      },
+    }),
+    prisma.marketplaceProfile.count({ where }),
+  ])
+  res.json({
+    query: q,
+    group,
+    results: profiles.map((profile) => ({
+      orgId: profile.organisationId,
+      displayName: profile.displayName,
+      description: profile.description,
+      categories: marketplaceStringArray(profile.serviceCategories),
+      country: profile.organisation.country,
+      businessType: profile.organisation.businessType,
+      logoUrl: profile.logoUrl ?? profile.organisation.logoUrl,
+    })),
+    total,
+    page,
+    pages: Math.ceil(total / limit),
   })
 })
 
