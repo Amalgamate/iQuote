@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import './Marketplace.css'
 import MarketplaceTopNav from './MarketplaceTopNav'
+import PublicFooter from './PublicFooter'
 import { publicApiUrl } from './api'
 
 /**
@@ -180,6 +181,8 @@ export default function MarketplaceSearchResults() {
           </>
         )}
       </main>
+
+      <PublicFooter market />
     </div>
   )
 }

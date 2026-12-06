@@ -1429,31 +1429,6 @@
   box-shadow: 0 4px 18px rgba(255, 255, 255, 0.2);
 }
 
-/* ─── Footer ────────────────────────────────────────────────────── */
-.site-footer {
-  min-height: 88px;
-  padding: 24px clamp(24px, 6.2vw, 104px);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  background: #143d2c;
-  color: #dce9df;
-  border-top: 1px solid #20513a;
-  font-family: var(--font-ui);
-  font-size: 11px;
-}
-
-.site-footer .site-brand {
-  color: #ffffff;
-  font-size: 18px;
-}
-
-.site-footer .site-brand-mark {
-  background: var(--blue-primary);
-  color: #ffffff;
-}
-.site-footer .site-brand-dot { color: #c6ecce; }
-
 /* ─── Onboarding & Login ────────────────────────────────────────── */
 .onboarding-page {
   min-height: 100vh;
@@ -2100,8 +2075,6 @@
   .plan-tiles { grid-template-columns: 1fr; }
   .site-final-cta { padding: 42px 20px; gap: 20px; align-items: flex-start; flex-direction: column; }
   .site-final-cta h2 { font-size: 28px; }
-  .site-footer { padding: 20px; gap: 14px; flex-wrap: wrap; }
-  .site-footer > span:nth-child(2) { display: none; }
   .onboarding-header { height: 64px; padding: 0 20px; }
   .onboarding-layout { display: flex; flex-direction: column; min-height: calc(100vh - 64px); }
   .onboarding-form-side { order: 1; min-height: auto; flex: 1; align-items: flex-start; padding: 30px 20px 40px; }

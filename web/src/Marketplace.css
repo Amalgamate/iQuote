@@ -1117,69 +1117,6 @@
   word-break: break-all;
 }
 
-/* ─── Footer ────────────────────────────────────────────────────── */
-.mp-footer {
-  background: #143d2c;
-  color: #dce9df;
-  border-top: 1px solid #20513a;
-  padding: 40px clamp(20px, 5vw, 80px);
-}
-
-.mp-footer-inner {
-  max-width: 1200px;
-  margin-inline: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-}
-
-@media (min-width: 640px) {
-  .mp-footer-inner {
-    flex-direction: row;
-    align-items: flex-start;
-    justify-content: space-between;
-  }
-}
-
-.mp-footer-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: #fff;
-  text-decoration: none;
-  font-family: var(--font-display);
-  font-size: 17px;
-  font-weight: 800;
-  letter-spacing: -0.04em;
-}
-
-.mp-footer-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px 24px;
-  align-items: center;
-}
-
-.mp-footer-links a {
-  color: #aac6b0;
-  text-decoration: none;
-  font-family: var(--font-ui);
-  font-size: 12px;
-  font-weight: 500;
-  transition: color 0.15s ease;
-}
-
-.mp-footer-links a:hover {
-  color: #fff;
-}
-
-.mp-footer-copy {
-  font-family: var(--font-ui);
-  font-size: 11px;
-  color: #7a9e82;
-  margin-top: 4px;
-}
-
 /* ─── Utility / Loading / Empty States ─────────────────────────── */
 .mp-loading {
   text-align: center;
@@ -2341,59 +2278,6 @@
 
 .mh-cta-btn-outline:hover {
   background: #f0f9f4;
-}
-
-/* ─── Section H: Footer ─────────────────────────────────────────── */
-.mh-footer {
-  background: #0f172a;
-  padding: 32px 24px;
-}
-
-.mh-footer-inner {
-  max-width: 1100px;
-  margin: 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 16px;
-}
-
-.mh-footer-brand {
-  font-family: var(--mh-font);
-  font-size: 1rem;
-  font-weight: 700;
-  color: #fff;
-  text-decoration: none;
-}
-
-.mh-footer-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 20px;
-  align-items: center;
-}
-
-.mh-footer-links a {
-  font-family: var(--mh-font);
-  font-size: 0.82rem;
-  color: #9ca3af;
-  text-decoration: none;
-  transition: color 0.15s ease;
-}
-
-.mh-footer-links a:hover {
-  color: #fff;
-}
-
-.mh-footer-copy {
-  font-family: var(--mh-font);
-  font-size: 0.78rem;
-  color: #6b7280;
-  width: 100%;
-  padding-top: 4px;
-  border-top: 1px solid #1e293b;
-  margin-top: 4px;
 }
 
 /* ─── Floating assistant FAB ────────────────────────────────────── */

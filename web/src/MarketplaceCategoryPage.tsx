@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import './Marketplace.css'
 import MarketplaceTopNav from './MarketplaceTopNav'
+import PublicFooter from './PublicFooter'
 
 interface SupplierCard {
   orgId: string
@@ -160,23 +161,7 @@ export default function MarketplaceCategoryPage() {
         )}
       </section>
 
-      {/* Footer */}
-      <footer className="mp-footer">
-        <div className="mp-footer-inner">
-          <div>
-            <a href="/" className="mp-footer-brand">
-              <span style={{ width: 28, height: 28, background: 'var(--blue-primary)', borderRadius: 7, display: 'grid', placeItems: 'center', color: '#fff', fontSize: 10, fontWeight: 800 }}>iQ</span>
-              iQuote Market
-            </a>
-            <p className="mp-footer-copy" style={{ marginTop: 8 }}>Connecting buyers and suppliers across East Africa.</p>
-          </div>
-          <div className="mp-footer-links">
-            <a href="/business">For businesses</a>
-            <a href="/marketplace">Browse suppliers</a>
-            <a href="/marketplace#categories">Categories</a>
-          </div>
-        </div>
-      </footer>
+      <PublicFooter market />
     </div>
   )
 }

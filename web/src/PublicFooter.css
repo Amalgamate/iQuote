@@ -1,0 +1,184 @@
+/* ═══════════════════════════════════════════════════════════════════════
+   PublicFooter — the one public footer.
+
+   Companion to PublicNav. Same green, same type, same padding scale, so
+   the bottom of every public page matches the top of every public page.
+
+   The four footers this replaces used three different backgrounds
+   (#143d2c, #0f172a and the marketing dark), three type scales and three
+   different link sets. Everything here comes from the `--pn-*` tokens in
+   PublicNav.css so a brand change only has to happen once.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+.pf-footer {
+  background: var(--pn-green-dark);
+  color: #dce9df;
+  font-family: var(--pn-font);
+  /* The footer must sit at the bottom of a short page, not float mid-screen. */
+  margin-top: auto;
+}
+
+.pf-inner {
+  display: flex;
+  gap: clamp(32px, 6vw, 88px);
+  align-items: flex-start;
+  justify-content: space-between;
+  max-width: 1200px;
+  margin-inline: auto;
+  padding: clamp(40px, 6vw, 64px) clamp(16px, 4vw, 56px) clamp(32px, 4vw, 44px);
+}
+
+/* ─── Brand column ───────────────────────────────────────────────── */
+
+.pf-brand-col {
+  flex: 0 1 300px;
+  min-width: 0;
+}
+
+.pf-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.pf-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  /* Identical to `.pn-brand-mark`, but on the dark ground it needs the
+     brighter green to stay legible. */
+  background: #2f8c63;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+}
+
+.pf-brand-word {
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+
+.pf-brand-q { color: #a7e0c2; font-weight: 900; }
+
+.pf-brand-mode {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 10%);
+  border: 1px solid rgb(255 255 255 / 18%);
+  color: #cdeeda;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.pf-tagline {
+  margin: 14px 0 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: #9dbaa7;
+  max-width: 34ch;
+}
+
+/* ─── Link columns ───────────────────────────────────────────────── */
+
+.pf-cols {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(120px, 1fr));
+  gap: clamp(24px, 4vw, 56px);
+  flex: 0 1 auto;
+}
+
+.pf-col-title {
+  margin: 0 0 12px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: #7fa88d;
+}
+
+.pf-col ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 9px;
+}
+
+.pf-col a {
+  font-size: 13px;
+  color: #d3e3d8;
+  text-decoration: none;
+  transition: color 120ms ease;
+}
+
+.pf-col a:hover { color: #ffffff; }
+
+/* ─── Legal rule ─────────────────────────────────────────────────── */
+
+.pf-rule {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  max-width: 1200px;
+  margin-inline: auto;
+  padding: 18px clamp(16px, 4vw, 56px);
+  border-top: 1px solid rgb(255 255 255 / 10%);
+  font-size: 11.5px;
+  color: #7fa88d;
+}
+
+.pf-legal {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.pf-legal a {
+  color: #9dbaa7;
+  text-decoration: none;
+  transition: color 120ms ease;
+}
+
+.pf-legal a:hover { color: #ffffff; }
+
+.pf-sep { color: #4d6b58; }
+
+.pf-made { color: #6d8f79; }
+
+/* ─── Responsive ─────────────────────────────────────────────────── */
+
+@media (max-width: 900px) {
+  .pf-inner {
+    flex-direction: column;
+    gap: 34px;
+  }
+
+  .pf-brand-col { flex: 0 1 auto; }
+  .pf-cols { width: 100%; }
+}
+
+@media (max-width: 640px) {
+  .pf-cols {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 26px 20px;
+  }
+
+  .pf-rule { font-size: 11px; }
+  .pf-made { display: none; }
+}
+
+@media (max-width: 380px) {
+  .pf-cols { grid-template-columns: minmax(0, 1fr); }
+}

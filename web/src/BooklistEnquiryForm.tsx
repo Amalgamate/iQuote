@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, type FormEvent, type DragEvent } from 'react'
 import './Marketplace.css'
 import MarketplaceTopNav from './MarketplaceTopNav'
+import PublicFooter from './PublicFooter'
 
 interface EnquiryPayload {
   parentName: string
@@ -210,6 +211,7 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
             </a>
           </div>
         </div>
+        <PublicFooter market />
       </div>
     )
   }
@@ -398,6 +400,8 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
 
         {error && <div className="form-error">{error}</div>}
       </form>
+
+      <PublicFooter market />
     </div>
   )
 }

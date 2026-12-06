@@ -8,10 +8,6 @@
 .marketing-pages .site-cta { background: var(--page-green); border-color: var(--page-green); }
 .marketing-pages .site-cta:hover { background: #105239; border-color: #105239; }
 .marketing-pages .marketing-pages-header { position: sticky; }
-.marketing-pages .marketing-pages-footer { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding-inline: clamp(20px, 6vw, 90px); }
-.marketing-pages-footer nav { display: flex; gap: 19px; }
-.marketing-pages-footer a:not(.site-brand) { color: #d3e3d8; font-size: 12px; text-decoration: none; }
-.marketing-pages-footer small { color: #a7c0b0; }
 .content-width { width: min(1140px, calc(100% - 48px)); margin-inline: auto; }
 .marketing-page-hero { display: grid; grid-template-columns: minmax(0,1fr) minmax(300px,.78fr); gap: clamp(32px, 7vw, 92px); align-items: center; padding: clamp(58px, 8vw, 110px) max(24px, calc((100vw - 1140px)/2)); background: #f1f6f1; }
 .marketing-page-hero-copy { max-width: 650px; }

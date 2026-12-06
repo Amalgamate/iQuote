@@ -1,6 +1,7 @@
 import { useEffect, type CSSProperties, type ReactNode } from 'react'
 import './MarketingPages.css'
 import PublicNav from './PublicNav'
+import PublicFooter from './PublicFooter'
 import { useScopeCatalogue, type Industry, type ScopeCatalogueState } from './useScopeCatalogue'
 
 // The industry list is live (GET /api/public/scopes), not hardcoded here.
@@ -27,10 +28,6 @@ const valueCards = [
   { number: '03', title: 'Keep the next step visible', text: 'Track responses and move accepted work into invoices, jobs, or payment follow-up in your workspace.' },
 ]
 
-function Brand() {
-  return <a href="/about" className="site-brand" aria-label="iQuote home"><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></a>
-}
-
 function SiteHeader() {
   // The one public navigation bar, shared with the marketplace. Keeping the
   // same bar on every public page is what makes the two halves of the site
@@ -39,7 +36,10 @@ function SiteHeader() {
 }
 
 function SiteFooter() {
-  return <footer className="site-footer marketing-pages-footer"><Brand /><span>Quoting for the work your business does.</span><nav aria-label="Footer navigation"><a href="/industries">Industries</a><a href="/features">Features</a><a href="/marketplace">Marketplace</a></nav><small>© iQuote</small></footer>
+  // The one public footer, shared with the marketplace. Same rules as the
+  // navigation bar: keeping it identical everywhere is what makes the site
+  // read as one product.
+  return <PublicFooter />
 }
 
 function PageFrame({ children, title, description }: { children: ReactNode; title: string; description: string }) {

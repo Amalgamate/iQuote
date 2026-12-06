@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import './Marketplace.css'
 import { Icon } from './ScopeRequestForm'
 import MarketplaceTopNav from './MarketplaceTopNav'
+import PublicFooter from './PublicFooter'
 import MarketplaceLanes from './MarketplaceLanes'
 import { publicApiUrl } from './api'
 
@@ -373,17 +374,7 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
       </section>
 
       {/* ══ FOOTER ═══════════════════════════════════════════════════ */}
-      <footer className="mh-footer">
-        <div className="mh-footer-inner">
-          <a href="/" className="mh-footer-brand">iQuote Market</a>
-          <nav className="mh-footer-links">
-            <a href="/marketplace">How it works</a>
-            <a href="/business">For suppliers</a>
-            <a href="/business?screen=login">Sign in</a>
-          </nav>
-          <p className="mh-footer-copy">© {new Date().getFullYear()} iQuote Market</p>
-        </div>
-      </footer>
+      <PublicFooter market />
 
       {/* ══ FLOATING ASSISTANT ═══════════════════════════════════════ */}
       <button type="button" className="mh-assistant-fab" onClick={() => setAssistantOpen(o => !o)} aria-label="Ask iQuote assistant">

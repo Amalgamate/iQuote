@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import './Marketplace.css'
 import MarketplaceTopNav from './MarketplaceTopNav'
+import PublicFooter from './PublicFooter'
 
 /**
  * China sourcing lane at `/marketplace/china`.
@@ -93,6 +94,8 @@ export default function MarketplaceChina() {
           )}
         </div>
       </main>
+
+      <PublicFooter market />
     </div>
   )
 }

@@ -5,6 +5,7 @@ import ChatbotWidget from './ChatbotWidget'
 import MarketplaceTopNav from './MarketplaceTopNav'
 import { FeaturedIndustryLinks } from './MarketingPages'
 import PublicNav from './PublicNav'
+import PublicFooter from './PublicFooter'
 import heroMockup from './assets/hero-mockup.jpg'
 import featConsidered from './assets/feat-considered.jpg'
 import featLink from './assets/feat-link.jpg'
@@ -186,7 +187,7 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
   }, [resendWait])
 
   useEffect(() => {
-    const selector = '.site-page .site-hero, .site-page .site-intro, .site-page .site-testimonials, .site-page .site-features, .site-page .site-market, .site-page .site-steps, .site-page .site-plans, .site-page .site-final-cta, .site-page .site-footer, .site-page .market-page-hero, .site-page .market-opportunity-board'
+    const selector = '.site-page .site-hero, .site-page .site-intro, .site-page .site-testimonials, .site-page .site-features, .site-page .site-market, .site-page .site-steps, .site-page .site-plans, .site-page .site-final-cta, .site-page .market-page-hero, .site-page .market-opportunity-board'
     const reset = () => document.querySelectorAll<HTMLElement>(selector).forEach((section) => {
       section.style.removeProperty('--pointer-x')
       section.style.removeProperty('--pointer-y')
@@ -675,7 +676,7 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
         <section className="site-plans" id="plans"><div><p className="site-kicker">A PLAN FOR YOUR NEXT CHAPTER</p><h2>Start simple.<br /><em>Grow when ready.</em></h2><p className="plan-note">Every new workspace starts with a 14-day free trial that includes Growth features, no card needed. The trial covers up to {trialLimits.quotes} quotes and {trialLimits.invoices} invoices. After the trial, pick a plan and pay monthly by M-Pesa.</p></div><div className="plan-tiles">{planCards.map((item, index) => <article key={item.id} className={index === 1 ? 'plan-tile plan-featured' : 'plan-tile'}><div className="plan-tile-top"><span>{item.name}</span>{index === 1 && <small>GOOD PLACE TO START</small>}</div><p>{item.detail}</p>{planDisplay(item.id).amount !== null && <p className="plan-price" style={{ margin: '6px 0 14px', fontSize: '1.05rem' }}><b>{formatPlanPrice(planDisplay(item.id).amount)}</b> / month</p>}<ul>{planFeatures(item.id, planDisplay(item.id).quotes, planDisplay(item.id).users).map(feature => <li key={feature}><span>✓</span>{feature}</li>)}</ul><button className={index === 1 ? 'site-cta' : 'site-plan-link'} onClick={startSignup}>Explore this plan <span>↗</span></button></article>)}</div></section>
         <section className="site-final-cta"><div><p className="site-kicker">A CALMER QUOTING DESK STARTS HERE</p><h2>Make your next quote<br />your best one yet.</h2></div><button className="site-cta site-cta-light" onClick={startSignup}>Set up iQuote <span>↗</span></button></section>
       </main>
-      <footer className="site-footer"><a href="#top" className="site-brand"><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></a><span>Thoughtful quoting for growing businesses.</span><span>© iQuote</span></footer>
+      <PublicFooter />
       <ChatbotWidget onStartTrial={startSignup} />
     </div>
   }
@@ -777,7 +778,7 @@ function MarketLanding() {
       </section>
       <section className="market-customer-steps" id="customer-steps"><div><p className="site-kicker">FOR CUSTOMERS</p><h2>From a request to a confident choice.</h2></div><div className="market-customer-flow"><div><span>01</span><b>Post the essentials</b><small>Scope, location, budget guide, and deadline.</small></div><div><span>02</span><b>Compare proposals</b><small>Invited businesses respond privately.</small></div><div><span>03</span><b>Choose who to work with</b><small>Continue into a quote and delivery workflow.</small></div></div></section>
     </main>
-    <footer className="site-footer"><a href="/about" className="site-brand"><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></a><span>iQuote Market</span><a href="/marketplace">Return to iQuote Market</a></footer>
+    <PublicFooter market />
   </div>
 }
 

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useMemo, type FormEvent, type DragEvent } from 'react'
 import './Marketplace.css'
 import MarketplaceTopNav from './MarketplaceTopNav'
+import PublicFooter from './PublicFooter'
 
 // One public request form for every industry scope.
 //
@@ -251,12 +252,14 @@ export default function ScopeRequestForm({ requestSlug }: { requestSlug: string 
   if (configError) {
     return (
       <div className="enquiry-page">
+        <MarketplaceTopNav />
         <div className="enquiry-confirmation">
           <span className="confirm-icon">📋</span>
           <h2>Request form unavailable</h2>
           <p>{configError}</p>
           <a className="mp-btn mp-btn-outline" href="/marketplace">Back to the marketplace</a>
         </div>
+        <PublicFooter market />
       </div>
     )
   }
@@ -287,6 +290,7 @@ export default function ScopeRequestForm({ requestSlug }: { requestSlug: string 
             <a className="mp-btn mp-btn-outline" href="/marketplace">Back to Marketplace</a>
           </div>
         </div>
+        <PublicFooter market />
       </div>
     )
   }
@@ -451,6 +455,8 @@ export default function ScopeRequestForm({ requestSlug }: { requestSlug: string 
 
         {error && <div className="form-error">{error}</div>}
       </form>
+
+      <PublicFooter market />
     </div>
   )
 }
