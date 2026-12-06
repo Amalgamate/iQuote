@@ -92,6 +92,98 @@ describe('extractLineItemsDeterministically', () => {
     const text = Array.from({ length: 200 }, (_, i) => `Item number ${i}`).join('\n')
     expect(extractLineItemsDeterministically(text, 10)).toHaveLength(10)
   })
+
+  /**
+   * Regression: "I need 50 office chairs and 20 desktop computers".
+   *
+   * This is the most natural way a buyer types a request, and it used to return
+   * zero items — the old NOISE_PATTERNS dropped any line starting "I need",
+   * which threw away the items along with the politeness. Production answered
+   * the buyer with "No usable items were found". The request phrase is now
+   * stripped from the front instead of the line being discarded.
+   */
+  it('reads items out of an "I need ..." sentence', () => {
+    expect(extractLineItemsDeterministically('I need 50 office chairs and 20 desktop computers for our new office')).toEqual([
+      { description: 'office chairs', quantity: '50', unit: 'unit', specification: '' },
+      { description: 'desktop computers', quantity: '20', unit: 'unit', specification: '' },
+    ])
+  })
+
+  it('splits one sentence into an item wherever a new quantity starts', () => {
+    expect(extractLineItemsDeterministically('We need 100 bags of cement, 50 rolls of paint and 20 hammers')).toEqual([
+      { description: 'cement', quantity: '100', unit: 'unit', specification: '' },
+      { description: 'paint', quantity: '50', unit: 'unit', specification: '' },
+      { description: 'hammers', quantity: '20', unit: 'unit', specification: '' },
+    ])
+  })
+
+  it('keeps "and" inside a name when neither side carries a quantity', () => {
+    // The split is conditional on a following number, so a compound name stays whole.
+    expect(extractLineItemsDeterministically('tables and chairs').map((item) => item.description))
+      .toEqual(['tables and chairs'])
+  })
+
+  it('reads a quantity that follows "of"', () => {
+    expect(extractLineItemsDeterministically('100 bags of cement')[0])
+      .toMatchObject({ description: 'cement', quantity: '100' })
+  })
+
+  it('strips an infinitive request phrase', () => {
+    // "would like to order" must go as a whole, or "to order" survives in front
+    // of the first item name.
+    expect(extractLineItemsDeterministically('We would like to order 12 laptops and 12 monitors')).toEqual([
+      { description: 'laptops', quantity: '12', unit: 'unit', specification: '' },
+      { description: 'monitors', quantity: '12', unit: 'unit', specification: '' },
+    ])
+  })
+
+  it('strips a quote verb without swallowing the items', () => {
+    expect(extractLineItemsDeterministically('Please quote for tables and chairs').map((item) => item.description))
+      .toEqual(['tables and chairs'])
+    expect(extractLineItemsDeterministically('Please quote for 15 tables')[0])
+      .toMatchObject({ description: 'tables', quantity: '15' })
+    expect(extractLineItemsDeterministically('I need a quotation for 25 chairs')[0])
+      .toMatchObject({ description: 'chairs', quantity: '25' })
+  })
+
+  it('strips a document header that carries items on the same line', () => {
+    expect(extractLineItemsDeterministically('Request for quotation: 200 exercise books')[0])
+      .toMatchObject({ description: 'exercise books', quantity: '200' })
+  })
+
+  it('drops a list introduction that names no item', () => {
+    // "I need the following for our new office:" used to leave "following"
+    // behind, because the request-phrase strip only removes "I need the".
+    expect(extractLineItemsDeterministically('I need the following for our new office:')).toEqual([])
+    expect(extractLineItemsDeterministically('The following items for our school:')).toEqual([])
+    expect(extractLineItemsDeterministically('Kindly supply 30 desks')).toEqual([])
+  })
+
+  it('does not treat a numbered line as framing', () => {
+    // The list-intro guard must not eat real items: "Item number 3" has a digit.
+    expect(extractLineItemsDeterministically('Item number 3').map((item) => item.description))
+      .toEqual(['Item number 3'])
+  })
+
+  it('strips a trailing purpose clause from an item', () => {
+    expect(extractLineItemsDeterministically('We need 20 hammers for the workshop')[0])
+      .toMatchObject({ description: 'hammers', quantity: '20' })
+  })
+
+  it('keeps a trailing clause that carries a specification', () => {
+    // "Lunch for 150 delegates on 12 March" is one item, and the headcount
+    // and the date are exactly what the buyer needs quoted. Stripping the
+    // clause because it ends in "for"/"on" would leave "Lunch" — no headcount,
+    // no date, nothing for a caterer to price.
+    expect(extractLineItemsDeterministically('Lunch for 150 delegates on 12 March')[0])
+      .toMatchObject({ description: 'Lunch for 150 delegates on 12 March', quantity: '' })
+  })
+
+  it('needs a separator after a greeting', () => {
+    // Without one, "hello there" becomes the item "there".
+    expect(extractLineItemsDeterministically('hello there')).toEqual([])
+    expect(extractLineItemsDeterministically('Hi, 50 chairs')[0]).toMatchObject({ description: 'chairs', quantity: '50' })
+  })
 })
 
 describe('splitBuyerLines', () => {
