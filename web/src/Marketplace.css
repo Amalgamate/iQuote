@@ -3576,7 +3576,7 @@
 
 /* ─── Results page ───────────────────────────────────────────────── */
 .msr-main {
-  max-width: 940px;
+  max-width: 1120px;
   margin: 0 auto;
   padding: clamp(32px, 5vw, 56px) clamp(16px, 4vw, 40px) 80px;
   font-family: var(--mh-font);
@@ -3591,6 +3591,112 @@
 }
 
 .msr-sub { margin: 6px 0 0; font-size: 13px; color: var(--mh-text-muted); }
+
+/* ─── Directory sidebar layout ───────────────────────────────────── */
+.msr-layout {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: 40px;
+  align-items: start;
+}
+
+.msr-sidebar {
+  position: sticky;
+  top: 80px;
+  padding: 18px;
+  background: #ffffff;
+  border: 1px solid var(--mh-border);
+  border-radius: var(--mh-radius-panel);
+}
+
+.msr-sidebar-title {
+  margin: 0 0 12px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--mh-text-dark);
+}
+
+.msr-category-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.msr-category {
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--mh-text-body);
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 130ms ease, color 130ms ease;
+}
+
+.msr-category:hover {
+  background: var(--mh-green-bg);
+  color: var(--mh-green);
+}
+
+.msr-category.is-active {
+  background: var(--mh-green-bg);
+  color: var(--mh-green);
+  font-weight: 650;
+}
+
+.msr-content { min-width: 0; }
+
+@media (max-width: 760px) {
+  .msr-layout {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .msr-sidebar {
+    position: static;
+    padding: 0 0 14px;
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--mh-border);
+    border-radius: 0;
+    margin-bottom: 22px;
+  }
+
+  .msr-sidebar-title { display: none; }
+
+  .msr-category-list {
+    flex-direction: row;
+    gap: 8px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .msr-category {
+    flex-shrink: 0;
+    width: auto;
+    padding: 7px 13px;
+    border: 1px solid var(--mh-border);
+    border-radius: 100px;
+    background: #ffffff;
+    font-size: 12.5px;
+  }
+
+  .msr-category.is-active {
+    background: var(--mh-green);
+    border-color: var(--mh-green);
+    color: #ffffff;
+  }
+}
 
 .msr-tabs {
   display: flex;

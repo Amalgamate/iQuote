@@ -70,60 +70,77 @@ export default function MarketplaceSuppliers() {
     <div className="mh-root">
       <MarketplaceTopNav />
       <main className="msr-main">
-        <div className="msr-head">
-          <h1 className="msr-title">Verified service providers</h1>
-          <p className="msr-sub">
-            {loading ? 'Loading…' : `${total} verified supplier${total === 1 ? '' : 's'} on iQuote Market`}
-          </p>
-        </div>
+        <div className="msr-layout">
+          <aside className="msr-sidebar" aria-label="Categories">
+            <h2 className="msr-sidebar-title">Categories</h2>
+            <div className="msr-category-list" role="tablist" aria-label="Filter by category">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={category === ''}
+                className={`msr-category${category === '' ? ' is-active' : ''}`}
+                onClick={() => { setCategory(''); setPage(1) }}
+              >
+                All
+              </button>
+              {types.map((type) => (
+                <button
+                  key={type.slug}
+                  type="button"
+                  role="tab"
+                  aria-selected={category === type.name}
+                  className={`msr-category${category === type.name ? ' is-active' : ''}`}
+                  onClick={() => { setCategory(type.name); setPage(1) }}
+                >
+                  {type.name}
+                </button>
+              ))}
+            </div>
+          </aside>
 
-        <div className="msr-chip-list msr-filter">
-          <button type="button" className={`msr-chip${category === '' ? ' is-active' : ''}`} onClick={() => { setCategory(''); setPage(1) }}>All</button>
-          {types.map((type) => (
-            <button
-              key={type.slug}
-              type="button"
-              className={`msr-chip${category === type.name ? ' is-active' : ''}`}
-              onClick={() => { setCategory(type.name); setPage(1) }}
-            >
-              {type.name}
-            </button>
-          ))}
-        </div>
+          <section className="msr-content" aria-label="Suppliers">
+            <div className="msr-head">
+              <h1 className="msr-title">Verified service providers</h1>
+              <p className="msr-sub">
+                {loading ? 'Loading…' : `${total} verified supplier${total === 1 ? '' : 's'} on iQuote Market`}
+              </p>
+            </div>
 
-        {error && <p className="msr-state msr-state--error" role="alert">{error}</p>}
-        {loading && <p className="msr-state">Loading suppliers…</p>}
+            {error && <p className="msr-state msr-state--error" role="alert">{error}</p>}
+            {loading && <p className="msr-state">Loading suppliers…</p>}
 
-        {!loading && !error && (suppliers.length === 0 ? (
-          <div className="msr-empty">
-            <p>{category ? `No verified suppliers in ${category} yet.` : 'No verified suppliers have joined yet.'}</p>
-            <a href="/marketplace/source?mode=conversation" className="msr-empty-link">Describe what you need and we will find matches →</a>
-          </div>
-        ) : (
-          <div className="msr-supplier-grid">
-            {suppliers.map((supplier) => (
-              <a key={supplier.orgId} className="msr-supplier" href={`/suppliers/${supplier.orgId}`}>
-                <span className="msr-supplier-logo">
-                  {supplier.logoUrl ? <img src={supplier.logoUrl} alt="" /> : supplier.displayName.charAt(0)}
-                </span>
-                <span className="msr-supplier-body">
-                  <span className="msr-supplier-name">{supplier.displayName}</span>
-                  <span className="msr-supplier-type">{supplier.serviceCategories[0] ?? supplier.businessType ?? 'Verified supplier'}</span>
-                  {supplier.country && <span className="msr-supplier-meta">{supplier.country}</span>}
-                  {supplier.description && <span className="msr-supplier-desc">{supplier.description}</span>}
-                </span>
-              </a>
+            {!loading && !error && (suppliers.length === 0 ? (
+              <div className="msr-empty">
+                <p>{category ? `No verified suppliers in ${category} yet.` : 'No verified suppliers have joined yet.'}</p>
+                <a href="/marketplace/source?mode=conversation" className="msr-empty-link">Describe what you need and we will find matches →</a>
+              </div>
+            ) : (
+              <div className="msr-supplier-grid">
+                {suppliers.map((supplier) => (
+                  <a key={supplier.orgId} className="msr-supplier" href={`/suppliers/${supplier.orgId}`}>
+                    <span className="msr-supplier-logo">
+                      {supplier.logoUrl ? <img src={supplier.logoUrl} alt="" /> : supplier.displayName.charAt(0)}
+                    </span>
+                    <span className="msr-supplier-body">
+                      <span className="msr-supplier-name">{supplier.displayName}</span>
+                      <span className="msr-supplier-type">{supplier.serviceCategories[0] ?? supplier.businessType ?? 'Verified supplier'}</span>
+                      {supplier.country && <span className="msr-supplier-meta">{supplier.country}</span>}
+                      {supplier.description && <span className="msr-supplier-desc">{supplier.description}</span>}
+                    </span>
+                  </a>
+                ))}
+              </div>
             ))}
-          </div>
-        ))}
 
-        {pages > 1 && (
-          <div className="msr-pager">
-            <button type="button" disabled={page <= 1} onClick={() => setPage((current) => Math.max(current - 1, 1))}>← Previous</button>
-            <span>Page {page} of {pages}</span>
-            <button type="button" disabled={page >= pages} onClick={() => setPage((current) => Math.min(current + 1, pages))}>Next →</button>
-          </div>
-        )}
+            {pages > 1 && (
+              <div className="msr-pager">
+                <button type="button" disabled={page <= 1} onClick={() => setPage((current) => Math.max(current - 1, 1))}>← Previous</button>
+                <span>Page {page} of {pages}</span>
+                <button type="button" disabled={page >= pages} onClick={() => setPage((current) => Math.min(current + 1, pages))}>Next →</button>
+              </div>
+            )}
+          </section>
+        </div>
       </main>
     </div>
   )
