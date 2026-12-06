@@ -11,7 +11,27 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <!--
+      One font request for every family the app uses.
+
+      This used to be two separate Google Fonts stylesheets — Inter on its own
+      and everything else on another — which meant two blocking round trips of
+      ~740 ms each to a host outside Africa. They are merged into a single
+      request here, and it is loaded non-blocking: `media="print"` makes the
+      browser fetch it at low priority, and the inline handler flips it to
+      `all` once it arrives. Text renders immediately in the local fallback
+      stack and swaps when the webfont lands, which is far cheaper than
+      holding the whole page on a third-party CSS request.
+    -->
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&family=Montserrat:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,600&family=Poppins:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,400;1,600&family=Raleway:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap"
+      media="print"
+      onload="this.media='all'"
+    />
+    <noscript>
+      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&family=Montserrat:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,600&family=Poppins:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,400;1,600&family=Raleway:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" />
+    </noscript>
     <meta name="description" content="iQuote is a quoting, invoicing and marketplace platform for African SMEs. Create professional quotes, collect M-Pesa payments, and find work through the iQuote marketplace. Supports 26+ African markets including Kenya, Uganda, Tanzania and South Africa." />
     <meta property="og:title" content="iQuote — Quote, invoice and find work across Africa" />
     <meta property="og:description" content="Create professional quotes, collect M-Pesa payments, and connect with buyers and suppliers through the iQuote marketplace. Built for African businesses." />
@@ -28,13 +48,10 @@
     <meta name="apple-mobile-web-app-title" content="iQuote" />
     <meta name="iquote-build" content="__BUILD_ID__" />
     <title>iQuote — Quote, Invoice &amp; Marketplace for African Businesses</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&family=Montserrat:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,600&family=Poppins:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,400;1,600&family=Raleway:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
     <!--
       First-paint loader.
 
-      This markup and its styles are inline on purpose: the bundle is ~2 MB,
+      This markup and its styles are inline on purpose: the bundle is ~1 MB,
       and on a cold load the browser paints an empty document for the whole
       time it is downloading and parsing. A loader rendered from the bundle
       would appear after the wait it exists to cover.
