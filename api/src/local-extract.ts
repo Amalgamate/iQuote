@@ -1,16 +1,14 @@
 // Local, dependency-light document text extraction.
 //
-// Production has no AWS Textract credentials, so the Textract path in
-// ocr-service.ts is dead there — every photo or PDF silently failed. This module
-// gives us a working default:
+// This is the fast path: anything that carries its own text is read here with
+// no OCR and no network. Photos and scanned PDFs, which have no text layer,
+// are handled by ocr-service.ts (Tesseract, in-container).
 //
-//   PDF   -> embedded text layer via pdfjs. Works with no credentials, and
-//            covers the common case of a school booklist or supplier quote that
-//            was exported from Word or Excel.
+//   PDF   -> embedded text layer via pdfjs. Covers the common case of a school
+//            booklist or supplier quote exported from Word or Excel.
 //   XLSX  -> sheet text via xlsx (already a dependency).
 //   CSV   -> read directly.
-//   Image -> Textract when configured. Without it we say so plainly instead of
-//            pretending the file was read.
+//   Image -> reported as UNSUPPORTED_TYPE so the caller hands it to OCR.
 //
 // Scanned PDFs with no text layer are detected and reported as SCANNED_PDF so
 // the UI can ask for a typed list rather than quietly producing an empty quote.
@@ -146,7 +144,7 @@ export async function extractTextLocally(
     return {
       ok: false,
       code: 'UNSUPPORTED_TYPE',
-      message: 'Reading text from a photo needs the document-reading service, which is not configured. Type or paste the list instead.',
+      message: 'Photos are read by the on-server document reader. Type or paste the list if this one will not open.',
     }
   }
   return { ok: false, code: 'UNSUPPORTED_TYPE', message: 'This file type is not supported.' }

@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx'
 import sharp from 'sharp'
-import { extractTextFromBuffer } from './ocr-service.js'
+import { extractTextFromBuffer, ocrEnvironmentStatus } from './ocr-service.js'
 import { countWords, extractTextLocally } from './local-extract.js'
 
 export class DocumentIntakeError extends Error {
@@ -19,9 +19,13 @@ function excelText(buffer: Buffer) {
   }).join('\n\n')
 }
 
-/** True when AWS Textract credentials are present. */
-export function ocrConfigured(): boolean {
-  return Boolean(process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY && process.env.AWS_REGION)
+/**
+ * True when the self-hosted OCR engine is usable. Cached inside ocr-service, so
+ * this is cheap enough to call on each intake.
+ */
+export async function ocrConfigured(): Promise<boolean> {
+  const status = await ocrEnvironmentStatus()
+  return status.configured
 }
 
 function normalizeText(extracted: string) {
@@ -57,7 +61,7 @@ export async function extractTextFromDocument(buffer: Buffer, mimeType: string, 
   }
 
   if (!extracted.trim()) {
-    if (!ocrConfigured()) {
+    if (!(await ocrConfigured())) {
       if (isImage) {
         throw new DocumentIntakeError(
           'Reading text from a photo is not switched on yet. Type or paste the list instead — it is just as fast.',

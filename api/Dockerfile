@@ -24,7 +24,11 @@ FROM node:20-alpine
 
 WORKDIR /app
 
-RUN apk add --no-cache dumb-init openssl ca-certificates
+# tesseract-ocr       - OCR engine for photos and scanned PDF pages
+# tesseract-ocr-data-eng - English language model (~15MB)
+# poppler-utils       - pdftoppm, renders scanned PDF pages to images
+RUN apk add --no-cache dumb-init openssl ca-certificates \
+    tesseract-ocr tesseract-ocr-data-eng poppler-utils
 
 COPY --from=builder /app/package*.json ./
 COPY --from=builder /app/node_modules ./node_modules

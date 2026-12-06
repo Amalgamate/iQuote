@@ -3916,7 +3916,7 @@ app.get('/api/public/scope-request/:requestSlug', publicRateLimit, async (req, r
     business: business
       ? { orgId: business.organisationId, name: business.displayName || business.organisation.name, logoUrl: business.organisation.logoUrl }
       : null,
-    attachmentReadable: ocrConfigured(),
+    attachmentReadable: await ocrConfigured(),
   })
 })
 
@@ -11057,7 +11057,7 @@ app.get('/api/superadmin/operations', requireSuperadmin, async (req, res) => {
     deliveryCounts7d: toCounts(deliveryCounts7d),
     incidents: incidents.map((event) => ({ id: event.id, status: event.status, recipientEmail: event.recipientEmail, errorMessage: event.errorMessage, createdAt: event.createdAt, quote: event.quote })),
     webhook: { latest: latestWebhook, events24h: webhookCount24h, failures24h: webhookFailures24h, failures: webhookFailures },
-    ocr: ocrEnvironmentStatus(),
+    ocr: await ocrEnvironmentStatus(),
   })
 })
 
