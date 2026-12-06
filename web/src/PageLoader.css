@@ -1,0 +1,190 @@
+/* ═══════════════════════════════════════════════════════════════════════
+   PageLoader — the wait between pages, made legible.
+
+   Two pieces:
+
+   1. `.page-loader` — a full-screen branded overlay, used only when a page
+      takes long enough that doing nothing would look broken. It is shown
+      late (see PageLoader.tsx) so fast loads never see it.
+
+   2. `.skeleton` — a shimmering placeholder for a data region inside a page
+      whose shell is already painted. This is the more common case: the nav
+      and heading are there, only the list is missing.
+
+   Both use the brand green from `index.css` and the same font stack, so a
+   loader looks like part of the product rather than a plugin.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* ─── Full-screen overlay ────────────────────────────────────────── */
+
+.page-loader {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  background: #ffffff;
+  /* Decelerating fade so it arrives rather than snaps. */
+  animation: page-loader-in 220ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+@keyframes page-loader-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.page-loader-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.page-loader-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--brand);
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  /* A slow breath, not a spin: the brand is the only thing moving and it
+     should feel composed. */
+  animation: page-loader-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes page-loader-pulse {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgb(23 107 75 / 26%); }
+  50% { transform: scale(1.04); box-shadow: 0 0 0 10px rgb(23 107 75 / 0%); }
+}
+
+.page-loader-word {
+  font-family: 'Manrope', 'Segoe UI', sans-serif;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: #14212d;
+}
+
+.page-loader-q { color: var(--brand); font-weight: 900; }
+
+.page-loader-track {
+  position: relative;
+  width: 148px;
+  height: 3px;
+  border-radius: 999px;
+  background: #e7ece8;
+  overflow: hidden;
+}
+
+/* An indeterminate bar: it does not pretend to know the percentage, so it
+   stays honest when the thing being waited on is a network round trip. */
+.page-loader-fill {
+  position: absolute;
+  inset-block: 0;
+  width: 42%;
+  border-radius: 999px;
+  background: var(--brand);
+  animation: page-loader-run 1.15s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+
+@keyframes page-loader-run {
+  0% { left: -42%; }
+  100% { left: 100%; }
+}
+
+.page-loader-label {
+  margin: 0;
+  font-family: 'DM Sans', Inter, 'Segoe UI', sans-serif;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: #6d7c76;
+}
+
+/* ─── Skeleton ───────────────────────────────────────────────────── */
+
+.skeleton {
+  display: block;
+  width: 100%;
+  height: 14px;
+  border-radius: 6px;
+  background: linear-gradient(
+    90deg,
+    #eef2ef 0%,
+    #f7faf8 40%,
+    #eef2ef 80%
+  );
+  background-size: 240% 100%;
+  animation: skeleton-sweep 1.25s ease-in-out infinite;
+}
+
+@keyframes skeleton-sweep {
+  0% { background-position: 130% 0; }
+  100% { background-position: -40% 0; }
+}
+
+.skeleton.skeleton-circle { border-radius: 999px; }
+
+/* ─── Reduced motion ─────────────────────────────────────────────── */
+
+/* Someone who has asked for less motion still needs to know the page is
+   loading, so the shapes stay and only the movement stops. */
+@media (prefers-reduced-motion: reduce) {
+  .page-loader { animation: none; }
+  .page-loader-mark { animation: none; box-shadow: none; }
+  .page-loader-fill {
+    animation: none;
+    left: 0;
+    width: 100%;
+    opacity: 0.55;
+  }
+  .skeleton { animation: none; background: #eef2ef; }
+}
+
+/* ─── Skeleton variants used by list pages ───────────────────────── */
+
+/* A supplier card's skeleton must occupy exactly the real card's box, or the
+   grid jumps when data arrives. These mirror `.msr-supplier-*` in
+   Marketplace.css. */
+.msr-supplier--skeleton { pointer-events: none; }
+
+.skeleton.msr-skeleton-logo {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 9px;
+}
+
+.skeleton.msr-skeleton-title { height: 13px; width: 62%; margin-bottom: 8px; }
+.skeleton.msr-skeleton-line { height: 11px; width: 100%; margin-bottom: 6px; }
+.skeleton.msr-skeleton-line--short { width: 44%; margin-bottom: 0; }
+
+/* Bookshop cards on /marketplace/bookshops mirror `.supplier-card` here. */
+.supplier-card--skeleton { pointer-events: none; }
+
+.skeleton.supplier-skeleton-logo { width: 48px; height: 48px; border-radius: 10px; }
+.skeleton.supplier-skeleton-name { height: 13px; width: 70%; margin-bottom: 8px; }
+.skeleton.supplier-skeleton-type { height: 11px; width: 46%; }
+.skeleton.supplier-skeleton-badge { height: 20px; width: 84px; border-radius: 999px; }
+
+/* Supplier profile skeleton, mirroring `.profile-layout` / `.profile-header`. */
+.skeleton.profile-skeleton-logo { width: 84px; height: 84px; margin-inline: auto; }
+.skeleton.profile-skeleton-name { height: 16px; width: 68%; margin: 4px auto 0; }
+.skeleton.profile-skeleton-line { height: 11px; width: 52%; margin: 0 auto; }
+.skeleton.profile-skeleton-block { height: 96px; border-radius: 14px; }
+.skeleton.profile-skeleton-heading { height: 20px; width: 40%; margin-bottom: 22px; }
+
+.profile-skeleton-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.skeleton.profile-skeleton-card { height: 118px; border-radius: 12px; }
