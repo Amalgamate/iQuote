@@ -109,6 +109,19 @@ export function assetUrl(path: string | null | undefined): string | null {
   return `${API_BASE}${path}`
 }
 
+/**
+ * Build a full URL for a public API path.
+ *
+ * Public marketplace pages are rendered by the same bundle that serves the
+ * workspace, and the API base is a build-time variable. A bare `fetch('/api/...')`
+ * ignores it, which works in production only because Nginx proxies `/api` on the
+ * same origin — and breaks entirely against a separate API host or in local dev.
+ * Public reads use this so they always reach the configured base.
+ */
+export function publicApiUrl(path: string): string {
+  return `${API_BASE}${path}`
+}
+
 export function formatMoney(value: number, currency: string) {
   try {
     return new Intl.NumberFormat('en-KE', { style: 'currency', currency }).format(value)

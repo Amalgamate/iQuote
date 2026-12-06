@@ -9,7 +9,11 @@ import PublicQuote from './PublicQuote'
 import PublicJobProgress from './PublicJobProgress'
 import BillingGate from './BillingGate'
 import MarketplaceHome from './MarketplaceHome'
+import MarketplaceSearchResults from './MarketplaceSearchResults'
 import SourcingFlow from './SourcingFlow'
+import SourcingConversation from './SourcingConversation'
+import MarketplaceSuppliers from './MarketplaceSuppliers'
+import MarketplaceChina from './MarketplaceChina'
 import MarketplaceCategoryPage from './MarketplaceCategoryPage'
 import BookshopLanding from './BookshopLanding'
 import BooklistEnquiryForm from './BooklistEnquiryForm'
@@ -47,10 +51,18 @@ function App() {
   const scopeRequestMatch = pathname.match(/^\/request\/([^/]+)\/?$/)
 
   // Routes that render only when user is NOT authenticated (checked after loading)
-  const mpMarketplace = pathname === '/marketplace'
+  // `/` and `/marketplace` are the same public marketplace landing page. The marketing
+  // site moved to `/about` — see docs/marketplace/MARKETPLACE_HOMEPAGE_PLAN.md §3.
+  const mpMarketplace = pathname === '/marketplace' || pathname === '/'
   const mpSource = pathname === '/marketplace/source'
+  const mpSearch = pathname === '/marketplace/search'
+  const mpSuppliers = pathname === '/marketplace/suppliers'
+  const mpChina = pathname === '/marketplace/china'
+  const mpAbout = pathname === '/about'
+  // Conversation mode is the default; form mode stays reachable for 30 days via ?mode=form.
+  const mpSourceConversation = mpSource && new URLSearchParams(window.location.search).get('mode') !== 'form'
   // Explicit check prevents /marketplace/bookshops being silently swallowed by the category regex
-  const mpCategory    = /^\/marketplace\/[^/]+\/?$/.test(pathname) && !mpBookshops && !mpBooklistRequest && !mpSource
+  const mpCategory    = /^\/marketplace\/[^/]+\/?$/.test(pathname) && !mpBookshops && !mpBooklistRequest && !mpSource && !mpSearch && !mpSuppliers && !mpChina
   const isBusinessPage = pathname === '/business'
 
   const [user, setUser] = useState<User | null>(null)
@@ -148,6 +160,9 @@ function App() {
   if (mpBooklistRequest) return <BooklistEnquiryForm businessId={bookshopRequestMatch ? decodeURIComponent(bookshopRequestMatch[1]) : undefined} />
   if (mpBookshops) return <BookshopLanding />
   if (supplierProfile) return <SupplierPublicProfile />
+  if (mpSearch) return <MarketplaceSearchResults />
+  if (mpSuppliers) return <MarketplaceSuppliers />
+  if (mpChina) return <MarketplaceChina />
   if (mpCategory) return <MarketplaceCategoryPage />
 
   if (loading) {
@@ -158,15 +173,22 @@ function App() {
     )
   }
 
+  // The marketplace landing page is public for signed-out visitors; signed-in users
+  // still land in their workspace below, so a bookmark to `/` behaves as before.
   if (!user) {
+    if (mpSourceConversation) return <SourcingConversation signedIn={false} />
     if (mpSource) return <SourcingFlow signedIn={false} />
-    if (pathname === '/') return <MarketingSite />
+    if (mpAbout) return <MarketingSite />
     if (mpMarketplace) return <MarketplaceHome />
     if (isBusinessPage) return <MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} />
     return <MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} />
   }
 
+  if (mpSourceConversation) return <SourcingConversation signedIn />
   if (mpSource) return <SourcingFlow signedIn />
+
+  // Everything below is the workspace. A signed-in user opening `/` therefore lands
+  // in their workspace, while `/marketplace` always shows the public marketplace.
 
   if (user.role === 'SUPERADMIN' && !actingOrganisation) {
     return <SuperadminDashboard user={user} onLogout={handleLogout} />

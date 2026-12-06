@@ -720,8 +720,8 @@ function MarketLanding() {
 
   return <div className="site-page market-page">
     <header className="site-header">
-      <a href="/" className="site-brand" aria-label="iQuote home"><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></a>
-      <nav className="site-nav" aria-label="Market navigation"><a href="/">Home</a><a href="#how-market">How it works</a><a href="#vendor-steps">Become a vendor</a></nav>
+      <a href="/about" className="site-brand" aria-label="iQuote home"><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></a>
+      <nav className="site-nav" aria-label="Market navigation"><a href="/about">Home</a><a href="#how-market">How it works</a><a href="#vendor-steps">Become a vendor</a></nav>
       <div className="site-header-actions"><a className="site-cta site-cta-small" href="#vendor-steps">Vendor guide <span>↓</span></a></div>
     </header>
     <main id="market-top">
@@ -779,11 +779,11 @@ function MarketLanding() {
           <article><span>03</span><h3>Review private invitations</h3><p>See the request scope and deadline before deciding whether to respond.</p></article>
           <article><span>04</span><h3>Send a clear proposal</h3><p>Share your price, timing, and approach. If selected, continue with the customer through iQuote.</p></article>
         </div>
-        <div className="market-vendor-callout"><div><span className="market-direction-chip"><span>iQ</span> JOIN AS A SUPPLIER</span><h3>Create your supplier profile.</h3><p>Add your service categories and coverage area so buyers can match your profile to relevant requests. Manage any invitations and proposals inside iQuote.</p></div><a className="market-back-link" href="/">Create a supplier account <span>↗</span></a></div>
+        <div className="market-vendor-callout"><div><span className="market-direction-chip"><span>iQ</span> JOIN AS A SUPPLIER</span><h3>Create your supplier profile.</h3><p>Add your service categories and coverage area so buyers can match your profile to relevant requests. Manage any invitations and proposals inside iQuote.</p></div><a className="market-back-link" href="/business">Create a supplier account <span>↗</span></a></div>
       </section>
       <section className="market-customer-steps" id="customer-steps"><div><p className="site-kicker">FOR CUSTOMERS</p><h2>From a request to a confident choice.</h2></div><div className="market-customer-flow"><div><span>01</span><b>Post the essentials</b><small>Scope, location, budget guide, and deadline.</small></div><div><span>02</span><b>Compare proposals</b><small>Invited businesses respond privately.</small></div><div><span>03</span><b>Choose who to work with</b><small>Continue into a quote and delivery workflow.</small></div></div></section>
     </main>
-    <footer className="site-footer"><a href="/" className="site-brand"><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></a><span>iQuote Market</span><a href="/">Return to iQuote</a></footer>
+    <footer className="site-footer"><a href="/about" className="site-brand"><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></a><span>iQuote Market</span><a href="/marketplace">Return to iQuote Market</a></footer>
   </div>
 }
 
