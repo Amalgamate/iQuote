@@ -148,22 +148,36 @@
     </div>
 
     <script>
-      // Reveal the loader only if the app has not mounted quickly.
+      // Reveal the loader only if the app is taking long enough that a blank
+      // document would look broken.
       //
-      // The wait has to sit clearly above the real mount time on a normal
-      // connection, or the loader flashes for a frame on every page — worse
-      // than having no loader at all. Since the PDF engine moved out of the
-      // main bundle the nav is painted around 80 ms warm, so 400 ms leaves a
-      // comfortable margin: only a slow network or a cold parse gets here, and
-      // that is exactly the case the loader exists for.
+      // The threshold depends on what the route does before it can render:
+      //
+      //   * Marketing and marketplace pages render as soon as the bundle has
+      //     parsed — the nav is painted around 80 ms warm — so 400 ms is a
+      //     comfortable margin and the loader essentially never appears.
+      //
+      //   * `/`, `/marketplace` and `/business` first call `/api/auth/me`,
+      //     because a signed-in visitor belongs in the workspace rather than
+      //     the public marketplace. That is a real network round trip on top of
+      //     the parse, so the threshold is higher; otherwise the loader would
+      //     flash on exactly the pages most people land on.
+      //
+      // Either way the loader is `hidden` until this fires, so a warm load
+      // never shows one at all.
       (function () {
         var el = document.getElementById('boot-loader');
         if (!el) return;
         // A `?noloader=1` escape hatch for tooling and screenshots.
         if (/[?&]noloader=1/.test(location.search)) return;
+
+        var path = location.pathname.replace(/\/+$/, '') || '/';
+        var needsSession = path === '/' || path === '/marketplace' || path === '/business';
+        var delay = needsSession ? 900 : 400;
+
         window.setTimeout(function () {
           if (!window.__iquoteMounted) el.hidden = false;
-        }, 400);
+        }, delay);
       })();
     </script>
 
