@@ -268,6 +268,8 @@ export async function prepareSourcingRequest(text: string, candidates: SourcingC
       ],
       tools: [SOURCING_TOOL],
       toolName: SOURCING_TOOL.name,
+      // Category, questions, and supplier matches — no free prose.
+      maxTokens: 1500,
     })
     tokensUsed = response.tokensUsed
     if (response.result && typeof response.result === 'object') raw = response.result as Record<string, unknown>

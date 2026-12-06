@@ -31,6 +31,13 @@ export async function callOllamaTool<T>(options: {
   tools: ToolDefinition[]
   toolName: string
   timeoutMs?: number
+  /**
+   * Hard cap on generated tokens. The shared gateway is CPU-only, so an
+   * uncapped model can spend minutes producing a reply nobody reads. Callers
+   * with short answers (public chat) should pass a small number; drafting
+   * callers need enough room for a full tool call.
+   */
+  maxTokens?: number
   /** Return an empty result instead of throwing when nothing structured can be recovered. */
   tolerateUnstructured?: boolean
 }): Promise<{ result: T; rawResponse: OllamaChatResponse; tokensUsed: number | null }> {
@@ -61,7 +68,7 @@ export async function callOllamaTool<T>(options: {
           type: 'function',
           function: { name: tool.name, description: tool.description, parameters: tool.input_schema },
         })),
-        options: { temperature: 0.2 },
+        options: { temperature: 0.2, ...(options.maxTokens ? { num_predict: options.maxTokens } : {}) },
       }),
     })
   } catch (error) {

@@ -286,6 +286,8 @@ export async function draftBookshopQuote(input: {
     ],
     tools: [BOOKSHOP_DRAFT_TOOL],
     toolName: BOOKSHOP_DRAFT_TOOL.name,
+    // Booklists are long; the tool call carries every matched line.
+    maxTokens: 3000,
   })
 
   let response: Awaited<ReturnType<typeof attempt>> | null = null

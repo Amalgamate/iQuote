@@ -451,6 +451,8 @@ export async function draftScopeQuote(input: {
     ],
     tools: [tool],
     toolName: tool.name,
+    // Scope requests can carry many lines; the tool call carries all of them.
+    maxTokens: 3000,
   })
 
   let response: Awaited<ReturnType<typeof attempt>> | null = null

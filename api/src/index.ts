@@ -31,7 +31,7 @@ import { pdfRenderClient } from './pdf-worker-client.js'
 import { preparePdfEmailAttachment } from './pdf-email-attachment.js'
 import type { PdfBusiness, PdfData, PdfLine } from './document-pdf.js'
 import { createWhatsAppService } from './whatsapp-service.js'
-import { runPublicAssistant, runWorkspaceAssistant } from './assistant-engine.js'
+import { runPublicAssistant, runWorkspaceAssistant, type PublicAssistantWorkspace } from './assistant-engine.js'
 import { draftBookshopQuote, type BookshopAiDraft } from './bookshop-ai.js'
 import { draftScopeQuote, type ScopeAiDraft } from './scope-ai.js'
 import { SCOPES, publicScopeSummary, resolveScopeForBusiness, scopeByRequestSlug, scopeBySlug } from './scope-forms.js'
@@ -138,22 +138,36 @@ const PUBLIC_WINDOW_MS = 5 * 60 * 1000
 const PUBLIC_MAX_REQUESTS = 60
 const publicHits = new Map<string, { count: number; resetAt: number }>()
 
-function checkPublicRateLimit(ip: string): boolean {
+// AI assistant endpoints get their own bucket. Each turn is a full model call
+// (tens of seconds on the shared CPU gateway), so it must not draw on the
+// general public budget: one busy marketplace page behind a carrier NAT would
+// otherwise starve the assistant for every other user sharing that address.
+// The limit is per-IP and deliberately tighter than the general pool.
+const ASSISTANT_MAX_REQUESTS = Number(process.env.ASSISTANT_MAX_REQUESTS ?? 12)
+const assistantHits = new Map<string, { count: number; resetAt: number }>()
+
+function checkRateLimit(hits: Map<string, { count: number; resetAt: number }>, ip: string, max: number): boolean {
   const now = Date.now()
-  const entry = publicHits.get(ip)
+  const entry = hits.get(ip)
   if (!entry || entry.resetAt < now) {
-    publicHits.set(ip, { count: 1, resetAt: now + PUBLIC_WINDOW_MS })
+    hits.set(ip, { count: 1, resetAt: now + PUBLIC_WINDOW_MS })
     return true
   }
   entry.count += 1
-  return entry.count <= PUBLIC_MAX_REQUESTS
+  return entry.count <= max
 }
 
-// Clean up expired public rate limit entries every 10 minutes
+function checkPublicRateLimit(ip: string): boolean {
+  return checkRateLimit(publicHits, ip, PUBLIC_MAX_REQUESTS)
+}
+
+// Clean up expired rate limit entries every 10 minutes
 setInterval(() => {
   const now = Date.now()
-  for (const [ip, entry] of publicHits.entries()) {
-    if (entry.resetAt < now) publicHits.delete(ip)
+  for (const hits of [publicHits, assistantHits]) {
+    for (const [ip, entry] of hits.entries()) {
+      if (entry.resetAt < now) hits.delete(ip)
+    }
   }
 }, 10 * 60 * 1000)
 
@@ -161,6 +175,14 @@ const publicRateLimit = (req: Request, res: Response, next: NextFunction) => {
   const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown'
   if (!checkPublicRateLimit(ip)) {
     return res.status(429).json({ message: 'Too many requests. Please try again later.' })
+  }
+  next()
+}
+
+const assistantRateLimit = (req: Request, res: Response, next: NextFunction) => {
+  const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown'
+  if (!checkRateLimit(assistantHits, ip, ASSISTANT_MAX_REQUESTS)) {
+    return res.status(429).json({ message: 'You have asked the assistant a lot in a short time. Please try again in a few minutes.' })
   }
   next()
 }
@@ -5348,7 +5370,38 @@ const requireAiDraftEntitlement = async (req: Request, res: Response, next: Next
   next()
 }
 
-app.post('/api/assistant/public-chat', publicRateLimit, async (req, res) => {
+/**
+ * Aggregate workspace facts for the public assistant.
+ *
+ * Read from the session's own organisation, never from the request body: the
+ * route is unauthenticated, so an id sent by the client would let anyone read
+ * another business's counts. Only aggregate numbers leave this function.
+ */
+async function publicAssistantWorkspaceFacts(organisationId: string): Promise<PublicAssistantWorkspace | null> {
+  const [organisation, customerCount, catalogueItemCount, quoteStats, invoiceStats, subscription] = await Promise.all([
+    prisma.organisation.findUnique({ where: { id: organisationId }, select: { name: true, businessType: true, currency: true } }),
+    prisma.customer.count({ where: { organisationId, archivedAt: null } }),
+    prisma.serviceItem.count({ where: { organisationId, active: true } }),
+    prisma.quote.groupBy({ by: ['status'], where: { organisationId }, _count: { _all: true }, _sum: { total: true } }),
+    prisma.invoice.groupBy({ by: ['status'], where: { organisationId }, _count: { _all: true }, _sum: { balanceDue: true } }),
+    prisma.subscription.findUnique({ where: { organisationId }, select: { plan: true } }).catch(() => null),
+  ])
+  if (!organisation) return null
+  return {
+    // A workspace row exists before setup finishes, so both of these can be
+    // null. Send a readable placeholder rather than null to the model.
+    businessName: organisation.name ?? 'your workspace',
+    businessType: organisation.businessType,
+    currency: organisation.currency,
+    planName: subscription?.plan ?? null,
+    activeCustomerCount: customerCount,
+    catalogueItemCount,
+    quotesByStatus: quoteStats.map((row) => ({ status: row.status, count: row._count._all, value: Number(row._sum.total ?? 0) })),
+    invoicesByStatus: invoiceStats.map((row) => ({ status: row.status, count: row._count._all, outstandingBalance: Number(row._sum.balanceDue ?? 0) })),
+  }
+}
+
+app.post('/api/assistant/public-chat', assistantRateLimit, async (req, res) => {
   const text = typeof req.body?.text === 'string' ? req.body.text.trim() : ''
   if (!text) return res.status(400).json({ message: 'Write a message for the assistant first.' })
   if (text.length > 1000) return res.status(400).json({ message: 'Keep your message under 1,000 characters.' })
@@ -5361,8 +5414,30 @@ app.post('/api/assistant/public-chat', publicRateLimit, async (req, res) => {
           : []
       })
     : []
+  // Optional session: a signed-in user gets answers about their own workspace,
+  // a visitor gets the product guide only. A missing or expired session is not
+  // an error here — it simply means there are no facts to share. A suspended or
+  // unpaid workspace also falls back to the visitor prompt rather than leaking
+  // its numbers, so this stays consistent with requireAuth's own gates.
+  let workspace: PublicAssistantWorkspace | null = null
+  const token = readTokenFromRequest(req)
+  if (token) {
+    const user = await loadUserFromToken(token)
+    if (user && user.role !== 'SUPERADMIN') {
+      const organisationId = await getOrganisationId(user.id)
+      // A suspended or archived workspace gets the visitor prompt, not its own
+      // numbers — this matches requireAuth's own gates without throwing 403 at
+      // an anonymous page.
+      const suspension = organisationId
+        ? await prisma.organisation.findUnique({ where: { id: organisationId }, select: { status: true } }).catch(() => null)
+        : null
+      if (organisationId && (!suspension || suspension.status === 'ACTIVE')) {
+        workspace = await publicAssistantWorkspaceFacts(organisationId).catch(() => null)
+      }
+    }
+  }
   try {
-    return res.json({ ok: true, ...(await runPublicAssistant(text, conversation)) })
+    return res.json({ ok: true, ...(await runPublicAssistant(text, conversation, workspace)) })
   } catch (error) {
     const message = error instanceof Error ? error.message : 'The assistant could not answer. Please try again.'
     const code = error instanceof OllamaClientError ? error.code : 'REQUEST_FAILED'
@@ -5644,6 +5719,8 @@ app.post('/api/quotes/ai-draft', requireAuth, async (req, res) => {
       messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: text }],
       tools: [PROPOSE_QUOTE_TOOL],
       toolName: PROPOSE_QUOTE_TOOL.name,
+      // A quote proposal carries every line the model matched.
+      maxTokens: 3000,
     })
     const candidate = modelResponse.result && typeof modelResponse.result === 'object'
       ? modelResponse.result as Record<string, unknown>

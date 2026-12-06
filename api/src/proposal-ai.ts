@@ -204,6 +204,8 @@ export async function explainComparison(
       tools: [NARRATIVE_TOOL],
       toolName: NARRATIVE_TOOL.name,
       timeoutMs: options.timeoutMs ?? 45_000,
+      // A short summary plus one sentence per proposal.
+      maxTokens: 1200,
     })
     if (response.result && typeof response.result === 'object') raw = response.result as Record<string, unknown>
   } catch {

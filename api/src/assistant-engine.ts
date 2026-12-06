@@ -32,14 +32,38 @@ const ASSISTANT_REPLY_TOOL = {
 
 const PUBLIC_REPLY_TOOL = {
   name: 'answer_iquote_question',
-  description: 'Answer a public question about iQuote using only the product guide.',
+  description: 'Answer a question about iQuote using only the product guide and, when present, the signed-in workspace facts.',
   input_schema: { type: 'object', properties: { reply: { type: 'string' } }, required: ['reply'] },
 } as const
 
 export type AssistantProposal = Extract<ProposalResult, { ok: true }>
 export type AssistantResult = { reply: string; proposal: AssistantProposal | null; tokensUsed: number | null }
 
-export async function runPublicAssistant(text: string, conversation: Array<{ role: 'user' | 'assistant'; content: string }> = []) {
+/**
+ * Facts a signed-in user's assistant is allowed to see on a public page.
+ *
+ * Deliberately small and aggregate: counts and totals, never customer names,
+ * line items, or anything that identifies a third party. The same widget is
+ * shown to signed-out visitors, so anything added here becomes reachable from
+ * a page with no session — keep it to what the user could read off their own
+ * dashboard.
+ */
+export type PublicAssistantWorkspace = {
+  businessName: string
+  businessType: string | null
+  currency: string
+  planName?: string | null
+  activeCustomerCount: number
+  catalogueItemCount: number
+  quotesByStatus: Array<{ status: string; count: number; value: number }>
+  invoicesByStatus?: Array<{ status: string; count: number; outstandingBalance: number }>
+}
+
+export async function runPublicAssistant(
+  text: string,
+  conversation: Array<{ role: 'user' | 'assistant'; content: string }> = [],
+  workspace?: PublicAssistantWorkspace | null,
+) {
   const normalized = text.trim()
   if (!normalized) throw new Error('Write a message for the assistant first.')
   if (normalized.length > 1000) throw new Error('Keep your message under 1,000 characters.')
@@ -47,16 +71,27 @@ export async function runPublicAssistant(text: string, conversation: Array<{ rol
     model: process.env.OLLAMA_MODEL || 'llama3',
     messages: [
       { role: 'system', content: [
-        'You are iQuote’s public product assistant. Answer questions about using iQuote, its quoting and business workflows, and getting started.',
-        'Use only this product guide. Do not invent prices, plans, support contacts, launch dates, or capabilities. If the guide does not answer something, say you are not sure and invite the person to create a workspace or contact the iQuote team.',
+        'You are iQuote’s product assistant. Answer questions about using iQuote, its quoting and business workflows, and getting started.',
+        'Use only this product guide and, when present, the live workspace facts below. Do not invent prices, plans, support contacts, launch dates, or capabilities. If the guide does not answer something, say you are not sure and invite the person to create a workspace or contact the iQuote team.',
         'Keep answers concise, friendly, and clear. Do not ask for passwords, payment credentials, or private customer data.',
         'Product guide: iQuote is a business quoting and work management system. Businesses manage customers and their own service/product catalogue, prepare and edit quote drafts, send secure quote links by email or from their connected shop WhatsApp number, and track quote responses. The workspace also supports invoices, jobs, reports, marketplace supplier profiles, procurement, and bookshop enquiries. AI quote drafting can read supported PDFs, photos, spreadsheets, and CSV files; generated prices use the business catalogue or explicitly supplied prices, and drafts are reviewed before sending. Shops connect their own WhatsApp device in Settings. Public supplier catalogue pages can accept customer requests.',
+        ...(workspace ? [
+          `Live workspace facts for the signed-in user: ${JSON.stringify(workspace)}`,
+          'You may answer questions about this workspace using only these facts: how many customers, catalogue items, quotes and invoices there are, and the totals. Never invent a number that is not in the facts.',
+          'You cannot open, edit, send, or draft anything from here. If the user wants to draft a quote, edit a record, or open a specific quote, tell them to use the assistant inside the workspace (the panel at the bottom right of their dashboard) or the relevant page, because drafting and changes are only available there.',
+          'Never quote a price for a catalogue item. Prices must come from the workspace catalogue inside the app.',
+        ] : [
+          'You are speaking to a visitor who is not signed in. Do not discuss any specific business, customer, or workspace data.',
+        ]),
       ].join('\n') },
       ...conversation.slice(-6),
       { role: 'user', content: normalized },
     ],
     tools: [PUBLIC_REPLY_TOOL],
     toolName: PUBLIC_REPLY_TOOL.name,
+    // Public answers are two or three sentences. Without a cap the CPU-only
+    // gateway can spend minutes on a reply the visitor has already given up on.
+    maxTokens: 400,
   })
   const reply = response.result && typeof response.result.reply === 'string' ? response.result.reply.trim().slice(0, 2000) : ''
   if (!reply) throw new OllamaClientError('The assistant returned an empty reply. Please try again.', 'INVALID_RESPONSE')
@@ -109,6 +144,9 @@ export async function runWorkspaceAssistant(input: {
     messages,
     tools: [ASSISTANT_REPLY_TOOL],
     toolName: ASSISTANT_REPLY_TOOL.name,
+    // A reply plus a full quote proposal is long, but not unbounded: 40 lines
+    // at ~40 tokens each still fits well inside this.
+    maxTokens: 2400,
     // A chatty model must not turn into a dead assistant panel. The fallback
     // below answers from live workspace facts instead.
     tolerateUnstructured: true,

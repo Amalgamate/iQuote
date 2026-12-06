@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { runWorkspaceAssistant } from '../src/assistant-engine.js'
+import { runPublicAssistant, runWorkspaceAssistant } from '../src/assistant-engine.js'
 
 /**
  * The assistant used to throw when the model answered in prose instead of
@@ -73,5 +73,68 @@ describe('workspace assistant', () => {
     } finally {
       globalThis.fetch = originalFetch
     }
+  })
+})
+
+/**
+ * The public assistant serves two audiences from one widget. A signed-out
+ * visitor must never be handed workspace facts, and a signed-in user must not
+ * be able to reach drafting from it. These pin the system prompt, which is
+ * where that boundary actually lives.
+ */
+describe('public assistant', () => {
+  const captureSystemPrompt = async (workspace?: Parameters<typeof runPublicAssistant>[2]) => {
+    const originalFetch = globalThis.fetch
+    let body: { messages?: Array<{ role: string; content: string }>; options?: Record<string, unknown> } | undefined
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      body = JSON.parse(String(init?.body)) as typeof body
+      return new Response(JSON.stringify({
+        message: { tool_calls: [{ function: { name: 'answer_iquote_question', arguments: { reply: 'Here is how that works.' } } }] },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as typeof fetch
+    try {
+      const result = await runPublicAssistant('How do quotes work?', [], workspace)
+      return { result, systemPrompt: body?.messages?.[0]?.content ?? '', options: body?.options ?? {} }
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  }
+
+  const workspace = {
+    businessName: 'Mama Njeri Books',
+    businessType: 'bookshop',
+    currency: 'KES',
+    planName: 'GROWTH',
+    activeCustomerCount: 12,
+    catalogueItemCount: 340,
+    quotesByStatus: [{ status: 'SENT', count: 3, value: 24000 }],
+  }
+
+  it('gives a signed-out visitor the product guide and no workspace facts', async () => {
+    const { result, systemPrompt } = await captureSystemPrompt()
+    expect(result.reply).toBe('Here is how that works.')
+    expect(systemPrompt).toContain('not signed in')
+    expect(systemPrompt).not.toContain('Live workspace facts')
+    expect(systemPrompt).not.toContain('Mama Njeri Books')
+  })
+
+  it('gives a signed-in user their own aggregate facts', async () => {
+    const { systemPrompt } = await captureSystemPrompt(workspace)
+    expect(systemPrompt).toContain('Mama Njeri Books')
+    expect(systemPrompt).toContain('"activeCustomerCount":12')
+    expect(systemPrompt).toContain('"catalogueItemCount":340')
+  })
+
+  it('never lets the public assistant draft or price, even with workspace facts', async () => {
+    const { systemPrompt } = await captureSystemPrompt(workspace)
+    expect(systemPrompt).toContain('cannot open, edit, send, or draft anything from here')
+    expect(systemPrompt).toContain('Never quote a price for a catalogue item')
+    // The proposal tool must not be reachable from this prompt at all.
+    expect(systemPrompt).not.toContain('quote_draft')
+  })
+
+  it('caps public replies so a runaway generation cannot stall the widget', async () => {
+    const { options } = await captureSystemPrompt(workspace)
+    expect(options.num_predict).toBe(400)
   })
 })

@@ -27,6 +27,32 @@ describe('callOllamaTool', () => {
     expect(sentBody).toMatchObject({ model: 'llama3', stream: false, tools: [{ type: 'function', function: { name: 'propose_quote', parameters: { type: 'object' } } }] })
   })
 
+  it('caps generation when maxTokens is set, and leaves the model uncapped when it is not', async () => {
+    let sentBody: Record<string, unknown> | undefined
+    vi.stubGlobal('fetch', vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      sentBody = JSON.parse(String(init?.body)) as Record<string, unknown>
+      return new Response(JSON.stringify({ message: { tool_calls: [{ function: { name: 'answer', arguments: { reply: 'ok' } } }] } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }))
+
+    const options = {
+      model: 'llama3',
+      messages: [{ role: 'user' as const, content: 'hi' }],
+      tools: [{ name: 'answer', input_schema: { type: 'object' } }],
+      toolName: 'answer',
+    }
+
+    await callOllamaTool({ ...options, maxTokens: 400 })
+    expect(sentBody).toMatchObject({ options: { temperature: 0.2, num_predict: 400 } })
+
+    await callOllamaTool(options)
+    // No cap must not become `num_predict: undefined` in the payload, which
+    // Ollama would reject as an invalid option.
+    expect((sentBody?.options as Record<string, unknown>).num_predict).toBeUndefined()
+  })
+
   it('reports an offline local Ollama service clearly', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')))
     await expect(callOllamaTool({
