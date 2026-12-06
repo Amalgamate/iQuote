@@ -53,6 +53,16 @@ export default function SourcingFlow({ signedIn }: { signedIn: boolean }) {
     setPreview((current) => current ? { ...current, request: { ...current.request, lineItems: current.request.lineItems.map((line, lineIndex) => lineIndex === index ? { ...line, [field]: value } : line) } } : current)
   }
 
+  /**
+   * Remove a line from the request.
+   *
+   * The extractor is deliberately conservative, but a buyer may want to drop a
+   * row the extractor read as an item and they did not mean to include.
+   */
+  const removeLine = (index: number) => {
+    setPreview((current) => current ? { ...current, request: { ...current.request, lineItems: current.request.lineItems.filter((_, lineIndex) => lineIndex !== index) } } : current)
+  }
+
   const refreshMatches = async () => {
     if (!preview) return
     setRefreshingMatches(true); setError('')
@@ -196,6 +206,7 @@ export default function SourcingFlow({ signedIn }: { signedIn: boolean }) {
         <label>Qty<input inputMode="decimal" value={line.quantity} placeholder="Ask supplier" onChange={(event) => updateLine(index, 'quantity', event.target.value)} /></label>
         <label>Unit<input value={line.unit} onChange={(event) => updateLine(index, 'unit', event.target.value)} /></label>
         <label className="source-wide">Specification<input value={line.specification} onChange={(event) => updateLine(index, 'specification', event.target.value)} placeholder="Size, material, brand, or standard" /></label>
+        <button type="button" className="source-line-remove" onClick={() => removeLine(index)} aria-label={`Remove ${line.description || `item ${index + 1}`}`} title="Remove this item">×</button>
       </div>)}</div>
       {preview.request.lineItems.some((line) => !line.quantity) && <p className="source-error">Add a quantity for every item before sending. iQuote will not guess quantities for you.</p>}
 

@@ -3234,6 +3234,8 @@
   font-weight: 650;
 }
 
+.msr-country { position: relative; }
+
 .msr-country-label {
   display: block;
   margin: 20px 0 7px;
@@ -3252,7 +3254,85 @@
   color: var(--mh-text-body);
   font: inherit;
   font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
 }
+.msr-country-select:hover { border-color: var(--mh-green-border); }
+.msr-country-select:focus-visible { outline: 2px solid var(--mh-green-border); outline-offset: 1px; }
+
+.msr-country-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msr-country-caret { flex: none; color: var(--mh-text-muted); font-size: 11px; }
+
+/* The menu lives in the page, not in an OS popup, so every region is visible
+   without the buyer having to scroll a nested list to reach Japan or Europe.
+   The sidebar is narrow, so the list runs in two columns and opens wider
+   than the field. It flips upward when there is not enough room below. */
+.msr-country-menu {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 4px);
+  left: 0;
+  width: max(100%, 290px);
+  max-height: min(420px, 70vh);
+  overflow-y: auto;
+  padding: 5px;
+  border: 1px solid var(--mh-border);
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 12px 28px rgba(16, 40, 30, 0.14);
+}
+.msr-country-menu:focus { outline: none; }
+
+/* Opened upward when the field sits near the bottom of the viewport. */
+.msr-country-menu--up {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
+/* Two columns of regions side by side, so the whole list is a single screen
+   tall instead of a scroll away from Europe. The columns balance by content
+   height, which keeps the longest region from dictating the menu's height. */
+.msr-country-groups {
+  column-count: 2;
+  column-gap: 10px;
+}
+.msr-country-group {
+  break-inside: avoid;
+  display: inline-block;
+  width: 100%;
+}
+
+.msr-country-group-label {
+  margin: 6px 0 2px;
+  padding: 0 8px;
+  color: var(--mh-text-muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.msr-country-group:first-of-type .msr-country-group-label { margin-top: 1px; }
+
+.msr-country-option {
+  display: block;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--mh-text-body);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+.msr-country-option:hover { background: #f2f7f4; }
+.msr-country-option.is-selected { background: #eaf3ee; color: var(--mh-text-dark); font-weight: 650; }
 
 .msr-country-note {
   margin: 8px 0 0;
@@ -3617,7 +3697,30 @@
 .sc-fields input:disabled, .sc-line input:disabled, .sc-guest-fields input:disabled { background: #f9fafb; color: var(--mh-text-muted); }
 
 .sc-lines { display: flex; flex-direction: column; gap: 7px; margin-bottom: 10px; }
-.sc-line { display: grid; grid-template-columns: 1fr 70px 70px; gap: 7px; }
+.sc-line { display: grid; grid-template-columns: 1fr 70px 70px 26px; gap: 7px; align-items: center; }
+
+/* The remove control. Kept small and quiet so it does not compete with the
+   item fields, but reachable with a keyboard and readable by a screen
+   reader. */
+.sc-line-remove {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--mh-text-muted);
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+.sc-line-remove:hover:not(:disabled) { background: #fdecec; border-color: #f3c9c9; color: #a33131; }
+.sc-line-remove:focus-visible { outline: 2px solid var(--mh-green-border); outline-offset: 1px; }
+.sc-line-remove:disabled { opacity: 0.35; cursor: not-allowed; }
 
 .sc-warn { margin: 0 0 10px; font-size: 11.5px; color: #a33131; }
 
@@ -3768,7 +3871,7 @@
 @media (max-width: 640px) {
   .sc-fields { grid-template-columns: 1fr; }
   .sc-guest-fields { grid-template-columns: 1fr; }
-  .sc-line { grid-template-columns: 1fr 58px 58px; }
+  .sc-line { grid-template-columns: 1fr 58px 58px 26px; }
   .sc-bubble { max-width: 92%; }
   .sc-header-link { display: none; }
   .sc-header { gap: 9px; padding-inline: 12px; }
@@ -3778,7 +3881,7 @@
   .sc-card { padding: 12px; }
   .sc-card-head { gap: 7px; }
   .sc-card-title { overflow-wrap: anywhere; }
-  .sc-line { grid-template-columns: minmax(0, 1fr) 54px 54px; gap: 5px; }
+  .sc-line { grid-template-columns: minmax(0, 1fr) 54px 54px 26px; gap: 5px; }
   .sc-line input, .sc-fields input, .sc-guest-fields input { min-width: 0; font-size: 16px; }
   .sc-card-actions .sc-primary { width: 100%; min-height: 44px; }
   .sc-composer { padding: 10px 10px max(12px, env(safe-area-inset-bottom)); }

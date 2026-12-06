@@ -197,6 +197,23 @@ export default function SourcingConversation({ signedIn }: { signedIn: boolean }
     ))
   }
 
+  /**
+   * Remove a line from the request.
+   *
+   * The extractor is deliberately conservative, but it cannot read the buyer's
+   * mind about a line that looks like a real item and is not — a title, a
+   * note, a row the buyer changed their mind about. Being able to drop a line
+   * is the buyer's own correction, and it costs one click.
+   */
+  const removeLine = (preview: Preview, index: number) => {
+    const lineItems = preview.request.lineItems.filter((_, lineIndex) => lineIndex !== index)
+    setMessages((current) => current.map((message) =>
+      message.role === 'agent' && message.kind === 'preview' && message.preview === preview
+        ? { ...message, preview: { ...message.preview, request: { ...message.preview.request, lineItems } } }
+        : message,
+    ))
+  }
+
   const toggle = (list: string[], setter: (value: string[]) => void, id: string) =>
     setter(list.includes(id) ? list.filter((item) => item !== id) : [...list, id])
 
@@ -396,6 +413,16 @@ export default function SourcingConversation({ signedIn }: { signedIn: boolean }
                         <input value={line.description} disabled={!isLatest} aria-label={`Item ${index + 1}`} onChange={(event) => updateLine(preview, index, 'description', event.target.value)} />
                         <input value={line.quantity} disabled={!isLatest} aria-label={`Quantity ${index + 1}`} inputMode="decimal" placeholder="Qty" onChange={(event) => updateLine(preview, index, 'quantity', event.target.value)} />
                         <input value={line.unit} disabled={!isLatest} aria-label={`Unit ${index + 1}`} placeholder="unit" onChange={(event) => updateLine(preview, index, 'unit', event.target.value)} />
+                        <button
+                          type="button"
+                          className="sc-line-remove"
+                          disabled={!isLatest}
+                          onClick={() => removeLine(preview, index)}
+                          aria-label={`Remove ${line.description || `item ${index + 1}`}`}
+                          title="Remove this item"
+                        >
+                          ×
+                        </button>
                       </div>
                     ))}
                   </div>

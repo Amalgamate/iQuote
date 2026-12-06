@@ -29,8 +29,32 @@
 .source-lines-heading h3, .source-suppliers-heading h3 { margin: 0; color: #183a2b; font-size: 16px; }
 .source-lines-heading span, .source-suppliers-heading > span { color: #718278; font-size: 11px; }
 .source-lines { display: grid; gap: 10px; }
-.source-line { display: grid; grid-template-columns: 2fr 0.7fr 0.8fr; gap: 10px; padding: 14px; border: 1px solid #e4ece7; border-radius: 11px; background: #fbfdfb; }
+.source-line { position: relative; display: grid; grid-template-columns: 2fr 0.7fr 0.8fr; gap: 10px; padding: 14px 42px 14px 14px; border: 1px solid #e4ece7; border-radius: 11px; background: #fbfdfb; }
 .source-line .source-wide { grid-column: 1 / -1; }
+
+/* The remove control sits in the top-right of the row so it never shifts the
+   fields it sits next to. */
+.source-line-remove {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #7a8c82;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+.source-line-remove:hover { background: #fdecec; border-color: #f3c9c9; color: #a33131; }
+.source-line-remove:focus-visible { outline: 2px solid #16734e; outline-offset: 1px; }
 .source-supplier-list { display: grid; gap: 10px; }
 .source-supplier { padding: 15px; border: 1px solid #dce9e1; border-radius: 11px; }
 .source-supplier-select { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
