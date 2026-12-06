@@ -7,9 +7,17 @@ const prisma = new PrismaClient()
 async function main() {
   const definitions = getLegacyIndustryPackDefinitions()
   for (const [sortOrder, definition] of definitions.entries()) {
+    // `update` used to be `{}`, which meant keywords edited in this file never reached
+    // packs that already existed — the exact gap that left "healthcare" unmapped in
+    // production. Only keywords and sortOrder are refreshed: pack name and services
+    // may have been edited by a workspace owner through the superadmin editor, and the
+    // seed script must not overwrite those.
     const pack = await prisma.industryPack.upsert({
       where: { slug: definition.slug },
-      update: {},
+      update: {
+        matchKeywords: definition.matchKeywords,
+        sortOrder,
+      },
       create: {
         slug: definition.slug,
         name: definition.name,
