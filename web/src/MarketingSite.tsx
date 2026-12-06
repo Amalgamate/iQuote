@@ -2,7 +2,9 @@
 import { apiRequest } from './api'
 import './MarketingSite.css'
 import ChatbotWidget from './ChatbotWidget'
+import MarketplaceTopNav from './MarketplaceTopNav'
 import { FeaturedIndustryLinks } from './MarketingPages'
+import PublicNav from './PublicNav'
 import heroMockup from './assets/hero-mockup.jpg'
 import featConsidered from './assets/feat-considered.jpg'
 import featLink from './assets/feat-link.jpg'
@@ -462,11 +464,7 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
 
   if (screen === 'landing') {
     return <div className="site-page marketing-home">
-      <header className="site-header">
-        <a href="#top" className="site-brand" aria-label="iQuote home"><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></a>
-        <nav className="site-nav"><a href="/industries">Industries</a><a href="/features">Features</a><a href="/how-it-works">How it works</a><a href="/marketplace">iQuote Market</a><a href="#plans">Plans</a></nav>
-        <div className="site-header-actions"><button className="site-login" onClick={() => { setScreen('login'); setError('') }}>Sign in</button><button className="site-cta site-cta-small" onClick={startSignup}>Start your trial <span>↗</span></button></div>
-      </header>
+      <PublicNav className="pn-bar--marketing" />
       <main id="top">
         <section className="site-hero">
           <div className="hero-copy">
@@ -719,11 +717,7 @@ function MarketLanding() {
   const visibleOpportunities = selectedOpportunityType === 'ALL' ? opportunities : opportunities.filter(item => item.type === selectedOpportunityType)
 
   return <div className="site-page market-page">
-    <header className="site-header">
-      <a href="/about" className="site-brand" aria-label="iQuote home"><span className="site-brand-mark">iQ</span><span className="site-brand-word">i<span className="site-brand-q">Q</span>uote<span className="site-brand-dot">.</span></span></a>
-      <nav className="site-nav" aria-label="Market navigation"><a href="/about">Home</a><a href="#how-market">How it works</a><a href="#vendor-steps">Become a vendor</a></nav>
-      <div className="site-header-actions"><a className="site-cta site-cta-small" href="#vendor-steps">Vendor guide <span>↓</span></a></div>
-    </header>
+    <MarketplaceTopNav />
     <main id="market-top">
       <section className="market-page-hero">
         <div className="market-page-copy">

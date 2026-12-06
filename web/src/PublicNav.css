@@ -1,0 +1,405 @@
+/* ═══════════════════════════════════════════════════════════════════════
+   PublicNav — the one public navigation bar.
+
+   The marketing site and the marketplace used to have separate headers:
+   different logo, different type, different items, and only the
+   marketplace had search. This stylesheet makes them one bar.
+
+   The palette is deliberately identical on both sides. The marketing green
+   (--blue-primary) and the marketplace green (--mh-green) were already the
+   same value, #176b4b, so the only difference between the two looks is the
+   `Market` marker on the brand and which link is active.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* The marketplace search component is used in the bar on every public page,
+   so its tokens have to be in scope outside the marketplace pages too. They
+   are the same values the marketplace already used. */
+:root {
+  --pn-green: #176b4b;
+  --pn-green-dark: #0f4c35;
+  --pn-green-bg: #f0f9f4;
+  --pn-green-border: #d1fae5;
+  --pn-text-dark: #0f172a;
+  --pn-text-body: #374151;
+  --pn-text-muted: #6b7280;
+  --pn-text-placeholder: #9ca3af;
+  --pn-border: #e5e7eb;
+  --pn-border-md: #d1d5db;
+  --pn-font: 'DM Sans', Inter, system-ui, -apple-system, sans-serif;
+
+  /* Aliases so the shared search component picks these up wherever it is used. */
+  --mh-green: var(--pn-green);
+  --mh-green-dark: var(--pn-green-dark);
+  --mh-green-bg: var(--pn-green-bg);
+  --mh-green-border: var(--pn-green-border);
+  --mh-text-dark: var(--pn-text-dark);
+  --mh-text-body: var(--pn-text-body);
+  --mh-text-muted: var(--pn-text-muted);
+  --mh-text-placeholder: var(--pn-text-placeholder);
+  --mh-border: var(--pn-border);
+  --mh-border-md: var(--pn-border-md);
+}
+
+/* ─── The bar ─────────────────────────────────────────────────────── */
+
+.pn-bar {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 18px;
+  height: 68px;
+  padding-inline: clamp(16px, 4vw, 56px);
+  background: #ffffff;
+  border-bottom: 1px solid var(--pn-border);
+  font-family: var(--pn-font);
+  /* The bar must never wrap: when content no longer fits we switch to the
+     mobile burger rather than stacking the logo, search, menu and actions. */
+  flex-wrap: nowrap;
+}
+
+.pn-bar > * { flex-shrink: 0; }
+.pn-bar .pn-search { flex-shrink: 1; }
+
+/* ─── Brand ──────────────────────────────────────────────────────── */
+
+.pn-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pn-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--pn-green);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+}
+
+.pn-brand-word {
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--pn-text-dark);
+}
+
+.pn-brand-q { color: var(--pn-green); font-weight: 900; }
+
+/* The marker says which side of the product the visitor is on, without the
+   wordmark changing shape between pages. */
+.pn-brand-mode {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--pn-green-bg);
+  border: 1px solid var(--pn-green-border);
+  color: var(--pn-green);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+/* ─── Search ─────────────────────────────────────────────────────── */
+
+.pn-search {
+  flex: 1 1 260px;
+  max-width: 380px;
+  min-width: 0;
+}
+
+/* ─── Primary links ──────────────────────────────────────────────── */
+
+.pn-links {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  min-width: 0;
+}
+
+.pn-links > * { flex-shrink: 0; }
+
+.pn-links a {
+  position: relative;
+  padding: 8px 11px;
+  border-radius: 7px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--pn-text-body);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color 120ms ease, background 120ms ease;
+}
+
+.pn-links a:hover {
+  color: var(--pn-green);
+  background: var(--pn-green-bg);
+}
+
+.pn-links a.is-active {
+  color: var(--pn-green);
+  font-weight: 650;
+}
+
+/* The active link gets an underline as well as a colour change, so it is
+   still obvious to someone who cannot see the colour difference. */
+.pn-links a.is-active::after {
+  content: '';
+  position: absolute;
+  left: 11px;
+  right: 11px;
+  bottom: 1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--pn-green);
+}
+
+/* The functions of the product, held together in one quiet frame so the two
+   ends of the business — signing in and the marketplace — read as separate
+   from them rather than as three more menu items. */
+.pn-cluster-frame {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border: 1px solid var(--pn-border);
+  border-radius: 10px;
+  background: #fbfcfb;
+}
+
+.pn-cluster-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pn-cluster-links a { padding: 6px 10px; }
+
+.pn-cluster-links a:hover { background: #ffffff; }
+
+/* The frame's own background would otherwise show through the active pill. */
+.pn-cluster-links a.is-active { background: #ffffff; }
+
+.pn-cluster-links a.is-active::after {
+  left: 10px;
+  right: 10px;
+  bottom: 0;
+}
+
+/* The single marketplace entry point. It is a destination, not a product
+   feature, so it sits outside the frame but stays weightier than a link. */
+.pn-market-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 2px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--pn-border-md);
+  background: #ffffff;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--pn-text-dark);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.pn-market-link:hover {
+  background: var(--pn-green-bg);
+  border-color: var(--pn-green-border);
+  color: var(--pn-green);
+}
+
+/* On a marketplace page the link is where you already are, so it reads as a
+   marker rather than a call to action. */
+.pn-market-link.is-current {
+  background: var(--pn-green);
+  border-color: var(--pn-green);
+  color: #ffffff;
+}
+
+/* ─── Actions ────────────────────────────────────────────────────── */
+
+.pn-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.pn-signin {
+  padding: 8px 14px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: none;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--pn-text-dark);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+
+.pn-signin:hover {
+  border-color: var(--pn-border-md);
+  color: var(--pn-green);
+}
+
+.pn-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 17px;
+  border-radius: 8px;
+  background: var(--pn-green);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 650;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 120ms ease;
+}
+
+.pn-cta:hover { background: var(--pn-green-dark); }
+
+/* ─── Mobile ─────────────────────────────────────────────────────── */
+
+.pn-burger {
+  display: none;
+  width: 38px;
+  height: 38px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--pn-border);
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--pn-text-dark);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.pn-mobile {
+  position: absolute;
+  top: 68px;
+  left: 0;
+  right: 0;
+  display: grid;
+  gap: 2px;
+  padding: 14px clamp(16px, 4vw, 56px) 18px;
+  background: #ffffff;
+  border-bottom: 1px solid var(--pn-border);
+  box-shadow: 0 14px 26px -20px rgba(15, 23, 42, 0.35);
+}
+
+.pn-mobile a {
+  padding: 11px 4px;
+  font-size: 14.5px;
+  font-weight: 500;
+  color: var(--pn-text-body);
+  text-decoration: none;
+  border-bottom: 1px solid #f3f4f6;
+}
+
+.pn-mobile a.is-active { color: var(--pn-green); font-weight: 650; }
+
+.pn-mobile-cta {
+  margin-top: 8px;
+  border: 0 !important;
+  border-radius: 8px;
+  background: var(--pn-green);
+  color: #ffffff !important;
+  text-align: center;
+  font-weight: 650 !important;
+}
+
+/* ─── Marketplace sub-navigation ─────────────────────────────────── */
+
+/* The marketplace's own links live under the main bar on marketplace pages,
+   so the primary menu can stay identical to the marketing site's. */
+.pn-subnav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 10px clamp(16px, 4vw, 56px);
+  background: #ffffff;
+  border-bottom: 1px solid var(--pn-border);
+  font-family: var(--pn-font);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.pn-subnav a {
+  padding: 6px 11px;
+  border-radius: 7px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--pn-text-body);
+  text-decoration: none;
+  transition: color 120ms ease, background 120ms ease;
+}
+
+.pn-subnav a:first-child { margin-left: -11px; }
+
+.pn-subnav a:hover { color: var(--pn-green); background: var(--pn-green-bg); }
+
+.pn-subnav a.is-active {
+  color: var(--pn-green);
+  font-weight: 650;
+  background: var(--pn-green-bg);
+}
+
+/* Marketplace links in the mobile panel are a second level under
+   "Marketplace", so they are indented and quieter than the primary links. */
+.pn-mobile a.pn-mobile-sub {
+  padding-left: 18px;
+  font-size: 13.5px;
+  color: var(--pn-text-muted);
+}
+
+/* ─── Responsive ─────────────────────────────────────────────────── */
+
+@media (max-width: 1180px) {
+  .pn-bar { gap: 14px; }
+  .pn-search { flex: 1 1 180px; max-width: 300px; }
+  .pn-links { gap: 4px; }
+  .pn-cluster-links a { padding-inline: 8px; font-size: 13px; }
+  .pn-market-link { padding-inline: 10px; font-size: 13px; }
+  .pn-actions { gap: 8px; }
+  .pn-signin { padding-inline: 10px; }
+  .pn-cta { padding-inline: 14px; }
+}
+
+@media (max-width: 1060px) {
+  .pn-search { max-width: 220px; flex-basis: 130px; }
+  .pn-links { gap: 2px; }
+  .pn-cluster-links a { padding-inline: 7px; font-size: 12.5px; }
+  .pn-market-link { font-size: 12.5px; padding-inline: 9px; }
+  .pn-signin { display: none; }
+}
+
+@media (max-width: 900px) {
+  .pn-links,
+  .pn-actions,
+  .pn-search { display: none; }
+  .pn-bar { gap: 12px; justify-content: space-between; }
+  .pn-burger { display: inline-flex; }
+}
+
+@media (max-width: 520px) {
+  .pn-bar { height: 62px; }
+  .pn-mobile { top: 62px; }
+  .pn-brand-word { font-size: 16px; }
+}

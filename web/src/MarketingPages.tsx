@@ -1,5 +1,6 @@
 import { useEffect, type CSSProperties, type ReactNode } from 'react'
 import './MarketingPages.css'
+import PublicNav from './PublicNav'
 import { useScopeCatalogue, type Industry, type ScopeCatalogueState } from './useScopeCatalogue'
 
 // The industry list is live (GET /api/public/scopes), not hardcoded here.
@@ -31,15 +32,14 @@ function Brand() {
 }
 
 function SiteHeader() {
-  return <header className="site-header marketing-pages-header">
-    <Brand />
-    <nav className="site-nav" aria-label="Main navigation"><a href="/industries">Industries</a><a href="/features">Features</a><a href="/how-it-works">How it works</a><a href="/marketplace">iQuote Market</a></nav>
-    <div className="site-header-actions"><a className="site-login" href="/business?screen=login">Sign in</a><a className="site-cta site-cta-small" href="/business?screen=signup">Start your trial <span>↗</span></a></div>
-  </header>
+  // The one public navigation bar, shared with the marketplace. Keeping the
+  // same bar on every public page is what makes the two halves of the site
+  // feel like one product rather than two.
+  return <PublicNav className="pn-bar--marketing" />
 }
 
 function SiteFooter() {
-  return <footer className="site-footer marketing-pages-footer"><Brand /><span>Quoting for the work your business does.</span><nav aria-label="Footer navigation"><a href="/industries">Industries</a><a href="/features">Features</a><a href="/marketplace">iQuote Market</a></nav><small>© iQuote</small></footer>
+  return <footer className="site-footer marketing-pages-footer"><Brand /><span>Quoting for the work your business does.</span><nav aria-label="Footer navigation"><a href="/industries">Industries</a><a href="/features">Features</a><a href="/marketplace">Marketplace</a></nav><small>© iQuote</small></footer>
 }
 
 function PageFrame({ children, title, description }: { children: ReactNode; title: string; description: string }) {
