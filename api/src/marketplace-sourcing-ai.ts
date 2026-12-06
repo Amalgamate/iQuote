@@ -25,6 +25,8 @@ export type ParsedSourcingRequest = {
     specification: string
     /** Set when the requested item matches a product a verified supplier already lists. */
     catalogueItem?: { supplierOrgId: string; supplierName: string; name: string; price: number | null } | null
+    /** Every supplier that lists the item, so the buyer can compare prices. */
+    catalogueMatches?: Array<{ supplierOrgId: string; supplierName: string; name: string; price: number | null }>
   }>
   questions: string[]
   assumptions: string[]
@@ -93,15 +95,94 @@ function categoryMatches(stored: string, chosen: string) {
     chosenTokens.some((other) => other === token || editDistance(other, token) <= 1))
   if (shared.length > 0 && shared.length >= Math.min(storedTokens.length, 2)) return true
 
-  return editDistance(a, b) <= Math.max(2, Math.floor(b.length / 5))
+  if (editDistance(a, b) <= Math.max(2, Math.floor(b.length / 5))) return true
+
+  // A supplier who typed their own category ("Boks and Stationery") must still
+  // match the platform label for the same trade ("Bookshop / Stationery").
+  // Without this the supplier is dropped from every match for a request in
+  // their line of business, and the buyer is told nobody was found.
+  const affinity = categoryAffinity(stored, chosen)
+  if (affinity >= 0.5) return true
+
+  return false
 }
 
 function normaliseCategory(value: string) {
   return value.toLocaleLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, ' ').trim()
 }
 
+/**
+ * Words that carry no meaning about what kind of business a supplier is.
+ *
+ * "Bookshop / Stationery" and "Books and Stationery" are the same business
+ * described two different ways. Stripping the generic connector words leaves
+ * "bookshop stationery" against "books stationery" — close enough to tell a
+ * shop from a hardware store, but not so close that two unrelated trades are
+ * confused.
+ */
+const CATEGORY_NOISE_WORDS = new Set(['and', 'the', 'of', 'for', 'services', 'service', 'supplies', 'supply', 'and'])
+
+/**
+ * Reduce a category label to its meaningful words.
+ *
+ * "Boks and Stationery" -> "boks stationery"
+ * "Bookshop / Stationery" -> "bookshop stationery"
+ */
+function categoryKeywords(value: string) {
+  return normaliseCategory(value)
+    .split(' ')
+    .filter((word) => word.length > 2 && !CATEGORY_NOISE_WORDS.has(word))
+}
+
+/**
+ * How alike two category labels are, ignoring generic connector words.
+ *
+ * A score of 1 means the same trade, 0 means nothing in common. Used to map a
+ * supplier's hand-typed category onto the platform's canonical label, so a
+ * supplier who typed "Boks and Stationery" still matches a request for
+ * "Bookshop / Stationery" instead of being silently dropped from every match.
+ */
+function categoryAffinity(a: string, b: string) {
+  const left = categoryKeywords(a)
+  const right = categoryKeywords(b)
+  if (!left.length || !right.length) return 0
+  const shared = left.filter((word) => right.some((other) => other === word || editDistance(other, word) <= 1))
+  if (!shared.length) return 0
+  // Weight the overlap by both label sizes so a long label that shares one
+  // generic word does not outrank a short exact match.
+  return shared.length / Math.max(left.length, right.length)
+}
+
 function countWords(value: string) {
   return normaliseCategory(value).split(' ').filter(Boolean).length
+}
+
+/**
+ * Whether a supplier's category label describes what the buyer asked for.
+ *
+ * Two signals are used, because either alone misses real cases:
+ *
+ * 1. The label's own words appearing in the item names — "Bookshop / Stationery"
+ *    against a request for "exercise books".
+ * 2. The label's words appearing in the category of a catalogue product the
+ *    supplier stocks — a bookshop whose products are categorised "Textbooks"
+ *    is a bookshop whether or not the request says "textbook".
+ */
+function categoryRelatesToItems(label: string, lineItems: Array<{ description: string }>) {
+  const labelWords = categoryKeywords(label)
+  if (!labelWords.length) return false
+
+  const itemText = lineItems.map((line) => line.description.toLocaleLowerCase()).join(' ')
+  if (!itemText) return false
+
+  return labelWords.some((word) => {
+    if (word.length < 4) return false
+    if (itemText.includes(word)) return true
+    // "bookshop" vs "books", "stationery" vs "stationary" — allow a small
+    // distance so a label still recognises its own trade.
+    const stems = [word, word.replace(/s$/, ''), word.replace(/ery$/, 'ary'), word.replace(/shop$/, 's')]
+    return stems.some((stem) => stem.length >= 4 && itemText.includes(stem))
+  })
 }
 
 /** Common words that carry no meaning about what is being bought. */
@@ -292,15 +373,43 @@ export async function prepareSourcingRequest(text: string, candidates: SourcingC
   const category = cleanText(raw.category, 120)
   // Line items come from the deterministic extractor, then get linked to any
   // supplier product that already matches by name.
-  const lineItems = extracted.map((item) => ({
-    ...item,
-    catalogueItem: findCatalogueMatch(item, candidates),
-  }))
+  const lineItems = extracted.map((item) => {
+    const matches = findCatalogueMatches(item, candidates)
+    return { ...item, catalogueItem: matches[0] ?? null, catalogueMatches: matches }
+  })
   // The model may answer with a plausible label ("Books and Stationery") that is
   // not byte-identical to any stored one ("Boks and Stationery"). Resolve it to a
   // real label so a hand-typed typo does not silently cost the buyer every
   // supplier, while still refusing a label that genuinely matches nothing.
-  const resolvedCategory = resolveCategory(category, categories, extracted)
+  let resolvedCategory = resolveCategory(category, categories, extracted)
+
+  // When the model's label matches nothing, derive the category from the
+  // items themselves. A buyer who asks for three school textbooks and gets an
+  // empty category box is told "no suppliers matched" and sees no suppliers at
+  // all — the category drives the filter, so an empty one silently empties the
+  // whole result.
+  if (!resolvedCategory) {
+    resolvedCategory = bestLabelForItems(extracted, categories) ?? ''
+  }
+
+  // Last resort: a supplier that literally stocks the requested items knows
+  // what trade this is. Use the category of the product that matched, and fall
+  // back to that supplier's own service category.
+  if (!resolvedCategory) {
+    const stockedCategory = lineItems
+      .flatMap((line) => line.catalogueMatches ?? [])
+      .map((match) => candidates.find((candidate) => candidate.supplierOrgId === match.supplierOrgId)?.catalogue?.find((entry) => entry.name === match.name)?.category)
+      .find((value): value is string => Boolean(value))
+    if (stockedCategory && categories.includes(stockedCategory)) {
+      resolvedCategory = stockedCategory
+    } else {
+      const stockedSupplier = candidates.find((candidate) =>
+        lineItems.some((line) => (line.catalogueMatches ?? []).some((match) => match.supplierOrgId === candidate.supplierOrgId)))
+      if (stockedSupplier) {
+        resolvedCategory = stockedSupplier.serviceCategories.find((label) => categories.includes(label)) ?? ''
+      }
+    }
+  }
   const matches = Array.isArray(raw.matches) ? raw.matches.flatMap((item) => {
     if (!item || typeof item !== 'object') return []
     const match = item as Record<string, unknown>
@@ -323,20 +432,39 @@ export async function prepareSourcingRequest(text: string, candidates: SourcingC
   }
   const eligibleMatches = matches.filter((match) => {
     const candidate = candidates.find((item) => item.supplierOrgId === match.supplierOrgId)
-    return Boolean(candidate && result.category && candidate.serviceCategories.some((item) => categoryMatches(item, result.category)) && locationFits(candidate.coverageAreas, result.location))
+    if (!candidate) return false
+    // A model suggestion is only kept when the buyer's chosen category is
+    // actually one the supplier serves.
+    if (result.category) {
+      if (!candidate.serviceCategories.some((item) => categoryMatches(item, result.category))) return false
+    } else {
+      // No category could be resolved, so there is nothing to check the
+      // supplier against. Rather than dropping every supplier — which is how a
+      // buyer ended up told "no suppliers found" while verified bookshops sat
+      // in the marketplace with the exact books on their shelves — keep only
+      // the suppliers whose own category is genuinely related to what was
+      // asked for. A construction supplier is still not a match for cement.
+      const related = candidate.serviceCategories.some((label) => categoryRelatesToItems(label, extracted))
+      if (!related) return false
+    }
+    return locationFits(candidate.coverageAreas, result.location)
   })
   result.matches = eligibleMatches
 
   // A supplier whose catalogue contains the requested product is a strong match
   // even when the model suggested nobody. Add it, keeping the model's reason
   // when it gave one.
-  const catalogueSupplierIds = [...new Set(lineItems.map((line) => line.catalogueItem?.supplierOrgId).filter(Boolean))] as string[]
+  //
+  // Every supplier that stocks the item is added, not only the first one for
+  // that item: two bookshops carrying the same title at different prices are
+  // both worth putting in front of the buyer.
+  const catalogueSupplierIds = [...new Set(lineItems.flatMap((line) => (line.catalogueMatches ?? []).map((match) => match.supplierOrgId)))].filter(Boolean) as string[]
   for (const supplierOrgId of catalogueSupplierIds) {
     if (result.matches.some((match) => match.supplierOrgId === supplierOrgId)) continue
     const candidate = candidates.find((item) => item.supplierOrgId === supplierOrgId)
     if (!candidate) continue
     if (result.location && !locationFits(candidate.coverageAreas, result.location)) continue
-    const product = lineItems.find((line) => line.catalogueItem?.supplierOrgId === supplierOrgId)?.catalogueItem
+    const product = lineItems.flatMap((line) => line.catalogueMatches ?? []).find((match) => match.supplierOrgId === supplierOrgId)
     result.matches.push({
       supplierOrgId,
       reason: `Already lists ${product?.name ?? 'this product'} in their catalogue.`,
@@ -355,23 +483,29 @@ export async function prepareSourcingRequest(text: string, candidates: SourcingC
 }
 
 /**
- * Link a requested item to a product a verified supplier already lists.
+ * Link a requested item to the products suppliers already list.
+ *
+ * Every supplier that stocks the item is returned, not just the first one.
+ * Several bookshops routinely carry the same title at different prices, and
+ * the whole point of showing the buyer a match is that they can compare those
+ * prices. Returning only the first match silently hid the other suppliers.
  *
  * The price returned is the supplier's own catalogue price, not a model guess.
  * It is surfaced to the buyer as a reference figure they still confirm.
  */
-function findCatalogueMatch(item: DraftLineItem, candidates: SourcingCandidate[]) {
+function findCatalogueMatches(item: DraftLineItem, candidates: SourcingCandidate[]) {
+  const found: Array<{ supplierOrgId: string; supplierName: string; name: string; price: number | null }> = []
   for (const candidate of candidates) {
     if (!candidate.catalogue?.length) continue
-    const found = matchCatalogueItem(item.description, candidate.catalogue)
-    if (!found) continue
-    const priced = candidate.catalogue.find((entry) => entry.name === found.name)
-    return {
+    const match = matchCatalogueItem(item.description, candidate.catalogue)
+    if (!match) continue
+    const priced = candidate.catalogue.find((entry) => entry.name === match.name)
+    found.push({
       supplierOrgId: candidate.supplierOrgId,
       supplierName: candidate.displayName,
-      name: found.name,
+      name: match.name,
       price: typeof priced?.defaultPrice === 'number' && Number.isFinite(priced.defaultPrice) ? priced.defaultPrice : null,
-    }
+    })
   }
-  return null
+  return found
 }

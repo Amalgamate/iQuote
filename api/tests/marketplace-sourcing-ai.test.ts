@@ -236,4 +236,93 @@ describe('catalogue matching', () => {
     const prompt = JSON.stringify(mocked.mock.calls[0][0])
     expect(prompt).toContain('Kenya Primary Atlas (Reference Books)')
   })
+
+  /**
+   * Regression: only the first matching supplier was ever returned.
+   *
+   * Several bookshops routinely carry the same title at different prices, and
+   * the whole point of showing a match is that the buyer can compare those
+   * prices. Returning one supplier hid the rest of the market.
+   */
+  it('links every supplier that stocks the item', async () => {
+    const twoShops = [
+      supplier('s-book-1', ['Bookshop / Stationery'], ['Isiolo'], [{ name: 'Oxford Kiswahili Kitukuzwe', category: 'Textbooks', defaultPrice: 520 }]),
+      supplier('s-book-2', ['Bookshop / Stationery'], ['Isiolo'], [{ name: 'Oxford Kiswahili Kitukuzwe', category: 'Textbooks', defaultPrice: 550 }]),
+    ]
+    aiFails()
+    const out = await prepareSourcingRequest('Oxford Kiswahili Kitukuzwe x 40', twoShops)
+    expect(out.request.lineItems[0].catalogueMatches).toHaveLength(2)
+    expect(out.suppliers.map((x) => x.supplierOrgId).sort()).toEqual(['s-book-1', 's-book-2'])
+  })
+
+  it('keeps each supplier’s own price on the item', async () => {
+    const twoShops = [
+      supplier('s-book-1', ['Bookshop / Stationery'], ['Isiolo'], [{ name: 'Oxford Kiswahili Kitukuzwe', category: 'Textbooks', defaultPrice: 520 }]),
+      supplier('s-book-2', ['Bookshop / Stationery'], ['Isiolo'], [{ name: 'Oxford Kiswahili Kitukuzwe', category: 'Textbooks', defaultPrice: 550 }]),
+    ]
+    aiFails()
+    const out = await prepareSourcingRequest('Oxford Kiswahili Kitukuzwe x 40', twoShops)
+    const prices = (out.request.lineItems[0].catalogueMatches ?? []).map((m) => m.price).sort()
+    expect(prices).toEqual([520, 550])
+  })
+})
+
+/**
+ * The Grade 7 booklist as a buyer pasted it, against the marketplace as it
+ * actually stands: several verified bookshops carrying the three titles.
+ *
+ * This produced "0 verified suppliers matched" in production while the books
+ * were sitting in the suppliers' catalogues.
+ */
+describe('a school booklist finds the bookshops that stock it', () => {
+  const bookshops = [
+    supplier('s-book-1', ['Bookshop / Stationery'], ['Isiolo'], [
+      { name: 'Oxford Kiswahili Kitukuzwe', category: 'Textbooks', defaultPrice: 520 },
+      { name: 'Longhorn Mathematics Learner', category: 'Textbooks', defaultPrice: 480 },
+      { name: 'KLB Secondary Physics', category: 'Textbooks', defaultPrice: 450 },
+    ]),
+    supplier('s-book-2', ['Bookshop / Stationery'], ['Nairobi'], [
+      { name: 'Oxford Kiswahili Kitukuzwe', category: 'Textbooks', defaultPrice: 550 },
+      { name: 'Longhorn Mathematics Learner', category: 'Textbooks', defaultPrice: 510 },
+      { name: 'KLB Secondary Physics', category: 'Textbooks', defaultPrice: 470 },
+    ]),
+  ]
+
+  const booklist = [
+    'Grade 7 Booklist – Mombasa Road Academy',
+    'Oxford Kiswahili Kitukuzwe x 40',
+    'Longhorn Mathematics Learner x 120',
+    'KLB Secondary Physics x 35',
+  ].join('\n')
+
+  it('reads only the three books, not the list title', async () => {
+    aiFails()
+    const out = await prepareSourcingRequest(booklist, bookshops)
+    expect(out.request.lineItems.map((line) => line.description)).toEqual([
+      'Oxford Kiswahili Kitukuzwe',
+      'Longhorn Mathematics Learner',
+      'KLB Secondary Physics',
+    ])
+  })
+
+  it('matches both bookshops even when the model returns no category', async () => {
+    // The model's category was empty in production, which filtered every
+    // supplier away and told the buyer nobody was found.
+    aiReturns({ title: '', description: '', category: '', location: '', lineItems: [], questions: [], assumptions: [], matches: [] })
+    const out = await prepareSourcingRequest(booklist, bookshops)
+    expect(out.suppliers.map((x) => x.supplierOrgId).sort()).toEqual(['s-book-1', 's-book-2'])
+  })
+
+  it('does not offer a supplier from an unrelated trade', async () => {
+    const mixed = [...bookshops, supplier('s-build', ['Construction & Building Materials'], ['Nairobi'])]
+    aiReturns({ title: '', description: '', category: '', location: '', lineItems: [], questions: [], assumptions: [], matches: [] })
+    const out = await prepareSourcingRequest(booklist, mixed)
+    expect(out.suppliers.map((x) => x.supplierOrgId)).not.toContain('s-build')
+  })
+
+  it('gives the request a category derived from the stocked books', async () => {
+    aiReturns({ title: '', description: '', category: '', location: '', lineItems: [], questions: [], assumptions: [], matches: [] })
+    const out = await prepareSourcingRequest(booklist, bookshops)
+    expect(out.request.category).toBe('Bookshop / Stationery')
+  })
 })
