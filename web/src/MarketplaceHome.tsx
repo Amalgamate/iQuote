@@ -29,11 +29,6 @@ interface ScopeTile {
 
 type SourcingState = 'idle' | 'searching'
 
-interface AssistantMessage {
-  role: 'agent' | 'user'
-  text: string
-}
-
 /* ─── Demo suppliers ─────────────────────────────────────────────── */
 const DEMO_SUPPLIERS: SupplierCard[] = [
   { orgId: 'demo-1', displayName: 'Greenleaf Office Supplies', businessType: 'Office & Technology', country: 'Nairobi, Kenya', logoUrl: null, description: 'Office furniture, stationery and ICT equipment.', serviceCategories: [], verified: false },
@@ -80,9 +75,6 @@ const PROCESS_STEPS = [
   },
 ]
 
-/* ─── Assistant helpers ──────────────────────────────────────────── */
-
-
 /* ─── Component ──────────────────────────────────────────────────── */
 interface Props { onNavigateToAuth?: () => void }
 
@@ -91,9 +83,6 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [sourcingState, setSourcingState] = useState<SourcingState>('idle')
   const [sourcingError, setSourcingError] = useState('')
-  const [assistantOpen, setAssistantOpen] = useState(false)
-  const [assistantMessages, setAssistantMessages] = useState<AssistantMessage[]>([])
-  const [assistantInput, setAssistantInput] = useState('')
   const [suppliers, setSuppliers] = useState<SupplierCard[]>([])
   const [scopeTiles, setScopeTiles] = useState<ScopeTile[]>([])
   const [suppliersLoaded, setSuppliersLoaded] = useState(false)
@@ -119,15 +108,6 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
       .catch(() => { if (!cancelled) setScopeTiles([]) })
     return () => { cancelled = true }
   }, [])
-
-  useEffect(() => {
-    if (assistantOpen && assistantMessages.length === 0) {
-      setAssistantMessages([
-        { role: 'agent', text: "Hello! I'm your iQuote sourcing assistant. 👋" },
-        { role: 'agent', text: "What are you looking to source today?" },
-      ])
-    }
-  }, [assistantOpen, assistantMessages.length])
 
   const displayedSuppliers = suppliersLoaded && suppliers.length === 0 ? DEMO_SUPPLIERS : suppliers
   const isDemo = suppliersLoaded && suppliers.length === 0
@@ -161,15 +141,6 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
   const handlePromptClick = (prompt: string) => {
     setInputText(prompt)
     setTimeout(() => textareaRef.current?.focus(), 50)
-  }
-
-  const handleAssistantSend = (text?: string) => {
-    const msg = text ?? assistantInput
-    if (!msg.trim()) return
-    setAssistantMessages(prev => [...prev, { role: 'user', text: msg }])
-    setAssistantInput('')
-    setInputText(msg)
-    setAssistantMessages(prev => [...prev, { role: 'agent', text: 'I’ve added that to your sourcing request. Start sourcing to have iQuote structure the details and find matching verified suppliers on the platform.' }])
   }
 
   const handleScrollToPanel = () => {
@@ -375,49 +346,6 @@ export default function MarketplaceHome({ onNavigateToAuth }: Props) {
 
       {/* ══ FOOTER ═══════════════════════════════════════════════════ */}
       <PublicFooter market />
-
-      {/* ══ FLOATING ASSISTANT ═══════════════════════════════════════ */}
-      <button type="button" className="mh-assistant-fab" onClick={() => setAssistantOpen(o => !o)} aria-label="Ask iQuote assistant">
-        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M18 10c0 3.866-3.582 7-8 7a8.996 8.996 0 01-3.286-.62L2 18l1.306-3.496A6.76 6.76 0 012 10c0-3.866 3.582-7 8-7s8 3.134 8 7z"/>
-        </svg>
-        Ask iQuote
-      </button>
-
-      {assistantOpen && (
-        <div className="mh-assistant-panel" role="dialog" aria-label="iQuote Assistant">
-          <div className="mh-assistant-header">
-            <h4>iQuote Assistant</h4>
-            <button type="button" className="mh-assistant-close" onClick={() => setAssistantOpen(false)} aria-label="Close">×</button>
-          </div>
-          <div className="mh-assistant-messages">
-            {assistantMessages.map((msg, i) => (
-              <div key={i} className={msg.role === 'agent' ? 'mh-msg-agent' : 'mh-msg-user'}>{msg.text}</div>
-            ))}
-          </div>
-          {assistantMessages.every(m => m.role === 'agent') && (
-            <div className="mh-quick-replies">
-              {['Office equipment', 'Construction materials', 'Medical supplies', 'Something else'].map(qr => (
-                <button key={qr} type="button" className="mh-quick-reply" onClick={() => handleAssistantSend(qr)}>{qr}</button>
-              ))}
-            </div>
-          )}
-          <div className="mh-assistant-input-row">
-            <input
-              className="mh-assistant-input"
-              placeholder="Type your question..."
-              value={assistantInput}
-              onChange={e => setAssistantInput(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') handleAssistantSend() }}
-            />
-            <button type="button" className="mh-assistant-send" onClick={() => handleAssistantSend()} aria-label="Send">
-              <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M19 10H1M13 4l6 6-6 6"/>
-              </svg>
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   )
 }
