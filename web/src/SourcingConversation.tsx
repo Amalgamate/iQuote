@@ -176,7 +176,7 @@ export default function SourcingConversation({ signedIn }: { signedIn: boolean }
 
   const invite = async () => {
     const preview = latestPreview()
-    if (!preview || !selected.length) return
+    if (!preview) return
     setBusy(true)
     try {
       let profile = await apiRequest<{ profile: { role: string } | null }>('/api/marketplace/profile')
@@ -200,17 +200,25 @@ export default function SourcingConversation({ signedIn }: { signedIn: boolean }
         }),
       })
       await apiRequest(`/api/marketplace/rfqs/${encodeURIComponent(created.rfq.id)}/publish`, { method: 'POST' })
-      const invitation = await apiRequest<{ emailSent: number; whatsAppSent: number }>(
-        `/api/marketplace/rfqs/${encodeURIComponent(created.rfq.id)}/invite`,
-        { method: 'POST', body: JSON.stringify({ supplierOrgIds: selected, emailSupplierOrgIds: emailTargets, whatsAppSupplierOrgIds: whatsAppTargets, message: 'Please review the attached requirements and send your best quotation through iQuote.' }) },
-      )
+      let invitation = { emailSent: 0, whatsAppSent: 0 }
+      if (selected.length > 0) {
+        invitation = await apiRequest<{ emailSent: number; whatsAppSent: number }>(
+          `/api/marketplace/rfqs/${encodeURIComponent(created.rfq.id)}/invite`,
+          { method: 'POST', body: JSON.stringify({ supplierOrgIds: selected, emailSupplierOrgIds: emailTargets, whatsAppSupplierOrgIds: whatsAppTargets, message: 'Please review the attached requirements and send your best quotation through iQuote.' }) },
+        )
+      }
       sessionStorage.removeItem(PENDING_KEY)
       setSent({ rfqId: created.rfq.id, emailSent: invitation.emailSent, whatsAppSent: invitation.whatsAppSent })
+      const sentViaChannels = invitation.emailSent + invitation.whatsAppSent
       setMessages((current) => [...current, {
         id: nextId(),
         role: 'agent',
         kind: 'text',
-        text: `Done — your request is live and ${selected.length} supplier${selected.length === 1 ? '' : 's'} ${selected.length === 1 ? 'has' : 'have'} been invited. Replies arrive in your inbox.`,
+        text: selected.length
+          ? `Done — your request is live and ${selected.length} supplier${selected.length === 1 ? '' : 's'} ${selected.length === 1 ? 'has' : 'have'} been invited. Replies arrive in your inbox.`
+          : sentViaChannels
+            ? `Done — your request is live. ${sentViaChannels} supplier${sentViaChannels === 1 ? '' : 's'} ${sentViaChannels === 1 ? 'has' : 'have'} been invited. Replies arrive in your inbox.`
+            : 'Done — your request is live. No verified suppliers matched your category, so we will review and route it manually. Replies arrive in your inbox.',
       }])
     } catch (error) {
       setMessages((current) => [...current, {
@@ -226,8 +234,6 @@ export default function SourcingConversation({ signedIn }: { signedIn: boolean }
 
   const canInvite = (preview: Preview) =>
     signedIn &&
-    selected.length > 0 &&
-    preview.suppliers.length > 0 &&
     preview.request.lineItems.every((line) => line.quantity && line.description.trim()) &&
     Boolean(preview.request.category.trim())
 
@@ -363,13 +369,22 @@ export default function SourcingConversation({ signedIn }: { signedIn: boolean }
                           disabled={busy || !canInvite(preview)}
                           onClick={() => void invite()}
                         >
-                          {busy ? 'Sending…' : selected.length ? `Invite ${selected.length} supplier${selected.length === 1 ? '' : 's'} →` : 'Select suppliers to invite'}
+                          {busy
+                            ? 'Sending…'
+                            : selected.length
+                              ? `Invite ${selected.length} supplier${selected.length === 1 ? '' : 's'} →`
+                              : preview.suppliers.length
+                                ? 'Select suppliers to invite'
+                                : 'Publish request →'}
                         </button>
                       ) : (
                         <button
                           type="button"
                           className="sc-primary"
-                          disabled={!selected.length || !preview.request.lineItems.every((line) => line.quantity)}
+                          disabled={
+                            !preview.request.lineItems.every((line) => line.quantity && line.description.trim()) ||
+                            !preview.request.category.trim()
+                          }
                           onClick={() => {
                             sessionStorage.setItem(PENDING_KEY, JSON.stringify(preview))
                             window.location.href = '/business?screen=login&next=%2Fmarketplace%2Fsource%3Fmode%3Dconversation'
