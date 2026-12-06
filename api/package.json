@@ -8,6 +8,7 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "seed:industry-packs": "tsx src/seed-industry-packs.ts",
+    "db:drift": "node scripts/check-migration-drift.mjs",
     "test": "vitest run",
     "test:watch": "vitest"
   },

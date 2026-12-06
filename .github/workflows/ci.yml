@@ -16,6 +16,8 @@ jobs:
 
     env:
       DATABASE_URL: postgresql://iquote:iquote_test@localhost:5432/iquote_test?schema=public
+      # Separate database used to replay migrations for the drift check.
+      SHADOW_DATABASE_URL: postgresql://iquote:iquote_test@localhost:5432/iquote_shadow?schema=public
 
     services:
       postgres:
@@ -56,6 +58,19 @@ jobs:
       - name: Generate Prisma client
         working-directory: api
         run: npx prisma generate
+
+      - name: Create shadow database
+        run: |
+          PGPASSWORD=iquote_test psql \
+            -h localhost -U iquote -d iquote_test \
+            -c 'CREATE DATABASE iquote_shadow;'
+
+      # Fails if prisma/migrations and prisma/schema.prisma disagree.
+      # This is the check that catches objects `prisma db push` silently drops,
+      # such as partial unique indexes with a WHERE clause.
+      - name: Check migration drift
+        working-directory: api
+        run: npm run db:drift
 
       - name: Run database migrations
         working-directory: api
