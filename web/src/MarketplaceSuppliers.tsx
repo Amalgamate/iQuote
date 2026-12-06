@@ -4,6 +4,7 @@ import MarketplaceTopNav from './MarketplaceTopNav'
 import PublicFooter from './PublicFooter'
 import { Skeleton } from './PageLoader'
 import { publicApiUrl } from './api'
+import CountryFilter from './CountryFilter'
 
 /**
  * Verified supplier directory at `/marketplace/suppliers`.
@@ -107,16 +108,13 @@ export default function MarketplaceSuppliers() {
                 </button>
               ))}
             </div>
-            <label className="msr-country-label" htmlFor="msr-country">Supplier based in</label>
-            <select id="msr-country" className="msr-country-select" value={country} onChange={(event) => { setCountry(event.target.value); setPage(1) }}>
-              <option value="">All markets</option>
-              {supplierRegions.map((region) => (
-                <optgroup key={region.label} label={region.label}>
-                  {region.countries.map((name) => <option key={name} value={name}>{name}</option>)}
-                </optgroup>
-              ))}
-            </select>
-            <p className="msr-country-note">Shows the supplier’s registered business country. Shipping availability is confirmed with each supplier.</p>
+            <CountryFilter
+              id="msr-country"
+              label="Supplier based in"
+              regions={supplierRegions}
+              value={country}
+              onChange={(value) => { setCountry(value); setPage(1) }}
+            />
           </aside>
 
           <section className="msr-content" aria-label="Suppliers">
