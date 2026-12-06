@@ -3431,10 +3431,62 @@ app.get('/api/public/marketplace/search-results', publicRateLimit, async (req, r
     }),
     prisma.marketplaceProfile.count({ where }),
   ])
+
+  // A supplier who sells a matching product is a match for that product.
+  //
+  // The type-ahead already folds these in, so "banner" offers Signura Kenya
+  // because she sells "Banner Printing". The results page only searched
+  // profile fields, so it answered the same query with "no suppliers matched"
+  // and the buyer lost the result they had just been shown. Both endpoints now
+  // agree: a product hit always surfaces its supplier.
+  const productSupplierIds = await prisma.serviceItem.findMany({
+    where: {
+      active: true,
+      organisation: {
+        marketplaceProfile: { is: { verificationStatus: 'VERIFIED', role: { in: ['SUPPLIER', 'BOTH'] } } },
+      },
+      OR: [
+        { name: { contains: q, mode: 'insensitive' } },
+        { category: { contains: q, mode: 'insensitive' } },
+        { description: { contains: q, mode: 'insensitive' } },
+        { sku: { contains: q, mode: 'insensitive' } },
+        { isbn: { contains: q, mode: 'insensitive' } },
+      ],
+    },
+    orderBy: [{ name: 'asc' }],
+    take: MARKETPLACE_SEARCH_LIMITS.items,
+    select: { organisationId: true },
+    distinct: ['organisationId'],
+  })
+  const productSupplierIdList = productSupplierIds.map((row) => row.organisationId)
+
+  // Only look up the suppliers the page still has room for, and only when the
+  // profile search did not already return them.
+  const alreadyListed = new Set(profiles.map((profile) => profile.organisationId))
+  const extraSupplierIds = productSupplierIdList.filter((id) => !alreadyListed.has(id)).slice(0, limit)
+  const extraSuppliers = extraSupplierIds.length
+    ? await prisma.marketplaceProfile.findMany({
+        where: { organisationId: { in: extraSupplierIds }, verificationStatus: 'VERIFIED' },
+        orderBy: [{ verifiedAt: 'desc' }, { displayName: 'asc' }],
+        select: {
+          organisationId: true,
+          displayName: true,
+          description: true,
+          serviceCategories: true,
+          coverageAreas: true,
+          logoUrl: true,
+          organisation: { select: { businessType: true, country: true, logoUrl: true } },
+        },
+      })
+    : []
+
+  const combined = [...profiles, ...extraSuppliers]
+  const combinedTotal = total + Math.max(productSupplierIdList.length - alreadyListed.size, 0)
+
   res.json({
     query: q,
     group,
-    results: profiles.map((profile) => ({
+    results: combined.map((profile) => ({
       orgId: profile.organisationId,
       displayName: profile.displayName,
       description: profile.description,
@@ -3443,9 +3495,9 @@ app.get('/api/public/marketplace/search-results', publicRateLimit, async (req, r
       businessType: profile.organisation.businessType,
       logoUrl: profile.logoUrl ?? profile.organisation.logoUrl,
     })),
-    total,
+    total: combinedTotal,
     page,
-    pages: Math.ceil(total / limit),
+    pages: Math.ceil(combinedTotal / limit),
   })
 })
 

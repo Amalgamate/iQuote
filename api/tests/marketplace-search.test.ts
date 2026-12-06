@@ -139,4 +139,24 @@ describe('Public marketplace search', { skip: !TEST_DB && 'No DATABASE_URL — s
     expect(response.status).toBe(200)
     expect(Array.isArray(response.body.suppliers)).toBe(true)
   })
+
+  /**
+   * The type-ahead offers a supplier because she sells a matching product, so
+   * the results page must offer her too.
+   *
+   * The results page used to search profile fields only, so it answered "banner"
+   * with "no suppliers matched" immediately after the search bar had just shown
+   * that supplier. The buyer clicked through and lost the result they had just
+   * been shown.
+   */
+  it('shows a product supplier on the results page, not only in the type-ahead', async () => {
+    const typeAhead = await request(app).get('/api/public/marketplace/search').query({ q: `Banner Printing ${testId}` })
+    const typeAheadSuppliers = typeAhead.body.suppliers.map((supplier: { orgId: string }) => supplier.orgId)
+    expect(typeAheadSuppliers).toContain(supplierOrgId)
+
+    const results = await request(app).get('/api/public/marketplace/search-results')
+      .query({ group: 'suppliers', q: `Banner Printing ${testId}` })
+    expect(results.body.results.map((supplier: { orgId: string }) => supplier.orgId)).toContain(supplierOrgId)
+    expect(results.body.total).toBeGreaterThan(0)
+  })
 })
