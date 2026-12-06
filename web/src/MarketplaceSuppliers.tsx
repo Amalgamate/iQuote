@@ -29,17 +29,31 @@ type IndustryType = { slug: string; name: string }
 const supplierRegions = [
   { label: 'East Africa', countries: ['Kenya', 'Uganda', 'Tanzania', 'Rwanda', 'Burundi', 'South Sudan', 'DR Congo', 'Somalia'] },
   { label: 'Other Africa', countries: ['South Africa', 'Nigeria', 'Ghana', 'Ethiopia'] },
-  { label: 'Asia & Middle East', countries: ['China', 'India', 'United Arab Emirates', 'Malaysia', 'Japan'] },
+  { label: 'Asia & Middle East', countries: ['China', 'India', 'United Arab Emirates', 'Malaysia', 'Japan', 'Turkey'] },
   { label: 'Europe', countries: ['Germany', 'United Kingdom', 'Italy'] },
 ]
 
 const PAGE_SIZE = 24
 
+/**
+ * The country named in `?country=`, so the market links in the sub-nav
+ * (`/marketplace/suppliers?country=Japan`) open the list already filtered
+ * instead of dropping the reader on the unfiltered directory.
+ */
+function countryFromUrl(): string {
+  const value = new URLSearchParams(window.location.search).get('country')
+  if (!value) return ''
+  const known = supplierRegions.flatMap((region) => region.countries)
+  // Match case-insensitively so a hand-typed or lower-cased link still lands,
+  // but hand the API the canonical spelling it stores.
+  return known.find((country) => country.toLowerCase() === value.trim().toLowerCase()) ?? ''
+}
+
 export default function MarketplaceSuppliers() {
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
   const [types, setTypes] = useState<IndustryType[]>([])
   const [category, setCategory] = useState('')
-  const [country, setCountry] = useState('')
+  const [country, setCountry] = useState(countryFromUrl)
   const [page, setPage] = useState(1)
   const [pages, setPages] = useState(1)
   const [total, setTotal] = useState(0)
@@ -77,6 +91,27 @@ export default function MarketplaceSuppliers() {
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [category, country, page])
+
+  /**
+   * Keeps `?country=` in the address bar in step with the filter, so a filtered
+   * view can be shared and the back button returns to it. `replaceState` rather
+   * than `pushState`: changing a filter is not a navigation step worth a history
+   * entry each time.
+   */
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    if (country) params.set('country', country)
+    else params.delete('country')
+    const query = params.toString()
+    const next = `${window.location.pathname}${query ? `?${query}` : ''}`
+    if (next !== `${window.location.pathname}${window.location.search}`) {
+      window.history.replaceState(window.history.state, '', next)
+      // `replaceState` fires no event, so the sub-nav (which reads `?country=`
+      // to decide which market link is active) has no way to know the filter
+      // changed. Announce it ourselves.
+      window.dispatchEvent(new Event('iquote:locationchange'))
+    }
+  }, [country])
 
   return (
     <div className="mh-root">
@@ -147,6 +182,11 @@ export default function MarketplaceSuppliers() {
               <div className="msr-empty">
                 <p>{category || country ? `No verified suppliers${category ? ` in ${category}` : ''}${country ? ` based in ${country}` : ''} yet.` : 'No verified suppliers have joined yet.'}</p>
                 <a href="/marketplace/source?mode=conversation" className="msr-empty-link">Describe what you need and we will find matches →</a>
+                {/* A country link that lands on nothing still has to lead
+                    somewhere, so the reader is never stuck on an empty market. */}
+                {country && (
+                  <a href="/marketplace/suppliers" className="msr-empty-link">See suppliers in every market →</a>
+                )}
               </div>
             ) : (
               <div className="msr-supplier-grid">

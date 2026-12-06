@@ -50,6 +50,14 @@ export const MARKETPLACE_LINKS = [
   { label: 'Categories', href: '/marketplace#categories' },
   { label: 'Suppliers', href: '/marketplace/suppliers' },
   { label: 'China', href: '/marketplace/china' },
+  // Country markets. These land on the suppliers list filtered to that country
+  // rather than on a bespoke page: the list is the real inventory, so a market
+  // with no suppliers yet says so plainly instead of describing a lane that
+  // does not exist. China keeps its own page because that lane has a written
+  // plan behind it and nothing to list yet.
+  { label: 'UK', href: '/marketplace/suppliers?country=United%20Kingdom' },
+  { label: 'Japan', href: '/marketplace/suppliers?country=Japan' },
+  { label: 'Turkey', href: '/marketplace/suppliers?country=Turkey' },
 ]
 
 type Props = {
@@ -68,8 +76,24 @@ type Props = {
 
 /** True when `href` is the page currently being viewed. */
 function isActive(pathname: string, href: string): boolean {
-  const path = href.split('#')[0]
+  const [rawPath, rawQuery] = href.split('?')
+  const path = rawPath.split('#')[0]
   if (!path || path === '/about') return false
+
+  // Links that carry a query (`/marketplace/suppliers?country=Japan`) share a
+  // path with their siblings, so the path alone would light all of them up.
+  // Match the query too, and only the link whose filter is actually applied.
+  if (rawQuery) {
+    if (pathname !== path) return false
+    const wanted = new URLSearchParams(rawQuery).get('country')
+    const current = new URLSearchParams(window.location.search).get('country')
+    return (wanted ?? '').toLowerCase() === (current ?? '').toLowerCase()
+  }
+
+  // A bare link under a path that a query-carrying sibling also owns should not
+  // claim active state while that sibling's filter is applied.
+  if (path === '/marketplace/suppliers' && new URLSearchParams(window.location.search).get('country')) return false
+
   if (path === '/marketplace') return pathname === '/marketplace' || pathname === '/'
   return pathname === path || pathname.startsWith(`${path}/`)
 }
@@ -196,9 +220,20 @@ export default function PublicNav({ market = false, hideSearch = false, onSignIn
  */
 export function MarketplaceSubNav() {
   const [pathname, setPathname] = useState(() => window.location.pathname)
+  // The active market link depends on `?country=`, which changes without a
+  // pathname change. `iquote:locationchange` is fired by the supplier list when
+  // it rewrites the query, so this strip follows it.
+  const [, bump] = useState(0)
 
   useEffect(() => {
     setPathname(window.location.pathname)
+    const sync = () => { setPathname(window.location.pathname); bump((n) => n + 1) }
+    window.addEventListener('popstate', sync)
+    window.addEventListener('iquote:locationchange', sync)
+    return () => {
+      window.removeEventListener('popstate', sync)
+      window.removeEventListener('iquote:locationchange', sync)
+    }
   }, [])
 
   return (
