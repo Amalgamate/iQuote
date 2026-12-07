@@ -570,50 +570,10 @@ export function extractLineItemsDeterministically(text: string, maxItems = 80): 
 /**
  * Match a requested item against a supplier's catalogue by name.
  *
- * Deliberately conservative: a match requires a strong token overlap, so
- * "Kenya Primary Atlas" matches "Kenya Primary Atlas" but "Atlas" alone does not
- * match "Concise Thesaurus". The caller decides what to do with a match.
+ * The matching itself lives in `catalogue-match.ts` — it is a layered fuzzy
+ * matcher, because a buyer types "cemnt" and "chairs" and "exam gloves" and
+ * expects to find the product. This re-export keeps the existing import site
+ * working.
  */
-export function matchCatalogueItem(
-  description: string,
-  catalogue: Array<{ name: string; category: string | null }>,
-): { name: string; category: string | null } | null {
-  const target = normaliseName(description)
-  if (!target) return null
-  const targetTokens = target.split(' ').filter((token) => token.length > 2)
-  if (!targetTokens.length) return null
+export { matchCatalogueItem } from './catalogue-match.js'
 
-  let best: { name: string; category: string | null; score: number } | null = null
-  for (const entry of catalogue) {
-    const candidate = normaliseName(entry.name)
-    if (!candidate) continue
-    if (candidate === target) return entry
-    const candidateTokens = candidate.split(' ').filter((token) => token.length > 2)
-    if (!candidateTokens.length) continue
-    const shared = targetTokens.filter((token) => candidateTokens.includes(token))
-    if (!shared.length) continue
-    // A single generic word ("Atlas", "Book") must not claim a specific product.
-    // When the request is only one word, require that word to be the whole
-    // catalogue name, not merely part of it.
-    if (targetTokens.length === 1) {
-      if (candidateTokens.length !== 1) continue
-      if (shared.length !== 1) continue
-    } else if (shared.length < 2) {
-      continue
-    }
-    const coverage = shared.length / targetTokens.length
-    if (coverage < 0.6) continue
-    const score = coverage + (candidate.includes(target) || target.includes(candidate) ? 0.5 : 0)
-    if (!best || score > best.score) best = { ...entry, score }
-  }
-  return best ? { name: best.name, category: best.category } : null
-}
-
-function normaliseName(value: string) {
-  return value
-    .toLocaleLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .replace(/\b(?:the|a|an|of|and|for|with)\b/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-}

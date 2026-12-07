@@ -388,4 +388,67 @@ describe('matchCatalogueItem', () => {
   it('matches a product whose name carries numbers', () => {
     expect(matchCatalogueItem('A5 exercise book 60 pages', catalogue)?.name).toBe('A5 exercise book 60 pages')
   })
+
+  /**
+   * The buyer types what they know, not what the catalogue says.
+   *
+   * Every case below used to return null, so the buyer saw "no verified
+   * suppliers matched" for a request that named the goods perfectly well.
+   * A typo, a plural, an abbreviation and a shortened name are all the same
+   * product, and a matcher that only accepts exact words is unusable.
+   */
+  it('matches a plural against the singular catalogue name', () => {
+    expect(matchCatalogueItem('chairs', [{ name: 'Office Chair', category: 'Furniture' }])?.name).toBe('Office Chair')
+    expect(matchCatalogueItem('gloves boxes', [{ name: 'Examination Gloves Box', category: 'Medical' }])?.name)
+      .toBe('Examination Gloves Box')
+  })
+
+  it('matches a misspelt word', () => {
+    expect(matchCatalogueItem('ocfice chair', [{ name: 'Office Chair', category: 'Furniture' }])?.name)
+      .toBe('Office Chair')
+    expect(matchCatalogueItem('cemnt', [{ name: 'Cement 50kg', category: 'Building' }])?.name)
+      .toBe('Cement 50kg')
+    expect(matchCatalogueItem('exemination gloves', [{ name: 'Examination Gloves Box', category: 'Medical' }])?.name)
+      .toBe('Examination Gloves Box')
+  })
+
+  it('matches an abbreviated word', () => {
+    expect(matchCatalogueItem('exam gloves', [{ name: 'Examination Gloves Box', category: 'Medical' }])?.name)
+      .toBe('Examination Gloves Box')
+    expect(matchCatalogueItem('desktop comp', [{ name: 'Desktop Computer', category: 'Electronics' }])?.name)
+      .toBe('Desktop Computer')
+  })
+
+  it('matches when the buyer shortens the catalogue name', () => {
+    expect(matchCatalogueItem('A4 paper', [{ name: 'A4 Paper Ream', category: 'Stationery' }])?.name)
+      .toBe('A4 Paper Ream')
+    expect(matchCatalogueItem('ream of paper', [{ name: 'A4 Paper Ream', category: 'Stationery' }])?.name)
+      .toBe('A4 Paper Ream')
+  })
+
+  /**
+   * Tolerance must not become guessing.
+   *
+   * A single word that is only a fragment of a longer name identifies
+   * nothing: "Atlas" could be any atlas, and picking one would show the
+   * buyer a price for a book they never named.
+   */
+  it('does not match a single word that is only part of a longer name', () => {
+    expect(matchCatalogueItem('Atlas', catalogue)).toBeNull()
+    expect(matchCatalogueItem('Dictionary', catalogue)).toBeNull()
+    expect(matchCatalogueItem('Book', catalogue)).toBeNull()
+  })
+
+  it('does not let a short word claim a longer one', () => {
+    // "car" must not match "Carpet Tiles" just because it is a prefix.
+    expect(matchCatalogueItem('car', [{ name: 'Carpet Tiles', category: 'Flooring' }])).toBeNull()
+    expect(matchCatalogueItem('pen', [{ name: 'Pencil Case', category: 'Stationery' }])).toBeNull()
+  })
+
+  it('reports how confident the match is', () => {
+    const entries = [{ name: 'Office Chair', category: 'Furniture' }]
+    expect(matchCatalogueItem('Office Chair', entries)?.confidence).toBe('exact')
+    expect(matchCatalogueItem('office chairs', entries)?.confidence).toBe('variant')
+    expect(matchCatalogueItem('ocfice chair', entries)?.confidence).toBe('fuzzy')
+  })
 })

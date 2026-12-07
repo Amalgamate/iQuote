@@ -80,7 +80,7 @@
 .source-wa-handoffs p { margin: 0; color: #62766a; font-size: 12px; }
 .source-wa-handoffs a { color: #1b754d; font-size: 12px; font-weight: 650; }
 .source-guest-contact { margin-top: 20px; }
-.source-guest-fields { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+.source-guest-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .source-guest-fields label { display: grid; gap: 6px; color: #304d3e; font-size: 12px; font-weight: 700; }
 .source-guest-fields input { width: 100%; box-sizing: border-box; padding: 11px 12px; border: 1px solid #d8e5dc; border-radius: 9px; background: #fbfdfb; color: #183528; font: inherit; font-weight: 400; }
 @media (max-width: 640px) {

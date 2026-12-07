@@ -83,6 +83,8 @@ describe('Guest sourcing request', { skip: !TEST_DB && 'No DATABASE_URL — skip
 
   const baseBody = (overrides: Record<string, unknown> = {}) => ({
     email: `buyer-${testId}@example.test`,
+    // The WhatsApp number is required: it is what a supplier quotes to.
+    phone: '+254712345678',
     title: 'Office chairs and desks',
     description: 'For a new office fit-out.',
     category: 'printing',
@@ -136,11 +138,34 @@ describe('Guest sourcing request', { skip: !TEST_DB && 'No DATABASE_URL — skip
     expect(response.body.emailSkipped).toBe(1)
   })
 
-  it('rejects a request with no email and no phone', async () => {
+  /**
+   * The WhatsApp number is the one contact that has to be there.
+   *
+   * A supplier quotes to a number, so a request without one leaves them no
+   * way to reply to the buyer. Email is optional on top of it.
+   */
+  it('rejects a request with no phone', async () => {
     const response = await request(app)
       .post('/api/public/marketplace/guest-rfqs')
-      .send(baseBody({ email: '', phone: '' }))
+      .send(baseBody({ email: `buyer-${testId}@example.test`, phone: '' }))
     expect(response.status).toBe(400)
+    expect(response.body.message).toContain('WhatsApp number')
+  })
+
+  it('accepts a request with a phone and no email', async () => {
+    const response = await request(app)
+      .post('/api/public/marketplace/guest-rfqs')
+      .send(baseBody({ email: '', supplierOrgIds: [], emailSupplierOrgIds: [] }))
+    expect(response.status).toBe(201)
+    rfqIds.push(response.body.rfqId)
+  })
+
+  it('rejects a phone number that is not one', async () => {
+    const response = await request(app)
+      .post('/api/public/marketplace/guest-rfqs')
+      .send(baseBody({ phone: 'not-a-number', supplierOrgIds: [], emailSupplierOrgIds: [] }))
+    expect(response.status).toBe(400)
+    expect(response.body.message).toContain('valid WhatsApp number')
   })
 
   it('accepts a request with no supplier so it can be routed manually', async () => {

@@ -37,7 +37,6 @@ export default function SourcingFlow({ signedIn }: { signedIn: boolean }) {
   const [refreshingMatches, setRefreshingMatches] = useState(false)
   const [error, setError] = useState('')
   const [sent, setSent] = useState<{ rfqId: string; emailSent: number; emailSkipped: number; whatsAppSent: number; whatsAppFailed: number; reference?: string; guest?: boolean } | null>(null)
-  const [guestName, setGuestName] = useState('')
   const [guestEmail, setGuestEmail] = useState('')
   const [guestPhone, setGuestPhone] = useState('')
 
@@ -144,9 +143,11 @@ export default function SourcingFlow({ signedIn }: { signedIn: boolean }) {
 
   const sendGuestRequest = async () => {
     if (!preview) return
-    const hasContact = guestEmail.trim() || guestPhone.trim()
-    if (!hasContact) {
-      setError('Please provide an email address or a WhatsApp number so suppliers can send you quotes.')
+    // The WhatsApp number is what a supplier quotes to, so it is required. An
+    // email on its own was accepted before, and the request then went out with
+    // no way for a supplier to reply to the buyer directly.
+    if (!guestPhone.trim()) {
+      setError('Please add your WhatsApp number so suppliers can send you quotes.')
       return
     }
     setBusy(true); setError('')
@@ -157,7 +158,8 @@ export default function SourcingFlow({ signedIn }: { signedIn: boolean }) {
       const response = await apiRequest<{ rfqId: string; reference: string; invited: number; emailSent: number; emailSkipped: number; message?: string }>('/api/public/marketplace/guest-rfqs', {
         method: 'POST',
         body: JSON.stringify({
-          name: guestName.trim(),
+          // The name field was removed from the form. The column stays on the
+          // record so an existing row keeps its shape; nothing is written.
           email: guestEmail.trim(),
           phone: guestPhone.trim(),
           title: preview.request.title,
@@ -225,18 +227,17 @@ export default function SourcingFlow({ signedIn }: { signedIn: boolean }) {
       <label className="source-message-field">Message to selected suppliers<textarea rows={3} value={message} onChange={(event) => setMessage(event.target.value)} maxLength={1500} /></label>
       {!signedIn && (
         <div className="source-guest-contact">
-          <p className="source-signin-note">No account needed. Leave your email or WhatsApp and verified suppliers will send quotes directly to you.</p>
+          <p className="source-signin-note">No account needed. Add your WhatsApp number and verified suppliers will send quotes directly to you. Email is optional.</p>
           <div className="source-guest-fields">
-            <label>Name (optional)<input value={guestName} onChange={(event) => setGuestName(event.target.value)} placeholder="Your name" /></label>
-            <label>Email<input type="email" value={guestEmail} onChange={(event) => setGuestEmail(event.target.value)} placeholder="you@example.com" /></label>
-            <label>WhatsApp<input type="tel" value={guestPhone} onChange={(event) => setGuestPhone(event.target.value)} placeholder="+254 712 345 678" /></label>
+            <label>WhatsApp<input type="tel" required value={guestPhone} onChange={(event) => setGuestPhone(event.target.value)} placeholder="+254 712 345 678" /></label>
+            <label>Email (optional)<input type="email" value={guestEmail} onChange={(event) => setGuestEmail(event.target.value)} placeholder="you@example.com" /></label>
           </div>
         </div>
       )}
       {error && <p className="source-error" role="alert">{error}</p>}
       {signedIn
         ? <button className="button button-primary source-submit" type="button" disabled={busy || !selected.length || !preview.suppliers.length || preview.request.lineItems.some((line) => !line.quantity || !line.description.trim()) || !preview.request.category.trim()} onClick={() => void sendRequest()}>{busy ? 'Sending to suppliers…' : `Send RFQ to ${selected.length || 'selected'} supplier${selected.length === 1 ? '' : 's'} →`}</button>
-        : <button className="button button-primary source-submit" type="button" disabled={busy || preview.request.lineItems.some((line) => !line.quantity || !line.description.trim()) || !preview.request.category.trim() || (!guestEmail.trim() && !guestPhone.trim())} onClick={() => void sendGuestRequest()}>{busy ? 'Sending your request…' : selected.length ? `Get quotes from ${selected.length} supplier${selected.length === 1 ? '' : 's'} →` : 'Send this request →'}</button>}
+        : <button className="button button-primary source-submit" type="button" disabled={busy || preview.request.lineItems.some((line) => !line.quantity || !line.description.trim()) || !preview.request.category.trim() || !guestPhone.trim()} onClick={() => void sendGuestRequest()}>{busy ? 'Sending your request…' : selected.length ? `Get quotes from ${selected.length} supplier${selected.length === 1 ? '' : 's'} →` : 'Send this request →'}</button>}
       <small>Invitations and supplier replies are tracked in iQuote. Email is used only when the supplier opted in.</small>
     </section>}
 

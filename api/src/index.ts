@@ -5721,12 +5721,35 @@ function looksLikeEmail(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
 }
 
+/**
+ * A WhatsApp number a supplier can actually message.
+ *
+ * Digits, spaces and the usual separators, 7 to 15 digits, optionally with a
+ * country code. A number that is only a local 9-digit Kenyan one is still
+ * usable — that is how most people type it — so the country code is not
+ * required, only permitted.
+ */
+function looksLikePhone(value: string): boolean {
+  const trimmed = value.trim()
+  if (!trimmed) return false
+  if (!/^[+()\d\s-]+$/.test(trimmed)) return false
+  const digits = trimmed.replace(/\D/g, '')
+  return digits.length >= 7 && digits.length <= 15
+}
+
 app.post('/api/public/marketplace/guest-rfqs', publicRateLimit, async (req, res) => {
   const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 120) : ''
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase().slice(0, 254) : ''
   const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim().slice(0, 40) : ''
-  if (!email && !phone) {
-    return res.status(400).json({ message: 'Please provide an email address or a WhatsApp number so suppliers can send you quotes.' })
+  // The WhatsApp number is what a supplier sends the quote to, so it is the
+  // one contact that has to be there. Email is optional on top of it. This
+  // used to accept either one, and a request sent with only an email left the
+  // supplier with no way to reach the buyer directly.
+  if (!phone) {
+    return res.status(400).json({ message: 'Please add your WhatsApp number so suppliers can send you quotes.' })
+  }
+  if (!looksLikePhone(phone)) {
+    return res.status(400).json({ message: 'Please enter a valid WhatsApp number, for example 0712345678.' })
   }
   if (email && !looksLikeEmail(email)) {
     return res.status(400).json({ message: 'Please enter a valid email address.' })
