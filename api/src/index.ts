@@ -37,7 +37,7 @@ import { draftBookshopQuote, type BookshopAiDraft } from './bookshop-ai.js'
 import { draftScopeQuote, type ScopeAiDraft } from './scope-ai.js'
 import { SCOPES, publicScopeSummary, resolveScopeForBusiness, scopeByRequestSlug, scopeBySlug } from './scope-forms.js'
 import { LEGACY_INDUSTRY_SLUGS, publicScopeCatalogue } from './scope-marketing.js'
-import { prepareSourcingRequest } from './marketplace-sourcing-ai.js'
+import { prepareSourcingRequest, NoUsableItemsError } from './marketplace-sourcing-ai.js'
 import { normaliseCriteria, parseDeliveryDays, scoreProposals, type ScorableProposal } from './proposal-scoring.js'
 import { explainComparison } from './proposal-ai.js'
 import { ENQUIRY_CHANNEL, enquiryDraftExternalId, enquiryDraftMessage, enquiryExternalKey, enquiryRequestExternalId, enquiryRequestMessage, enquirySubject, parseEnquiryExternalKey, type EnquiryConversationRow, type EnquiryKind } from './enquiry-inbox.js'
@@ -5653,6 +5653,12 @@ app.post('/api/public/marketplace/source-preview', publicRateLimit, parseDocumen
     const result = await prepareSourcingRequest(sourceText, candidates)
     return res.json({ request: result.request, suppliers: result.suppliers, tokensUsed: result.tokensUsed })
   } catch (error) {
+    // Nothing quotable in the text is the buyer's problem, not the model's.
+    // Reporting it as an AI failure made every greeting look like an outage
+    // in the error rate and told the buyer the assistant had broken.
+    if (error instanceof NoUsableItemsError) {
+      return res.status(400).json({ message: error.message, code: error.code })
+    }
     const message = error instanceof Error ? error.message : 'The sourcing assistant could not prepare this request.'
     const code = error instanceof OllamaClientError ? error.code : 'REQUEST_FAILED'
     return res.status(code === 'OFFLINE' || code === 'MODEL_NOT_FOUND' ? 503 : 502).json({ message, code: `OLLAMA_${code}` })

@@ -36,8 +36,8 @@ const candidates = [
 
 describe('line items are extracted in code, not by the model', () => {
   const scenarios = [
-    { name: 'construction BOQ', text: '200 bags cement 50kg\n5 tonnes y12 steel', category: 'Construction & Building Materials', location: 'Kiambu', supplier: 's-build', firstLine: 'cement 50kg', firstQty: '200' },
-    { name: 'clinic supplies', text: '20 boxes examination gloves\n10 BP monitors', category: 'Medical & Clinic Supplies', location: 'Kisumu', supplier: 's-med', firstLine: 'examination gloves', firstQty: '20' },
+    { name: 'construction BOQ', text: '200 bags cement 50kg\n5 tonnes y12 steel', category: 'Construction & Building Materials', location: 'Kiambu', supplier: 's-build', firstLine: 'bags cement 50kg', firstQty: '200' },
+    { name: 'clinic supplies', text: '20 boxes examination gloves\n10 BP monitors', category: 'Medical & Clinic Supplies', location: 'Kisumu', supplier: 's-med', firstLine: 'boxes examination gloves', firstQty: '20' },
     { name: 'catering', text: 'Lunch for 150 delegates on 12 March', category: 'Catering & Events', location: 'Mombasa', supplier: 's-cater', firstLine: 'Lunch for 150 delegates on 12 March', firstQty: '' },
     { name: 'printing', text: '500 branded T-shirts\n2 roll-up banners', category: 'Printing & Branding', location: 'Nairobi', supplier: 's-print', firstLine: 'branded T-shirts', firstQty: '500' },
     { name: 'office fit-out', text: '30 ergonomic chairs\n15 desks', category: 'Office Furniture & Equipment', location: 'Nairobi', supplier: 's-office', firstLine: 'ergonomic chairs', firstQty: '30' },

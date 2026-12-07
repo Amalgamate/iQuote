@@ -397,13 +397,32 @@ function resolveCategory(chosen: string, available: string[], lineItems: Array<{
   return viable.sort((a, b) => b.label.length - a.label.length)[0].label
 }
 
+/**
+ * The buyer's text held nothing that could be quoted.
+ *
+ * This is a validation failure, not an AI failure. It used to travel as a
+ * plain `Error`, which the route handler could only report as
+ * `502 OLLAMA_REQUEST_FAILED` — so typing "hi" into the sourcing field looked
+ * like the model had broken, the error rate on the endpoint counted every
+ * greeting as an outage, and the buyer was told the assistant had failed
+ * rather than that they had not said enough.
+ */
+export class NoUsableItemsError extends Error {
+  readonly code = 'NO_USABLE_ITEMS'
+
+  constructor(message = 'No usable items were found. Add a little more detail and try again.') {
+    super(message)
+    this.name = 'NoUsableItemsError'
+  }
+}
+
 export async function prepareSourcingRequest(text: string, candidates: SourcingCandidate[]) {
   // Line items are extracted in code, never by the model. A 1.5B model on CPU
   // returns a different answer on every run (see sourcing-extract.ts), so letting
   // it decide what the buyer asked for made the whole feature fail at random.
   const extracted = extractLineItemsDeterministically(text, 80)
   if (!extracted.length) {
-    throw new Error('No usable items were found. Add a little more detail and try again.')
+    throw new NoUsableItemsError()
   }
 
   const categories = [...new Set(candidates.flatMap((candidate) => candidate.serviceCategories))].slice(0, 200)

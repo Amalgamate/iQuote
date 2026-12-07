@@ -13,11 +13,11 @@ describe('extractLineItemsDeterministically', () => {
     expect(items.map((item) => item.description)).toEqual(['Atlas', 'Dictionary', 'Thesaurus', 'Workbook'])
   })
 
-  it('lifts a leading quantity and its unit out of the name', () => {
+  it('lifts a leading quantity out of the name and records the packaging as the unit', () => {
     const items = extractLineItemsDeterministically('200 bags cement 50kg\n20 boxes examination gloves\n500 branded T-shirts')
     expect(items).toEqual([
-      { description: 'cement 50kg', quantity: '200', unit: 'unit', specification: '' },
-      { description: 'examination gloves', quantity: '20', unit: 'unit', specification: '' },
+      { description: 'bags cement 50kg', quantity: '200', unit: 'bags', specification: '' },
+      { description: 'boxes examination gloves', quantity: '20', unit: 'boxes', specification: '' },
       { description: 'branded T-shirts', quantity: '500', unit: 'unit', specification: '' },
     ])
   })
@@ -111,8 +111,8 @@ describe('extractLineItemsDeterministically', () => {
 
   it('splits one sentence into an item wherever a new quantity starts', () => {
     expect(extractLineItemsDeterministically('We need 100 bags of cement, 50 rolls of paint and 20 hammers')).toEqual([
-      { description: 'cement', quantity: '100', unit: 'unit', specification: '' },
-      { description: 'paint', quantity: '50', unit: 'unit', specification: '' },
+      { description: 'bags of cement', quantity: '100', unit: 'bags', specification: '' },
+      { description: 'rolls of paint', quantity: '50', unit: 'rolls', specification: '' },
       { description: 'hammers', quantity: '20', unit: 'unit', specification: '' },
     ])
   })
@@ -123,9 +123,37 @@ describe('extractLineItemsDeterministically', () => {
       .toEqual(['tables and chairs'])
   })
 
+  /**
+   * The packaging word is the unit, and it belongs in the name too.
+   *
+   * "100 bags of cement" used to become the item "cement" with the unit
+   * "unit" — the word "bags" was swallowed by the quantity regex. That is a
+   * shopping problem, not a cosmetic one: a supplier's catalogue lists "A4
+   * Paper Ream" and "Cement Bag", not "Paper" and "Cement", so the stripped
+   * name matched nothing and the request could not be quoted accurately.
+   */
+  it('keeps the packaging word in the name and records it as the unit', () => {
+    expect(extractLineItemsDeterministically('100 bags of cement')[0])
+      .toMatchObject({ description: 'bags of cement', quantity: '100', unit: 'bags' })
+    expect(extractLineItemsDeterministically('30 reams of paper')[0])
+      .toMatchObject({ description: 'reams of paper', quantity: '30', unit: 'reams' })
+    // Without the connector the name still reads naturally.
+    expect(extractLineItemsDeterministically('200 bags cement')[0])
+      .toMatchObject({ description: 'bags cement', quantity: '200', unit: 'bags' })
+  })
+
   it('reads a quantity that follows "of"', () => {
     expect(extractLineItemsDeterministically('100 bags of cement')[0])
-      .toMatchObject({ description: 'cement', quantity: '100' })
+      .toMatchObject({ description: 'bags of cement', quantity: '100' })
+  })
+
+  /**
+   * A generic count word is part of the count, not packaging. "3 units of pens"
+   * must not become the item "units of pens".
+   */
+  it('treats generic count words as part of the quantity', () => {
+    expect(extractLineItemsDeterministically('3 units of pens')[0])
+      .toMatchObject({ description: 'pens', quantity: '3', unit: 'unit' })
   })
 
   it('strips an infinitive request phrase', () => {
@@ -156,7 +184,23 @@ describe('extractLineItemsDeterministically', () => {
     // behind, because the request-phrase strip only removes "I need the".
     expect(extractLineItemsDeterministically('I need the following for our new office:')).toEqual([])
     expect(extractLineItemsDeterministically('The following items for our school:')).toEqual([])
-    expect(extractLineItemsDeterministically('Kindly supply 30 desks')).toEqual([])
+  })
+
+  /**
+   * The imperative request form used to be dropped entirely.
+   *
+   * "Kindly supply 30 desks" was thrown away as noise because the
+   * request-phrase strip only matched a subject ("I need", "We want"). The
+   * buyer got "No usable items were found" for an order that named the goods
+   * and the quantity.
+   */
+  it('reads an imperative request', () => {
+    expect(extractLineItemsDeterministically('Kindly supply 30 desks')[0])
+      .toMatchObject({ description: 'desks', quantity: '30' })
+    expect(extractLineItemsDeterministically('Please supply 10 desks')[0])
+      .toMatchObject({ description: 'desks', quantity: '10' })
+    expect(extractLineItemsDeterministically('Could you send me 20 chairs')[0])
+      .toMatchObject({ description: 'chairs', quantity: '20' })
   })
 
   it('does not treat a numbered line as framing', () => {
@@ -183,6 +227,86 @@ describe('extractLineItemsDeterministically', () => {
     // Without one, "hello there" becomes the item "there".
     expect(extractLineItemsDeterministically('hello there')).toEqual([])
     expect(extractLineItemsDeterministically('Hi, 50 chairs')[0]).toMatchObject({ description: 'chairs', quantity: '50' })
+  })
+
+  /**
+   * A greeting on its own is conversation, not an order.
+   *
+   * The buyer typing "hi" into the sourcing field used to produce a request
+   * card with one line item called "hi" (or, when the greeting was one the
+   * noise filter did not know, an item called "good morning" and a question
+   * asking how many good mornings were needed). The whole set of greetings has
+   * to be recognised, so the list of small talk matches the list of greetings
+   * the filler strips know about.
+   */
+  it('drops a greeting that carries no request', () => {
+    for (const greeting of [
+      'hi', 'hello', 'hey', 'heya', 'hiya', 'howdy', 'yo', 'greetings',
+      'good morning', 'good afternoon', 'good evening', 'Good Morning!',
+      'morning', 'afternoon', 'evening', 'jambo', 'habari', 'sasa', 'mambo',
+      'bonjour', 'salamu', 'hi there', 'hello there', 'hi everyone',
+      'hello team', 'hi sir', 'hey guys', 'hi there again',
+    ]) {
+      expect(extractLineItemsDeterministically(greeting), greeting).toEqual([])
+    }
+  })
+
+  it('drops courtesy and filler that carries no request', () => {
+    for (const line of [
+      'thanks', 'thank you', 'thank you very much', 'cheers',
+      'ok', 'okay', 'yes', 'no', 'sure', 'great', 'nice', 'cool', 'perfect',
+      'noted', 'got it', 'test', 'testing', 'hello world', 'help', 'start',
+    ]) {
+      expect(extractLineItemsDeterministically(line), line).toEqual([])
+    }
+  })
+
+  it('drops a question about the tool rather than a shopping list', () => {
+    for (const line of [
+      'who are you', 'what can you do', 'how does this work', 'what is this',
+      'anyone there', 'are you there', 'can you help', 'help me',
+    ]) {
+      expect(extractLineItemsDeterministically(line), line).toEqual([])
+    }
+  })
+
+  it('drops a request phrase whose object was never supplied', () => {
+    // "I need some" strips to "some", which then became the item name.
+    for (const line of ['i need', 'we need', 'i need some', 'we would like', 'please quote']) {
+      expect(extractLineItemsDeterministically(line), line).toEqual([])
+    }
+  })
+
+  /**
+   * A greeting in front of a real request must not cost the buyer the order.
+   *
+   * "Good morning! We need 200 bags of cement" used to survive whole, because
+   * the greeting strip required a comma or a colon after the greeting and an
+   * exclamation mark is neither. The line then became an item called "Good
+   * morning! We need 200 bags of cement".
+   */
+  it('strips a greeting that precedes a real request', () => {
+    expect(extractLineItemsDeterministically('Good morning! We need 200 bags of cement')[0])
+      .toMatchObject({ description: 'bags of cement', quantity: '200' })
+    expect(extractLineItemsDeterministically('Good morning, can you quote 30 reams of paper please')[0])
+      .toMatchObject({ description: 'reams of paper', quantity: '30' })
+    expect(extractLineItemsDeterministically('Hey there, please send 15 reams of paper')[0])
+      .toMatchObject({ description: 'reams of paper', quantity: '15' })
+    expect(extractLineItemsDeterministically('hey can you quote 50 chairs')[0])
+      .toMatchObject({ description: 'chairs', quantity: '50' })
+  })
+
+  it('drops a trailing courtesy word from an item name', () => {
+    // "Hello, 20 desks please" used to produce the item "desks please".
+    expect(extractLineItemsDeterministically('Hello, 20 desks please')[0])
+      .toMatchObject({ description: 'desks', quantity: '20' })
+  })
+
+  it('drops a remark about when or where with nothing to deliver', () => {
+    // "Please deliver by Friday." strips to "by Friday." — a remark, not goods.
+    expect(extractLineItemsDeterministically('Please deliver by Friday.')).toEqual([])
+    expect(extractLineItemsDeterministically('by Friday')).toEqual([])
+    expect(extractLineItemsDeterministically('on 12 March')).toEqual([])
   })
 
   /**

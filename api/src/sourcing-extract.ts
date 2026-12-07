@@ -74,12 +74,82 @@ const LEADING_REQUEST_INFINITIVE = /^\s*(?:please\s+|kindly\s+)?(?:i|we)\s+(?:ne
 const LEADING_LIST_INTRO = /^\s*(?:the\s+)?(?:following|below|above|items?|things?|products?|supplies|goods|list|itinerary)\b\s*(?:items?|things?|products?|supplies|goods)?\s*(?:below|above)?\s*(?:for|to|at|in|on)?\s*[^:]{0,40}[:\-–—]?\s*$/i
 
 /**
+ * The greetings both strips below share, so the two can never drift apart.
+ *
+ * `isSmallTalk` recognises exactly this list when deciding a line is
+ * conversation rather than an order. If one side knows a greeting the other
+ * does not, the line is neither dropped nor cleaned — "good morning, we need
+ * 200 bags cement" survives as an item called "good morning, we need 200 bags
+ * cement". Kept as a source string because both regexes need it inline.
+ */
+const GREETING_WORDS =
+  'hi+|hello+|hey+|heya|hiya|howdy|yo|greetings|good\\s+(?:morning|afternoon|evening|day)|morning|afternoon|evening|jambo|habari|sasa|mambo|bonjour|salamu'
+
+/**
  * A leading politeness word: "Hi, 50 chairs", "Thanks, 20 desks".
  *
  * A separator must follow the greeting. Without one, "hello there" would
  * become the item "there", which is worse than dropping the line.
+ *
+ * The separator is any punctuation, optionally followed by more of it and any
+ * whitespace: "Good morning! We need 200 bags of cement" separates with "! ",
+ * not with ",". Requiring a comma there left the whole greeting in front of the
+ * item, which then looked like a product called "Good morning! We need 200 bags
+ * of cement". The trailing `\s*` alone would also accept a bare space, so the
+ * punctuation class is mandatory and the rest is not.
  */
-const LEADING_POLITENESS = /^\s*(?:please|kindly|hi|hello|dear|thanks|thank you|regards|sincerely)\b[,\-–—:]\s*/i
+const LEADING_POLITENESS = new RegExp(
+  `^\\s*(?:please|kindly|${GREETING_WORDS}|dear|thanks|thank\\s+you|regards|sincerely)\\b[,!.:;?\\-–—]+\\s*`,
+  'i',
+)
+
+/**
+ * A greeting with no separator before a request: "hey can you quote 50 chairs",
+ * "good morning we need 200 bags cement", "Good morning! We need 200 bags of cement".
+ *
+ * `LEADING_POLITENESS` requires punctuation after the greeting, which is the
+ * common case but not the only one. This variant fires only when a request verb
+ * follows, so it can never eat the start of an item name.
+ *
+ * The separator between greeting and request is optional punctuation, so this
+ * handles both "hey can you quote…" (no separator) and "Good morning! We need…"
+ * (an exclamation mark). Without it, "Good morning! We need 200 bags of cement"
+ * failed both rules — `LEADING_POLITENESS` wanted a comma or a colon, and the
+ * exclamation mark plus space was not one — and the whole line survived as an
+ * item called "Good morning! We need 200 bags of cement".
+ */
+const LEADING_GREETING_BEFORE_REQUEST = new RegExp(
+  `^\\s*(?:${GREETING_WORDS})(?:\\s+(?:there|all|everyone|team|sir|madam|folks|guys))?[\\s,!.:;?\\-–—]*\\s*(?=(?:please\\s+|kindly\\s+)?(?:can\\s+you|could\\s+you|would\\s+you|will\\s+you|i|we|please|kindly|quote|send|give|get)\\b)`,
+  'i',
+)
+
+/**
+ * "can you quote 50 chairs", "could you send me 20 desks" — the question form
+ * of a request, which survives the greeting strip above.
+ *
+ * Only fires when the line actually asks for a quotation: the verb has to be
+ * followed by a quote/send/give word, so "Can you supply 20 desks" is cleaned
+ * but "Can opener, 20 pcs" is left alone.
+ */
+const LEADING_REQUEST_QUESTION =
+  /^\s*(?:can|could|would|will)\s+you\s+(?:please\s+|kindly\s+)?(?:quote|send|give|get|supply|provide|source|help\s+(?:me\s+)?(?:with|get|source|find))\b\s*(?:me\s+|us\s+)?(?:for\s+|with\s+|a\s+|an\s+|some\s+|the\s+)?/i
+
+/**
+ * "Please supply 10 desks", "Kindly provide 20 chairs" — the imperative form of
+ * a request.
+ *
+ * `LEADING_REQUEST_PHRASE` only matches a subject ("I need", "We want"), so the
+ * imperative form fell through: "Please supply 10 desks" was dropped as noise
+ * and the buyer got "No usable items were found" for a perfectly clear request.
+ */
+const LEADING_IMPERATIVE_REQUEST =
+  /^\s*(?:please\s+|kindly\s+)?(?:supply|provide|source|quote|send|give|get|order|procure|deliver|supply\s+us|provide\s+us)\s+(?:us\s+)?(?:with\s+)?(?:the\s+|a\s+|an\s+|some\s+)?/i
+
+/**
+ * A trailing courtesy word left at the end of an item: "20 desks please",
+ * "50 chairs thanks". The comma form is already handled by the separator strip.
+ */
+const TRAILING_COURTESY = /\s*[,;]?\s*(?:please|thanks|thank\s+you|kindly)\s*[.!]*\s*$/i
 
 /**
  * "Please quote for tables and chairs", "Quote for 20 desks" — the verb form of
@@ -98,8 +168,35 @@ const LEADING_QUOTE_VERB = /^\s*(?:please\s+)?(?:quote|quotation|rfq|request)\s+
  */
 const LEADING_QUOTE_HEADER = /^\s*(?:request\s+for\s+)?(?:quotation|quote|rfq|purchase order|order)\s*[:.\-–—]\s*/i
 
-/** Strip a leading quantity from an item line, keeping the rest as the name. */
-const LEADING_QUANTITY = /^\s*(\d{1,6})\s*(?:x|×)?\s*(?:pcs?\.?|pieces?|units?|copies|copy|sets?|boxes?|box|packs?|packets?|reams?|dozens?|dz|bags?|sacks?|cartons?|rolls?|sheets?|pairs?|bottles?|tins?|canisters?|kg|kgs|litres?|liters?|tonnes?|tons?)?\s*(?=\S)/i
+/**
+ * The packaging words that may follow a quantity: "200 bags", "30 reams",
+ * "5 cartons". They are the unit of the purchase, not part of the count.
+ *
+ * "units", "pieces", "copies" and "sets" are deliberately excluded: they are
+ * generic count words, not packaging. "3 units of pens" would otherwise become
+ * "units of pens", which reads badly and tells a supplier nothing.
+ */
+const PACKAGING_UNITS = 'bags?|sacks?|boxes?|cartons?|crates?|packs?|packets?|reams?|rolls?|sheets?|pairs?|bottles?|tins?|cans?|canisters?|bundles?|pallets?|dozens?'
+
+/**
+ * A packaging word sitting between the quantity and the product name.
+ *
+ * "30 reams of paper" — the word "reams" was previously swallowed by the
+ * quantity regex, leaving the item named just "paper". That loses the only
+ * signal a supplier needs: paper is sold by the ream, and "30 reams of A4
+ * paper" is a different order from "30 sheets of paper".
+ */
+const LEADING_PACKAGING_UNIT = new RegExp(`^\\s*(${PACKAGING_UNITS})\\b\\s*(of\\s+)?`, 'i')
+
+/**
+ * Strip a leading quantity from an item line, keeping the rest as the name.
+ *
+ * Generic count words ("3 units", "10 pieces", "5 sets") are consumed here
+ * because they are part of the count, not packaging — "3 units of pens" must
+ * not become the item "units of pens". Real packaging words ("bags", "reams",
+ * "cartons") are left in the text for `LEADING_PACKAGING_UNIT` to pick out.
+ */
+const LEADING_QUANTITY = /^\s*(\d{1,6})\s*(?:x|×)?\s*(?:pcs?\.?|pieces?|units?|copies|copy|sets?|dozens?|dz)?\s*(?=\S)/i
 
 /**
  * A connector between the quantity and the noun: "100 bags *of* cement".
@@ -170,6 +267,14 @@ function stripLeadingFiller(line: string): string {
     if (!value) return ''
   }
 
+  // "Please supply 10 desks" — the imperative form has no subject, so the
+  // pattern above never sees it.
+  const imperative = value.match(LEADING_IMPERATIVE_REQUEST)
+  if (imperative) {
+    value = value.slice(imperative[0].length).trim()
+    if (!value) return ''
+  }
+
   // "the following for our school:" introduces the list but names no item.
   // A line carrying a quantity is a real item ("Item number 3"), not framing.
   //
@@ -186,6 +291,23 @@ function stripLeadingFiller(line: string): string {
   if (politeness) {
     const remainder = value.slice(politeness[0].length).trim()
     // Only drop the greeting when something real follows it.
+    if (remainder) value = remainder
+  }
+
+  // "hey can you quote 50 chairs" — a greeting with no comma, followed by a
+  // request. Safe to strip because the lookahead requires a request verb.
+  const greetingBeforeRequest = value.match(LEADING_GREETING_BEFORE_REQUEST)
+  if (greetingBeforeRequest) {
+    value = value.slice(greetingBeforeRequest[0].length).trim()
+    if (!value) return ''
+  }
+
+  // "can you quote 50 chairs" — the question form, whether it arrived after a
+  // greeting or on its own. Runs last because the greeting has to go first for
+  // the pattern to see the verb at the start of the line.
+  const requestQuestion = value.match(LEADING_REQUEST_QUESTION)
+  if (requestQuestion) {
+    const remainder = value.slice(requestQuestion[0].length).trim()
     if (remainder) value = remainder
   }
   return value
@@ -220,7 +342,59 @@ function isNoise(line: string): boolean {
   if (compact.length < 2) return true
   // A line of only digits or punctuation carries no item.
   if (/^[\d\s.,:;\/\\|()\-–—_+*#%&@!?'"`~^]+$/.test(compact)) return true
+  if (isSmallTalk(compact)) return true
   return NOISE_PATTERNS.some((pattern) => pattern.test(compact))
+}
+
+/**
+ * Openers that are conversation, not a request.
+ *
+ * The NOISE_PATTERNS list only had the greetings someone thought to write down
+ * — "hi", "hello", "dear" — so "hey", "howdy" and "good morning" survived and
+ * became line items. The sourcing field then showed a request for one item
+ * called "good morning" and asked how many of them the buyer needed.
+ *
+ * Two things are matched here, both deliberately narrow:
+ *
+ * 1. A greeting, optionally followed by small talk and a name — the whole line,
+ *    with nothing buyable after it. "Hi, I need 50 chairs" is NOT small talk;
+ *    it carries a request and must reach the extractor.
+ * 2. A line that is only a request phrase with nothing after it ("I need some
+ *    things", "please quote"), which is framing with no content.
+ */
+function isSmallTalk(line: string): boolean {
+  const value = line.replace(/[.!?,\s]+$/g, '').trim().toLocaleLowerCase()
+  if (!value) return true
+
+  // A greeting on its own, or greeting + a short courtesy tail. Anchored at both
+  // ends so anything with a noun after it falls through to the item parser.
+  const greeting = /^(?:hi+|hello+|hey+|heya|hiya|howdy|yo|sup|greetings|good\s+(?:morning|afternoon|evening|day)|morning|afternoon|evening|hallo|jambo|habari|sasa|mambo|bonjour|salamu)(?:\s+(?:there|all|everyone|team|sir|madam|folks|guys|again|once\s+more))*(?:\s+[a-z]{2,20})?$/
+  if (greeting.test(value)) return true
+
+  // Courtesy and filler with no request behind it.
+  if (/^(?:thanks|thank\s+you|thank\s+you\s+very\s+much|many\s+thanks|cheers|ok|okay|k|yes|no|yep|nope|sure|great|nice|cool|perfect|alright|fine|noted|got\s+it|test|testing|test\s+test|hello\s+world|help|start|begin)$/.test(value)) return true
+
+  // A request phrase whose object was never supplied: "i need", "we would like
+  // some", "please quote for". The extractor strips the phrase and finds
+  // nothing left, but only after this check has already passed the line as an
+  // item — so the leftover ("some", "things") became the item name.
+  if (/^(?:please\s+|kindly\s+)?(?:i|we)\s+(?:need|want|would\s+like|require|am\s+looking\s+for|are\s+looking\s+for)(?:\s+(?:some|a|an|the|few|several|things|items|stuff|something|anything|help))?$/.test(value)) return true
+
+  // A remark about *when* or *where*, with nothing to deliver:
+  // "deliver by Friday", "by friday", "on 12 march". The imperative strip
+  // removes "please deliver" and leaves "by friday." behind, which then
+  // became an item called "by Friday." — a request to buy a weekday.
+  if (/^(?:by|on|before|after|within|as\s+of|no\s+later\s+than)\b/.test(value)) return true
+
+  // A bare "some" / "things" / "stuff" left behind once the request phrase was
+  // stripped by an earlier pass. Not a thing anyone can quote.
+  if (/^(?:some|a|an|the|few|several|things|items|stuff|something|anything|more|others)$/.test(value)) return true
+
+  // Someone talking to the assistant rather than asking for goods. These are
+  // questions about the tool, not a shopping list.
+  if (/^(?:who\s+are\s+you|what\s+(?:can|do)\s+you\s+do|how\s+does\s+this\s+work|what\s+is\s+this|anyone\s+there|are\s+you\s+there|is\s+anyone\s+there|can\s+you\s+help(?:\s+me)?|help\s+me)$/.test(value)) return true
+
+  return false
 }
 
 /** Remove a wrapping bullet, number, or table cell decoration. */
@@ -302,6 +476,7 @@ export function extractLineItemsDeterministically(text: string, maxItems = 80): 
       if (isNoise(candidate)) continue
       let description = candidate
       let quantity = ''
+      let unit = 'unit'
 
       const leading = description.match(LEADING_QUANTITY)
       if (leading) {
@@ -310,6 +485,29 @@ export function extractLineItemsDeterministically(text: string, maxItems = 80): 
         if (rest.length >= 2) {
           quantity = String(Number(leading[1]))
           description = rest.replace(QUANTITY_CONNECTOR, '').trim()
+        }
+      }
+
+      // A packaging word after the quantity is the unit, not part of the count:
+      // "30 reams of paper" is thirty reams, not thirty "reams". Keep it — it
+      // tells the supplier how the goods are packaged, and dropping it turned
+      // the request into the bare word "paper", which matches nothing in a
+      // catalogue and cannot be quoted accurately.
+      //
+      // The word stays in the description too. A supplier's catalogue lists
+      // "A4 Paper Ream", not "Paper" — the name has to carry the packaging for
+      // the match to be found at all. The description reads "reams of paper",
+      // which is what the buyer wrote and what the supplier expects.
+      if (quantity) {
+        const packaging = description.match(LEADING_PACKAGING_UNIT)
+        if (packaging) {
+          unit = packaging[1].toLocaleLowerCase()
+          // The regex may have taken a leading "of" with the packaging word.
+          // Put it back so the name reads the way the buyer wrote it.
+          const hadOf = Boolean(packaging[2])
+          const rest = description.slice(packaging[0].length).trim()
+          if (!rest) description = unit
+          else description = hadOf ? `${unit} of ${rest}` : `${unit} ${rest}`
         }
       }
 
@@ -332,6 +530,15 @@ export function extractLineItemsDeterministically(text: string, maxItems = 80): 
       // Drop a dangling "qty" word left behind by the regexes above.
       description = cleanLine(description.replace(/[,;:\s-]+$/, ''))
 
+      // "Hello, 20 desks please" — the courtesy is addressed to us, not a
+      // property of the desks. Only strip when a name survives, so a line that
+      // is nothing but "please" keeps the behaviour of the noise filter.
+      const courtesy = description.match(TRAILING_COURTESY)
+      if (courtesy) {
+        const withoutCourtesy = description.slice(0, courtesy.index).trim()
+        if (withoutCourtesy.length >= 2) description = withoutCourtesy
+      }
+
       // Strip a trailing purpose clause ("for our new office"), but only when a
       // meaningful name is left. "Chairs for the office" keeps "chairs";
       // "Deliver to the office" would keep nothing and is left alone.
@@ -344,7 +551,7 @@ export function extractLineItemsDeterministically(text: string, maxItems = 80): 
       if (description.length < 2) continue
       if (description.length > 500) description = description.slice(0, 500).trim()
 
-      items.push({ description, quantity, unit: 'unit', specification: '' })
+      items.push({ description, quantity, unit, specification: '' })
       if (items.length >= maxItems) break
     }
     if (items.length >= maxItems) break
