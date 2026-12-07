@@ -136,7 +136,7 @@ function deterministicQuestions(
   // the answer is already in front of the supplier.
   const unitless = lineItems.filter((line) => line.quantity.trim() && !STATED_UNIT.test(line.description))
   if (unitless.length === 1) {
-    questions.push(`Is ${unitless[0].quantity} of ${name(unitless[0])} counted in pieces, packs, or something else?`)
+    questions.push(`Do you mean ${unitless[0].quantity} ${name(unitless[0])} in pieces, packs, or something else?`)
   }
   if (!location.trim()) {
     questions.push('Where should this be delivered, and by when?')
