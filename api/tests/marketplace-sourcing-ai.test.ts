@@ -364,6 +364,16 @@ describe('clarifying questions', () => {
     expect(out.request.questions).toEqual([])
   })
 
+  it('does not repeat a trailing count that the extractor left in the name', async () => {
+    // "Oxford Kiswahili Kitukuzwe 40" keeps the 40 in the description with an
+    // empty quantity, which turned the question into "How many ... 40 do you
+    // need?". The line keeps the buyer's words; the question does not.
+    aiReturns({ ...empty, category: 'Bookshop / Stationery', location: 'Nairobi' })
+    const out = await prepareSourcingRequest('Oxford Kiswahili Kitukuzwe 40\nLonghorn Mathematics Learner 40', candidates)
+    expect(out.request.questions[0]).toBe('How many Oxford Kiswahili Kitukuzwe and Longhorn Mathematics Learner do you need?')
+    expect(out.request.lineItems[0].description).toBe('Oxford Kiswahili Kitukuzwe 40')
+  })
+
   it('makes exactly one model call', async () => {
     // A second call would cost the buyer seconds for nothing.
     aiReturns(empty)

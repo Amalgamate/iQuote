@@ -116,11 +116,19 @@ function deterministicQuestions(
   category: string,
 ): string[] {
   const questions: string[] = []
+  // The extractor keeps a trailing count inside the description when it could
+  // not decide the count was the quantity ("Oxford Kiswahili Kitukuzwe 40"
+  // comes back with an empty `quantity`). Left in, it turns the question into
+  // "How many Oxford Kiswahili Kitukuzwe 40 do you need?". Strip it for the
+  // question only — the line itself keeps the buyer's words.
+  const name = (line: { description: string }) =>
+    line.description.replace(/\s+\d{1,6}(?:[.,]\d{1,3})?\s*$/, '').trim() || line.description
+
   const missingQuantity = lineItems.filter((line) => !line.quantity.trim())
   if (missingQuantity.length === 1) {
-    questions.push(`How many ${missingQuantity[0].description} do you need?`)
+    questions.push(`How many ${name(missingQuantity[0])} do you need?`)
   } else if (missingQuantity.length > 1) {
-    const names = missingQuantity.slice(0, 2).map((line) => line.description)
+    const names = missingQuantity.slice(0, 2).map(name)
     const rest = missingQuantity.length - names.length
     questions.push(`How many ${names.join(' and ')}${rest > 0 ? `, and the other ${rest} item${rest === 1 ? '' : 's'}` : ''} do you need?`)
   }
@@ -128,7 +136,7 @@ function deterministicQuestions(
   // the answer is already in front of the supplier.
   const unitless = lineItems.filter((line) => line.quantity.trim() && !STATED_UNIT.test(line.description))
   if (unitless.length === 1) {
-    questions.push(`Is ${unitless[0].quantity} of ${unitless[0].description} counted in pieces, packs, or something else?`)
+    questions.push(`Is ${unitless[0].quantity} of ${name(unitless[0])} counted in pieces, packs, or something else?`)
   }
   if (!location.trim()) {
     questions.push('Where should this be delivered, and by when?')
