@@ -364,10 +364,14 @@ export async function prepareSourcingRequest(text: string, candidates: SourcingC
       // for a tool call with five questions; 1500 let a rambling model burn
       // minutes of CPU before being cut off.
       maxTokens: 400,
-      // Short leash. At ~6 tok/s on the shared CPU this covers a real tool call
-      // and gives up quickly on prose. Override with SOURCING_AI_TIMEOUT_MS if a
-      // faster model is ever put behind the gateway.
-      timeoutMs: Number(process.env.SOURCING_AI_TIMEOUT_MS ?? 12_000),
+      // A very short leash. Measured on the shared gateway the same request
+      // took 9s once and then hung past 60s on the next run — the gateway runs
+      // one model at a time (`OLLAMA_NUM_PARALLEL=1`), so latency is dominated
+      // by whatever else is queued, not by this request. Waiting is a lottery,
+      // and the prize is only a couple of clarifying questions. Give it enough
+      // time for a clean run and no more; the model-free result is already
+      // complete and is returned immediately when this expires.
+      timeoutMs: Number(process.env.SOURCING_AI_TIMEOUT_MS ?? 4_000),
     })
     tokensUsed = response.tokensUsed
     if (response.result && typeof response.result === 'object') raw = response.result as Record<string, unknown>
