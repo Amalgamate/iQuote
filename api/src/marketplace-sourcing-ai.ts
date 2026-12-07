@@ -46,15 +46,98 @@ const SOURCING_TOOL = {
       lineItems: { type: 'array', maxItems: 80, items: { type: 'object', properties: {
         description: { type: 'string' }, quantity: { type: ['string', 'number'] }, unit: { type: 'string' }, specification: { type: 'string' },
       }, required: ['description'] } },
-      questions: { type: 'array', maxItems: 5, items: { type: 'string' } },
-      assumptions: { type: 'array', maxItems: 5, items: { type: 'string' } },
       matches: { type: 'array', maxItems: 10, items: { type: 'object', properties: {
         supplierOrgId: { type: 'string' }, reason: { type: 'string' },
       }, required: ['supplierOrgId', 'reason'] } },
     },
-    required: ['title', 'description', 'category', 'location', 'lineItems', 'questions', 'assumptions', 'matches'],
+    required: ['title', 'description', 'category', 'location', 'lineItems', 'matches'],
   },
 } as const
+
+/*
+ * Clarifying questions are NOT asked of the model. This is a measured decision,
+ * not an omission, and it was tried the obvious way first.
+ *
+ * The questions used to be two fields on `SOURCING_TOOL` above. Across five
+ * runs on the shared gateway the model returned a tool call zero times: eight
+ * required fields is wide enough that it writes prose instead. Splitting them
+ * into their own tiny one-field schema (`ask_clarifying_questions`) was then
+ * tried, on the theory that a narrow schema is what the model can manage.
+ * Measured from inside the production API container:
+ *
+ *   say OK (3 tokens)             4.0s   prose
+ *   get_weather (one string)      8.2s   tool call — so narrow schemas do work
+ *   ask_clarifying_questions     17.8s   NO tool call. Content was
+ *                                        `{"type": "function", "function":
+ *                                        "ask_clarifying_questions"}`
+ *
+ * So the model understands the request and even names the tool, but emits that
+ * intention as text instead of a structured call — and takes nearly twenty
+ * seconds to do it on a host at load 1.8 on two vCPUs. The host is the other
+ * half of the problem: it serves one request at a time, and `say OK` alone
+ * costs four seconds.
+ *
+ * `deterministicQuestions` below is therefore the whole answer, not a fallback.
+ * It fires only on gaps that genuinely block pricing, so it says less than the
+ * model would — but it says it instantly, it is never wrong, and it costs the
+ * buyer no wait at all. Revisit when there is a GPU and a model that holds a
+ * tool call; the schema is in git history.
+ */
+
+/**
+ * Units a buyer might already have stated inside the item text.
+ *
+ * The deterministic extractor always sets `unit: 'unit'` — it does not lift a
+ * unit out of the description ("200 bags cement 50kg" comes back as
+ * `{ description: 'cement 50kg', quantity: '200', unit: 'unit' }`). So asking
+ * about a missing unit has to look at the text, not at the field.
+ *
+ * The leading boundary is `(?:^|[^a-z])` rather than `\b` because a unit often
+ * follows a digit directly ("50kg", "10mm") and there is no word boundary
+ * between two word characters. `\b` missed every one of those.
+ */
+const STATED_UNIT = /(?:^|[^a-z])(bags?|boxes?|packs?|packets?|reams?|rolls?|pieces?|pcs|units?|sets?|pairs?|cartons?|crates?|drums?|tonnes?|tons?|kgs?|grams?|litres?|liters?|metres?|meters?|sheets?|bottles?|tins?|sacks?|bundles?|pallets?|dozens?|mm|cm|ml|kg|km)(?![a-z])/i
+
+/**
+ * The questions a supplier would always need answered, derived from the request
+ * itself.
+ *
+ * Each rule fires only on a gap that actually blocks pricing:
+ *
+ * - No quantity on a line: nobody can quote an unpriced volume.
+ * - No unit on a priced line: "1" and "1 bag" are different orders.
+ * - No location: delivery cost and lead time both depend on it.
+ * - No category: the supplier list is filtered by category, so the buyer is
+ *   looking at the wrong suppliers without being told.
+ */
+function deterministicQuestions(
+  lineItems: Array<{ description: string; quantity: string; unit: string }>,
+  location: string,
+  category: string,
+): string[] {
+  const questions: string[] = []
+  const missingQuantity = lineItems.filter((line) => !line.quantity.trim())
+  if (missingQuantity.length === 1) {
+    questions.push(`How many ${missingQuantity[0].description} do you need?`)
+  } else if (missingQuantity.length > 1) {
+    const names = missingQuantity.slice(0, 2).map((line) => line.description)
+    const rest = missingQuantity.length - names.length
+    questions.push(`How many ${names.join(' and ')}${rest > 0 ? `, and the other ${rest} item${rest === 1 ? '' : 's'}` : ''} do you need?`)
+  }
+  // Only worth asking when the item text carries no unit either — otherwise
+  // the answer is already in front of the supplier.
+  const unitless = lineItems.filter((line) => line.quantity.trim() && !STATED_UNIT.test(line.description))
+  if (unitless.length === 1) {
+    questions.push(`Is ${unitless[0].quantity} of ${unitless[0].description} counted in pieces, packs, or something else?`)
+  }
+  if (!location.trim()) {
+    questions.push('Where should this be delivered, and by when?')
+  }
+  if (!category.trim()) {
+    questions.push('Which trade should this go to — for example a bookshop, a printer, or a hardware supplier?')
+  }
+  return questions.slice(0, 4)
+}
 
 function cleanText(value: unknown, limit: number): string {
   return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, limit) : ''
@@ -326,8 +409,8 @@ export async function prepareSourcingRequest(text: string, candidates: SourcingC
   }))
 
   // The model is asked only for the parts that benefit from language ability:
-  // a title, a category guess, clarifying questions, and supplier suggestions.
-  // Failure here must not fail the request.
+  // a title, a category guess, and supplier suggestions. Failure here must not
+  // fail the request.
   //
   // Measured on the shared gateway (qwen2.5:1.5b on one CPU core, no GPU): the
   // model generates at ~6 tok/s and often answers in prose instead of calling
@@ -337,8 +420,8 @@ export async function prepareSourcingRequest(text: string, candidates: SourcingC
   // below. Waiting 40s for a coin-flip that usually returns nothing is the
   // worst of both worlds, so the wait is short and the fallback is immediate.
   //
-  // Everything the buyer sees is correct without this call. Only the
-  // clarifying questions and stated assumptions come from the model.
+  // Everything the buyer sees is correct without this call. Clarifying
+  // questions come from `deterministicQuestions` below, not from here.
   let raw: Record<string, unknown> = {}
   let tokensUsed: number | null = null
   try {
@@ -437,8 +520,9 @@ export async function prepareSourcingRequest(text: string, candidates: SourcingC
     category: resolvedCategory,
     location: cleanText(raw.location, 160),
     lineItems,
-    questions: stringList(raw.questions, 5),
-    assumptions: stringList(raw.assumptions, 5),
+    // Filled in below, once the category is resolved.
+    questions: [],
+    assumptions: [],
     matches,
   }
   const eligibleMatches = matches.filter((match) => {
@@ -482,6 +566,10 @@ export async function prepareSourcingRequest(text: string, candidates: SourcingC
     })
   }
   result.matches = result.matches.slice(0, 10)
+
+  // Clarifying questions, derived from what the request is actually missing.
+  // No model call — see the note above `deterministicQuestions` for why.
+  result.questions = deterministicQuestions(lineItems, result.location, result.category)
 
   return {
     request: result,

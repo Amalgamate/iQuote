@@ -7,6 +7,16 @@ import { prepareSourcingRequest, type SourcingCandidate } from '../src/marketpla
 
 const mocked = vi.mocked(callOllamaTool)
 
+function aiReturns(result: unknown) {
+  mocked.mockResolvedValueOnce({ result, tokensUsed: 42 } as never)
+}
+
+function aiFails() {
+  mocked.mockRejectedValueOnce(new Error('The AI could not structure this request as quote lines.'))
+}
+
+beforeEach(() => mocked.mockReset())
+
 function supplier(
   id: string,
   categories: string[],
@@ -23,16 +33,6 @@ const candidates = [
   supplier('s-print', ['Printing & Branding']),
   supplier('s-office', ['Office Furniture & Equipment']),
 ]
-
-function aiReturns(result: unknown) {
-  mocked.mockResolvedValueOnce({ result, tokensUsed: 42 } as never)
-}
-
-function aiFails() {
-  mocked.mockRejectedValueOnce(new Error('The AI could not structure this request as quote lines.'))
-}
-
-beforeEach(() => mocked.mockReset())
 
 describe('line items are extracted in code, not by the model', () => {
   const scenarios = [
@@ -324,5 +324,57 @@ describe('a school booklist finds the bookshops that stock it', () => {
     aiReturns({ title: '', description: '', category: '', location: '', lineItems: [], questions: [], assumptions: [], matches: [] })
     const out = await prepareSourcingRequest(booklist, bookshops)
     expect(out.request.category).toBe('Bookshop / Stationery')
+  })
+})
+
+describe('clarifying questions', () => {
+  // Questions come from code, never from the model. The model was asked twice —
+  // once as fields on the main tool, once as its own tiny schema — and on the
+  // shared gateway it returned no tool call either way (see the note above
+  // `deterministicQuestions`). These tests pin the behaviour that replaced it.
+  const empty = { title: '', description: '', category: '', location: '', lineItems: [], questions: [], assumptions: [], matches: [] }
+
+  it('asks for a missing quantity', async () => {
+    aiReturns(empty)
+    const out = await prepareSourcingRequest('I need some office chairs', candidates)
+    expect(out.request.questions.join(' ')).toMatch(/how many/i)
+  })
+
+  it('asks for a delivery location when none was stated', async () => {
+    aiReturns(empty)
+    const out = await prepareSourcingRequest('200 bags cement 50kg', candidates)
+    expect(out.request.questions.join(' ')).toMatch(/delivered/i)
+  })
+
+  it('asks nothing about quantity once every line has one', async () => {
+    aiReturns({ ...empty, category: 'Construction & Building Materials', location: 'Kiambu' })
+    const out = await prepareSourcingRequest('200 bags cement 50kg\n5 tonnes y12 steel', candidates)
+    expect(out.request.questions.join(' ')).not.toMatch(/how many/i)
+  })
+
+  it('asks which trade when no category could be resolved', async () => {
+    aiReturns(empty)
+    const out = await prepareSourcingRequest('200 bags cement 50kg', candidates)
+    expect(out.request.questions.join(' ')).toMatch(/which trade/i)
+  })
+
+  it('asks nothing at all for a complete request', async () => {
+    aiReturns({ ...empty, category: 'Construction & Building Materials', location: 'Kiambu' })
+    const out = await prepareSourcingRequest('200 bags cement 50kg', candidates)
+    expect(out.request.questions).toEqual([])
+  })
+
+  it('makes exactly one model call', async () => {
+    // A second call would cost the buyer seconds for nothing.
+    aiReturns(empty)
+    await prepareSourcingRequest('200 bags cement 50kg', candidates)
+    expect(mocked).toHaveBeenCalledTimes(1)
+  })
+
+  it('still answers when the model fails outright', async () => {
+    aiFails()
+    const out = await prepareSourcingRequest('200 bags cement 50kg', candidates)
+    expect(out.request.lineItems).toHaveLength(1)
+    expect(out.request.questions.length).toBeGreaterThan(0)
   })
 })
