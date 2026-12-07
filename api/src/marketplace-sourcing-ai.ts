@@ -328,6 +328,17 @@ export async function prepareSourcingRequest(text: string, candidates: SourcingC
   // The model is asked only for the parts that benefit from language ability:
   // a title, a category guess, clarifying questions, and supplier suggestions.
   // Failure here must not fail the request.
+  //
+  // Measured on the shared gateway (qwen2.5:1.5b on one CPU core, no GPU): the
+  // model generates at ~6 tok/s and often answers in prose instead of calling
+  // the tool — the same trivial schema returns a tool call on one run and none
+  // on the next. So this call is a best-effort garnish, never the answer:
+  // title, category, line items and supplier matches are all derived in code
+  // below. Waiting 40s for a coin-flip that usually returns nothing is the
+  // worst of both worlds, so the wait is short and the fallback is immediate.
+  //
+  // Everything the buyer sees is correct without this call. Only the
+  // clarifying questions and stated assumptions come from the model.
   let raw: Record<string, unknown> = {}
   let tokensUsed: number | null = null
   try {
@@ -349,18 +360,14 @@ export async function prepareSourcingRequest(text: string, candidates: SourcingC
       ],
       tools: [SOURCING_TOOL],
       toolName: SOURCING_TOOL.name,
-      // Category, questions, and supplier matches — no free prose.
-      maxTokens: 1500,
-      // The shared gateway runs a 1.5B model on one vCPU, and this prompt
-      // carries up to 120 suppliers with their catalogues. That routinely takes
-      // 20-30s, and a cold start longer still — long enough for the edge proxy
-      // to cut the request off with a 504 before the buyer saw anything.
-      //
-      // Line items are extracted in code and do not depend on the model, so
-      // giving up on the suggestions still returns a usable request. Cap the
-      // wait well inside the proxy's limit and fall through to the
-      // model-free result rather than letting the caller time out.
-      timeoutMs: Number(process.env.SOURCING_AI_TIMEOUT_MS ?? 40_000),
+      // Category, questions, and supplier matches — no free prose. 400 is enough
+      // for a tool call with five questions; 1500 let a rambling model burn
+      // minutes of CPU before being cut off.
+      maxTokens: 400,
+      // Short leash. At ~6 tok/s on the shared CPU this covers a real tool call
+      // and gives up quickly on prose. Override with SOURCING_AI_TIMEOUT_MS if a
+      // faster model is ever put behind the gateway.
+      timeoutMs: Number(process.env.SOURCING_AI_TIMEOUT_MS ?? 12_000),
     })
     tokensUsed = response.tokensUsed
     if (response.result && typeof response.result === 'object') raw = response.result as Record<string, unknown>
