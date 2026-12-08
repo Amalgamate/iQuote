@@ -513,8 +513,31 @@
 }
 
 /* Expanded product navigation preview. Existing workspace routes remain live; planned areas stay inert. */
+/* The sidebar is a fixed-height flex column, so the nav list is the only part that may
+   outgrow it. It scrolls rather than clipping: `overflow: hidden` here used to cut the
+   last items off with no scrollbar and no way to reach them. */
 .workspace-root .app-sidebar { overflow: hidden; }
-.workspace-root .app-navigation { display: grid; width: 100%; min-width: 0; min-height: 0; flex: 0 1 auto; align-content: start; gap: 4px; overflow: hidden; padding: 0 0 8px; }
+.workspace-root .app-navigation {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  align-content: start;
+  gap: 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 0 0 8px;
+}
+/* Firefox has no scrollbar-gutter support; keep the gutter reserved by hand so the
+   scrollbar never overlays the last label. */
+.workspace-root .app-navigation { scrollbar-width: thin; scrollbar-color: #cfd8d2 transparent; }
+.workspace-root .app-navigation::-webkit-scrollbar { width: 8px; }
+.workspace-root .app-navigation::-webkit-scrollbar-track { background: transparent; }
+.workspace-root .app-navigation::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 8px; background: #cfd8d2; background-clip: content-box; }
+.workspace-root .app-navigation::-webkit-scrollbar-thumb:hover { background: #b4c2b8; background-clip: content-box; }
 .workspace-root .sidebar-nav-group { display: contents; }
 .workspace-root .sidebar-nav-group.sidebar-collapsible-group { display: grid; gap: 2px; }
 .workspace-root .sidebar-group-toggle { display: flex; width: 100%; min-height: 36px; align-items: center; justify-content: space-between; padding: 0 11px; border: 0; border-radius: 8px; background: transparent; color: #33483c; font: 600 12px Inter, 'Segoe UI', sans-serif; text-align: left; cursor: pointer; }
@@ -595,7 +618,20 @@
 
 @media (max-width: 780px) {
   .workspace-root .app-sidebar { display: flex; overflow: hidden; }
-  .workspace-root .app-navigation { display: flex; overflow: hidden; gap: 4px; padding: 0; }
+  /* The bottom bar is a fixed 58px row, so the nav must not scroll vertically or grow —
+     it is a single row of icons. It does scroll sideways when there are more items than
+     fit, so nothing is silently hidden. */
+  .workspace-root .app-navigation {
+    display: flex;
+    overflow-x: auto;
+    overflow-y: hidden;
+    flex: 1 1 auto;
+    gap: 4px;
+    padding: 0;
+    scrollbar-gutter: auto;
+    scrollbar-width: none;
+  }
+  .workspace-root .app-navigation::-webkit-scrollbar { display: none; }
   .workspace-root .sidebar-nav-group { display: contents; }
   .workspace-root .sidebar-nav-group.sidebar-collapsible-group { display: contents; }
   .workspace-root .sidebar-group-children { display: contents; }
@@ -692,6 +728,9 @@
 .nav-icon { width: 20px; height: 20px; flex: 0 0 auto; display: grid; place-items: center; color: inherit; }
 .nav-icon svg { width: 18px; height: 18px; }
 .sidebar-spacer { flex: 1; }
+/* The nav takes the free space, so the spacer must not claim any of it — otherwise the
+   nav gets squeezed and the footer is pushed off the bottom of the sidebar. */
+.workspace-root .sidebar-spacer { flex: 0 0 auto; }
 .sidebar-business { display: flex; min-width: 0; align-items: center; gap: 9px; margin-top: auto; padding: 12px 10px 4px; border-top: 1px solid #e7e5e4; color: #77857c; font-size: 10px; }
 .sidebar-business > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .business-avatar { display: grid; width: 30px; height: 30px; flex: 0 0 auto; place-items: center; border-radius: 8px; background: #176b4b; color: #fff; font-size: 12px; font-weight: 650; }
@@ -1530,10 +1569,19 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
   .workspace-root { display: block; padding-bottom: 58px; }
   .app-sidebar { position: fixed; z-index: 10; inset: auto 0 0; width: 100%; height: 58px; flex-direction: row; align-items: center; padding: 4px 8px; border-top: 1px solid #e7e5e4; border-right: 0; }
   .brand-workspace,.sidebar-caption,.sidebar-spacer,.sidebar-business,.logout-item { display: none; }
-  .app-navigation { width: 100%; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; }
-  .app-nav-item { min-height: 48px; flex-direction: column; justify-content: center; gap: 0; padding: 4px 2px; font-size: 10px; }
+  /* The bottom bar is a fixed 58px row, so every item must fit on ONE line: the label
+     truncates with an ellipsis instead of wrapping (a wrapped label pushed the row to
+     86px and was clipped by the bar). The nav itself scrolls sideways if there are more
+     items than fit, so nothing disappears without a scrollbar to show it. */
+  .app-navigation { width: 100%; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 2px; }
+  /* These must out-specify the desktop rule `.workspace-root .app-navigation .app-nav-item`,
+     otherwise the 12px/36px desktop sizes win and the row overflows the 58px bar.
+     `width: 100%` is desktop-only: in the flex row it made every item the full width of
+     the bar, so only the first was ever on screen. */
+  .workspace-root .app-navigation .app-nav-item { width: auto; min-width: 62px; max-width: 92px; height: 48px; min-height: 48px; flex: 0 0 auto; flex-direction: column; justify-content: center; gap: 1px; padding: 4px 2px; font-size: 9px; font-weight: 500; }
+  .workspace-root .app-navigation .app-nav-item > span:last-child { width: 100%; max-width: 100%; overflow: hidden; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+  .workspace-root .app-navigation .nav-glyph { width: auto; height: 19px; font-size: 15px; line-height: 1; }
   .app-nav-item small { display: none; }
-  .nav-glyph { width: auto; height: 19px; font-size: 15px; }
   .workspace-topbar { min-height: 62px; padding: 10px 16px; }
   .workspace-topbar h1 { font-size: 18px; }
   .workspace-eyebrow { font-size: 9px; }
