@@ -345,7 +345,7 @@ const whatsapp = createWhatsAppService(prisma as never, { encrypt: encryptWhatsA
   } catch (error) {
     console.error('[whatsapp] could not publish incoming message', error instanceof Error ? error.message : error)
   }
-})
+}, process.env.WHATSAPP_BLOCKED_SENDERS?.split(',').map((s) => s.trim()).filter(Boolean) ?? [])
 
 // Platform signup codes use a separate WhatsApp session and never share a
 // tenant's connected number or assistant conversations.

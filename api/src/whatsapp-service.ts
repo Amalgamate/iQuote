@@ -24,6 +24,10 @@ type AssistantMessage = { id: string; phone: string; displayName: string | null;
 type IncomingAssistant = (organisationId: string, message: AssistantMessage, history: AssistantHistoryMessage[]) => Promise<string | { reply: string; historyContent?: string } | null>
 type IncomingMessage = (organisationId: string, message: { id: string; phone: string; displayName: string | null; text: string }) => void
 
+function isBlockedSender(phone: string, blockedPrefixes: string[]) {
+  return blockedPrefixes.some((prefix) => phone.startsWith(prefix))
+}
+
 const sockets = new Map<string, ReturnType<typeof makeWASocket>>()
 /** Live connection state per shop, kept in memory so the UI never depends on a DB write landing. */
 type LinkStatus = 'DISCONNECTED' | 'CONNECTING' | 'CONNECTED' | 'RECONNECTING'
@@ -54,7 +58,7 @@ export function phoneFromJid(jid: string | null | undefined) {
   return user || null
 }
 
-export function createWhatsAppService(db: Db, cipher: Cipher, onIncomingAssistant?: IncomingAssistant, onIncomingMessage?: IncomingMessage) {
+export function createWhatsAppService(db: Db, cipher: Cipher, onIncomingAssistant?: IncomingAssistant, onIncomingMessage?: IncomingMessage, blockedPrefixes: string[] = []) {
   /**
    * Record the live link state, then mirror it to the database.
    *
@@ -155,6 +159,10 @@ export function createWhatsAppService(db: Db, cipher: Cipher, onIncomingAssistan
             }
           }
           const phone = phoneFromJid(jid) ?? ''
+          if (isBlockedSender(phone, blockedPrefixes)) {
+            console.log('[whatsapp] ignored message from blocked sender', phone, externalId)
+            return
+          }
           const text = String(body).trim() || (attachment ? 'Please read the file I attached and help me with it.' : '')
           if (!text) return
           const historyKey = `${organisationId}:${phone}`

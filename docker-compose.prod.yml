@@ -90,6 +90,10 @@ services:
       DOCUMENT_DESIGN_ENABLED: ${DOCUMENT_DESIGN_ENABLED:-}
       SERVER_PDF_ENABLED: ${SERVER_PDF_ENABLED:-}
       EMAIL_PDF_ATTACH_ENABLED: ${EMAIL_PDF_ATTACH_ENABLED:-}
+      # Comma-separated list of sender phone/JID prefixes to drop from the
+      # Baileys inbox. WABA broadcast/marketing IDs (e.g. 120363...) are a
+      # common source of unrelated messages on a connected WhatsApp number.
+      WHATSAPP_BLOCKED_SENDERS: ${WHATSAPP_BLOCKED_SENDERS:-}
     volumes:
       - iquote_uploads:/app/uploads
     healthcheck:
