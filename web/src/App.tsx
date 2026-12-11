@@ -22,6 +22,7 @@ import SupplierPublicProfile from './SupplierPublicProfile'
 import AcceptInvite from './AcceptInvite'
 import PageLoader from './PageLoader'
 import ChatbotWidget from './ChatbotWidget'
+import PwaControls from './PwaControls'
 import usePrefetchOnIntent from './usePrefetchOnIntent'
 
 type User = {
@@ -57,6 +58,35 @@ function assistantHidden(pathname: string) {
  * component's state), and it is only reachable while signed out — so the three
  * `MarketingSite` returns below stay bare rather than mounting a second one.
  */
+
+/**
+ * PWA affordances for every page that does not render its own.
+ *
+ * `QuoteWorkspace` and `SuperadminDashboard` each mount `<PwaControls />` inline
+ * in their topbar, because there the install/offline/update state belongs in the
+ * chrome rather than floating over the content. Every other route — the marketing
+ * site, the marketplace, the customer's `/quote/:token` page — had no instance at
+ * all, which meant a visitor on a phone could use the whole public site and never
+ * be told the app was installable, or that they had gone offline.
+ *
+ * `workspaceOwnsPwaControls` is the guard against two instances fighting over the
+ * same bottom-of-screen space.
+ *
+ * The decision must be "does this route render the workspace?", NOT "is the user
+ * signed in?". Every public route in App returns *before* the auth check, so a
+ * signed-in user visiting `/industries` or `/marketplace/suppliers` is on a public
+ * page that renders no topbar of its own — keying off the session would wrongly
+ * suppress the floating row for exactly the people most likely to install the app.
+ * Hence the route list below rather than `user`/`loading`.
+ */
+function workspaceOwnsPwaControls(pathname: string) {
+  // Routes that render the workspace or the superadmin dashboard. These are the
+  // only ones that mount `<PwaControls />` themselves.
+  if (pathname === '/business') return true
+  // The sourcing flow is public but is reached from the workspace; it renders no
+  // topbar, so it needs the floating row even for a signed-in user.
+  return false
+}
 
 function App() {
   // Every public navigation is a full document request, so the wait starts at
@@ -186,23 +216,33 @@ function App() {
   // One assistant, mounted once. `audience` only changes the greeting and the
   // quick prompts; the endpoint reads the session itself to decide whether
   // workspace facts may be shared.
+  //
+  // The floating PWA row rides along with it: every route that gets the assistant
+  // is a route without its own topbar, which is exactly the set that had no
+  // install/offline affordance. Routes that render the workspace or the admin
+  // dashboard skip it here because they mount their own instance inline.
+  const pwaOwnedByWorkspace = workspaceOwnsPwaControls(pathname)
+
   const withAssistant = (page: React.ReactNode) => assistantHidden(pathname)
     ? page
     : (
       <>
         {page}
+        {!pwaOwnedByWorkspace && <PwaControls variant="floating" />}
         <ChatbotWidget audience={user ? 'member' : 'visitor'} />
       </>
     )
 
-  // Customer-facing pages: no assistant (see `assistantHidden`).
+  // Customer-facing pages: no assistant (see `assistantHidden`), but they are the
+  // pages most likely to be opened from a WhatsApp link on a phone — so they do get
+  // the floating PWA row. A customer who goes offline mid-approval should be told.
   if (publicMatch) {
-    return <PublicQuote token={decodeURIComponent(publicMatch[1])} />
+    return <><PublicQuote token={decodeURIComponent(publicMatch[1])} /><PwaControls variant="floating" /></>
   }
   if (publicJobMatch) {
-    return <PublicJobProgress token={decodeURIComponent(publicJobMatch[1])} />
+    return <><PublicJobProgress token={decodeURIComponent(publicJobMatch[1])} /><PwaControls variant="floating" /></>
   }
-  if (acceptInviteMatch) return <AcceptInvite />
+  if (acceptInviteMatch) return <><AcceptInvite /><PwaControls variant="floating" /></>
 
   // Always-public routes — render before auth check
   if (marketingPagePath) return withAssistant(<MarketingPages pathname={pathname.replace(/\/+$/, '')} />)
@@ -218,7 +258,11 @@ function App() {
   // The marketing site is the front page. It does not depend on auth state: a
   // signed-in user who navigates to `/` gets the site, not their workspace, and
   // returns to work from the nav's `Marketplace` / `Sign in` entry points.
-  if (mpHome) return <MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} />
+  //
+  // `MarketingSite` renders its own assistant widget (its "Get started" button
+  // lives in that component's state), so this return stays bare of the assistant —
+  // but the PWA row is a sibling overlay, not an assistant, so it can ride here.
+  if (mpHome) return <><MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} /><PwaControls variant="floating" /></>
 
   if (loading) {
     return <PageLoader loading immediate label="Opening your workspace" minMs={0} />
@@ -229,8 +273,11 @@ function App() {
     if (mpSourceConversation) return withAssistant(<SourcingConversation signedIn={false} />)
     if (mpSource) return withAssistant(<SourcingFlow signedIn={false} />)
     if (mpMarketplace) return withAssistant(<MarketplaceHome />)
-    if (isBusinessPage) return <MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} />
-    return <MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} />
+    // `/business` and the signed-out fallback both render the marketing site,
+    // which mounts its own assistant — so the PWA row is added explicitly here
+    // rather than via `withAssistant`.
+    if (isBusinessPage) return <><MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} /><PwaControls variant="floating" /></>
+    return <><MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} /><PwaControls variant="floating" /></>
   }
 
   if (mpSourceConversation) return withAssistant(<SourcingConversation signedIn />)
@@ -245,7 +292,9 @@ function App() {
   }
 
   if (billingLocked || billingOpen) {
-    return <BillingGate isOwner={user.teamRole === 'OWNER'} reason={billingLocked ? 'expired' : billingReason} onBack={billingLocked ? undefined : () => setBillingOpen(false)} onUnlocked={() => { setBillingLocked(false); setBillingOpen(false) }} onLogout={handleLogout} />
+    // The billing gate replaces the workspace, so it has no topbar of its own and
+    // no inline PWA row — the floating one covers it.
+    return <><BillingGate isOwner={user.teamRole === 'OWNER'} reason={billingLocked ? 'expired' : billingReason} onBack={billingLocked ? undefined : () => setBillingOpen(false)} onUnlocked={() => { setBillingLocked(false); setBillingOpen(false) }} onLogout={handleLogout} /><PwaControls variant="floating" /></>
   }
 
   // QuoteWorkspace handles business profile loading, settings, and all workspace pages.

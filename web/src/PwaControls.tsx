@@ -7,7 +7,21 @@ declare global {
   }
 }
 
-export default function PwaControls() {
+/**
+ * `workspace` is the original inline row that sits in the workspace topbar.
+ * `floating` is the variant used everywhere else: the public/marketing pages and
+ * the customer-facing quote and job pages, which have no topbar to put a row in.
+ *
+ * The difference is not cosmetic. Inside the workspace the user is already signed
+ * in and the row is a quiet status line. On a public page the same markup would
+ * either be clipped by a sticky header or land on top of the page's own CTA, so it
+ * becomes a small box on the left edge, above the chat widget's teaser, and only
+ * shows itself when it has something worth saying (offline, a queued draft, an
+ * update, or install).
+ */
+type PwaVariant = 'workspace' | 'floating'
+
+export default function PwaControls({ variant = 'workspace' }: { variant?: PwaVariant }) {
   const [online, setOnline] = useState(navigator.onLine)
   const [installPrompt, setInstallPrompt] = useState<WindowEventMap['beforeinstallprompt'] | null>(null)
   const [update, setUpdate] = useState<(() => void) | null>(null)
@@ -103,14 +117,24 @@ export default function PwaControls() {
     }
   }
 
-  return <div className="pwa-controls" aria-live="polite">
+  // The workspace row is always present — it is a status line that belongs in the
+  // topbar even when empty, and hiding it would make the toolbar jump as the
+  // connection changes. The floating variant is an overlay, so it must not occupy
+  // the page at all when it has nothing to report.
+  const showPushToggle = Boolean(vapidPublicKey) && 'PushManager' in window
+  const canInstall = !installed && Boolean(installPrompt || isIosSafari)
+  const hasFloatingContent = !online || queuedDraftCount > 0 || Boolean(queueError) || Boolean(update) || canInstall || Boolean(pushError)
+
+  if (variant === 'floating' && !hasFloatingContent && !iosHelp) return null
+
+  return <div className={`pwa-controls ${variant === 'floating' ? 'pwa-controls--floating' : ''}`} aria-live="polite">
     {!online && <span className="pwa-state pwa-offline"><i /> Offline · quote drafts will sync when reconnected</span>}
     {queuedDraftCount > 0 && <span className="pwa-state pwa-queued">{queuedDraftCount} draft{queuedDraftCount === 1 ? '' : 's'} waiting to sync</span>}
     {queueError && <span className="pwa-state" role="alert">{queueError}</span>}
-    {vapidPublicKey && 'PushManager' in window && <label className="pwa-push-toggle"><input type="checkbox" checked={pushEnabled} disabled={pushBusy} onChange={(event) => void setPushNotifications(event.target.checked)} /> Push notifications</label>}
+    {showPushToggle && variant === 'workspace' && <label className="pwa-push-toggle"><input type="checkbox" checked={pushEnabled} disabled={pushBusy} onChange={(event) => void setPushNotifications(event.target.checked)} /> Push notifications</label>}
     {pushError && <span className="pwa-state" role="alert">{pushError}</span>}
     {update && <button type="button" className="pwa-update" onClick={update}>Update ready · Reload</button>}
-    {!installed && (installPrompt || isIosSafari) && <button type="button" className="pwa-install" onClick={() => installPrompt ? void install() : setIosHelp(true)}>Install iQuote</button>}
+    {canInstall && <button type="button" className="pwa-install" onClick={() => installPrompt ? void install() : setIosHelp(true)}>Install iQuote</button>}
     {iosHelp && <div className="pwa-help-backdrop" role="presentation" onClick={() => setIosHelp(false)}><section className="pwa-help-dialog" role="dialog" aria-modal="true" aria-labelledby="pwa-help-title" onClick={(event) => event.stopPropagation()}><button type="button" className="pwa-help-close" aria-label="Close" onClick={() => setIosHelp(false)}>×</button><p className="workspace-eyebrow">Install iQuote</p><h2 id="pwa-help-title">Add to your Home Screen</h2><p>In Safari, tap <strong>Share</strong>, then choose <strong>Add to Home Screen</strong>. iQuote will open like an app and keep your workspace one tap away.</p><button className="button button-primary" type="button" onClick={() => setIosHelp(false)}>Got it</button></section></div>}
   </div>
 }

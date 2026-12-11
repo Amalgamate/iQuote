@@ -1415,6 +1415,63 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
 .pwa-update { border-color: #13795b; background: #13795b; color: #fff; }
 .pwa-state { display: inline-flex; align-items: center; gap: 6px; color: #a65036; font-size: 10px; white-space: nowrap; }
 .pwa-state i,.chatter-live i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+
+/*
+ * Floating PWA row — the variant used on pages with no topbar to put it in
+ * (marketing, marketplace, /quote/:token, /job-progress/:token).
+ *
+ * Placement is the whole problem. The chat widget already owns the bottom-right
+ * corner: a 60px launcher button at the very bottom and a "Questions about
+ * iQuote?" teaser pill sitting above it, right-aligned and `white-space: nowrap`
+ * — on a phone that pill is wide enough to reach the left edge.
+ *
+ * So the row does not compete for the bottom band. It sits on the LEFT edge, and
+ * above the teaser's top rather than beside it, so the two never overlap. The
+ * teaser's own height is not fixed, so the clearance is generous: the row is
+ * anchored to the bottom and pushed up by the launcher's height plus the teaser
+ * band, which keeps it clear on every page that shows the teaser and costs
+ * nothing on the pages that do not.
+ */
+.pwa-controls--floating {
+  position: fixed;
+  z-index: 998; /* below the chat widget's 999, above page content */
+  left: max(12px, var(--safe-left, 0px));
+  bottom: calc(20px + var(--safe-bottom, 0px));
+  display: flex;
+  max-width: calc(100vw - 96px);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 9px 11px;
+  border: 1px solid #dce8df;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 10px 30px rgb(23 44 34 / 14%);
+}
+.pwa-controls--floating .pwa-state { white-space: normal; text-align: left; line-height: 1.4; }
+.pwa-controls--floating .pwa-install { min-height: 30px; }
+/*
+ * The workspace rule at `max-width: 780px` turns `.pwa-offline` into a full-width
+ * banner pinned under the topbar. That is right inside the workspace, where the
+ * offline state belongs next to the chrome, but wrong on a public page: it lands
+ * under the sticky marketing nav and pushes the offline message away from the
+ * Install button it belongs with. The floating variant keeps the message inside
+ * its own box.
+ */
+.pwa-controls--floating .pwa-offline { position: static; z-index: auto; top: auto; left: auto; right: auto; justify-content: flex-start; padding: 0; background: none; }
+/* The workspace bar occupies the bottom 58px on mobile, so lift the row clear of it. */
+@media (max-width: 780px) {
+  .pwa-controls--floating { bottom: calc(70px + var(--safe-bottom, 0px)); }
+}
+/*
+ * The chat teaser sits at `bottom: 74px` and is roughly 44px tall, so its top
+ * edge is around 118px above the viewport floor. Lifting the row above that
+ * band is what keeps the Install button from being clipped by it.
+ */
+@media (max-width: 900px) {
+  .pwa-controls--floating { bottom: calc(130px + var(--safe-bottom, 0px)); }
+}
+
 .notification-center { position: relative; display: inline-flex; }
 .trial-usage-chip { display: inline-flex; min-height: 31px; align-items: center; gap: 8px; padding: 0 10px; border: 1px solid #dce8df; border-radius: 8px; background: #f4f8f5; color: #526359; font-size: 10px; white-space: nowrap; }
 .trial-usage-chip > span { color: #176b4b; font-weight: 700; }
@@ -1569,8 +1626,12 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
 }
 
 @media (max-width: 780px) {
-  .workspace-root { display: block; padding-bottom: 58px; }
-  .app-sidebar { position: fixed; z-index: 10; inset: auto 0 0; width: 100%; height: 58px; flex-direction: row; align-items: center; padding: 4px 8px; border-top: 1px solid #e7e5e4; border-right: 0; }
+  /* `--safe-bottom` is the iOS home-indicator inset (see index.css). The bar keeps
+     its 58px of content and adds the inset below it, so the labels are never under
+     the gesture area; the page reserves the same total, otherwise the last row of
+     content sits behind the bar. */
+  .workspace-root { display: block; padding-bottom: calc(58px + var(--safe-bottom, 0px)); }
+  .app-sidebar { position: fixed; z-index: 10; inset: auto 0 0; width: 100%; height: calc(58px + var(--safe-bottom, 0px)); flex-direction: row; align-items: flex-start; padding: 4px 8px var(--safe-bottom, 0px); border-top: 1px solid #e7e5e4; border-right: 0; }
   .brand-workspace,.sidebar-caption,.sidebar-spacer,.sidebar-business,.logout-item { display: none; }
   /* The bottom bar is a fixed 58px row, so every item must fit on ONE line: the label
      truncates with an ellipsis instead of wrapping (a wrapped label pushed the row to
@@ -1615,7 +1676,7 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
   .editor-layout { display: flex; flex-direction: column; }
   .editor-fields,.document-preview { width: 100%; }
   .document-preview { display: none; }
-  .document-preview.mobile-preview-open { position: fixed; z-index: 30; inset: 0; display: block; overflow: auto; max-width: none; margin: 0; padding: 18px 12px 30px; background: #f7f6f3; }
+  .document-preview.mobile-preview-open { position: fixed; z-index: 30; inset: 0; display: block; overflow: auto; max-width: none; margin: 0; padding: 18px 12px calc(30px + var(--safe-bottom, 0px)); background: #f7f6f3; }
   .mobile-preview-open .preview-label { position: sticky; top: -18px; z-index: 2; align-items: center; padding: 12px 8px; background: #f7f6f3; }
   .mobile-preview-toggle,.mobile-preview-close { display: inline-flex; }
   .mobile-preview-close { width: 30px; height: 30px; align-items: center; justify-content: center; border: 1px solid #e7e5e4; border-radius: 5px; background: #fff; color: #57534e; cursor: pointer; font-size: 19px; }

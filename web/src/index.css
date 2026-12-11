@@ -13,6 +13,22 @@
   --danger: #dc2626;
   --warning: #d97706;
 
+  /*
+   * Safe-area insets, resolved once.
+   *
+   * `viewport-fit=cover` (see index.html) makes the app paint under the notch and
+   * the home indicator. Every fixed element that touches an edge must offset
+   * itself by the matching inset, or it ends up partly unreachable — the classic
+   * case being a bottom tab bar whose labels sit behind the iOS gesture area.
+   *
+   * `max(0px, …)` keeps the value a length on desktop browsers that do not
+   * implement `env()`, so `calc()` around it still works.
+   */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+
   font-family: 'DM Sans', Inter, 'Segoe UI', sans-serif;
   line-height: 1.5;
   font-weight: 400;
@@ -65,20 +81,36 @@ button {
  * snap. It deliberately overlaps the boot loader's fade-out (220 ms) so the
  * two motions read as one continuous move rather than two separate events.
  *
- * Only opacity and transform animate, so nothing here triggers layout, and a
- * warm load still starts from a state that looks identical to the final one.
+ * Only opacity animates, so nothing here triggers layout, and a warm load
+ * still starts from a state that looks identical to the final one.
+ *
+ * Two things are deliberately NOT done here, and both were bugs:
+ *
+ * 1. No `transform` in the keyframes. A CSS animation with `fill-mode: both`
+ *    keeps the final keyframe's values applied after it finishes, and a computed
+ *    `transform` — even `none` — makes the element the containing block for
+ *    every `position: fixed` descendant. The chat launcher, the PWA row and the
+ *    mobile quote preview are all fixed, so animating the page wrapper pushed
+ *    them to the bottom of the document instead of the viewport: the chat
+ *    launcher rendered ~11,000 px down the page on every marketing and
+ *    marketplace route, which put it completely off-screen.
+ *
+ * 2. The animation is applied to `#root > *` rather than to `#root`. On
+ *    `#root` itself it would still trap the fixed descendants, and it would
+ *    also animate the floating PWA overlay, which is a sibling of the page
+ *    rather than part of it.
  */
 @keyframes page-enter {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: none; }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
-#root {
+#root > *:not(.pwa-controls--floating) {
   animation: page-enter 260ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #root { animation: none; }
+  #root > *:not(.pwa-controls--floating) { animation: none; }
 }
 
 a {

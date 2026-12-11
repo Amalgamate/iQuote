@@ -8,7 +8,14 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/iquote-apple-touch-icon.png" />
     <link rel="mask-icon" href="/favicon.svg" color="#176b4b" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      `viewport-fit=cover` lets the installed app paint edge-to-edge on iOS. Without
+      it Safari letterboxes the standalone view above and below the notch, and every
+      `env(safe-area-inset-*)` resolves to 0 — so the fixed bottom tab bar, the chat
+      launcher and the mobile quote preview all sit under the home indicator.
+      The insets themselves are applied in index.css via `--safe-*` variables.
+    -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <!--
