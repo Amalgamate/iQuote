@@ -3176,7 +3176,10 @@
 /* ─── Directory sidebar layout ───────────────────────────────────── */
 .msr-layout {
   display: grid;
-  grid-template-columns: 220px 1fr;
+  /* minmax(0, 1fr), not 1fr: an auto-sized track takes its min-content width, and the
+     mobile category row is nowrap — so the track grew to the full pill row (~5725px)
+     instead of letting .msr-category-list scroll. */
+  grid-template-columns: 220px minmax(0, 1fr);
   gap: 40px;
   align-items: start;
 }
@@ -3345,7 +3348,7 @@
 
 @media (max-width: 760px) {
   .msr-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0;
   }
 
@@ -3357,6 +3360,8 @@
     border-bottom: 1px solid var(--mh-border);
     border-radius: 0;
     margin-bottom: 22px;
+    /* the category row scrolls horizontally; don't let its content widen the grid */
+    min-width: 0;
   }
 
   .msr-sidebar-title { display: none; }

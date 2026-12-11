@@ -1431,6 +1431,10 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
  * anchored to the bottom and pushed up by the launcher's height plus the teaser
  * band, which keeps it clear on every page that shows the teaser and costs
  * nothing on the pages that do not.
+ *
+ * The row only renders when it has something to say (offline, queued drafts, an
+ * update, or an Install prompt), so sitting this high costs nothing on the pages
+ * where there is nothing to report.
  */
 .pwa-controls--floating {
   position: fixed;
@@ -1464,12 +1468,18 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
   .pwa-controls--floating { bottom: calc(70px + var(--safe-bottom, 0px)); }
 }
 /*
- * The chat teaser sits at `bottom: 74px` and is roughly 44px tall, so its top
- * edge is around 118px above the viewport floor. Lifting the row above that
- * band is what keeps the Install button from being clipped by it.
+ * The chat teaser sits at `bottom: 74px` inside a root anchored 24px off the
+ * floor, so its band spans roughly 98px–160px above the viewport bottom (the
+ * pill wraps to two lines on a narrow phone). The row is lifted above that band
+ * so the teaser cannot clip the Install button.
+ *
+ * The clearance is measured, not guessed: at 390x844 the teaser's top edge was
+ * at 152px from the floor, so a 130px anchor put the row straight through it.
+ * 172px clears it with room to spare, and the row only appears when there is
+ * something to say, so the extra height costs nothing most of the time.
  */
 @media (max-width: 900px) {
-  .pwa-controls--floating { bottom: calc(130px + var(--safe-bottom, 0px)); }
+  .pwa-controls--floating { bottom: calc(172px + var(--safe-bottom, 0px)); }
 }
 
 .notification-center { position: relative; display: inline-flex; }
