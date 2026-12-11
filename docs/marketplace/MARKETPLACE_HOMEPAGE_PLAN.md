@@ -63,6 +63,18 @@ if (isBusinessPage) return <MarketingSite initialScreen={adminMfaLogin ? 'login'
 - `/market` already redirects to `/marketplace` — keep.
 - Add server-side redirect rules in `deploy/nginx-iquote.conf` if bookmarks rely on `/` being marketing. Since this is a deliberate product change, no redirect is needed, but **existing `/about` links inside the footer must be updated**.
 
+### 3.3 Reversal
+
+Reversed by the team on 11 Dec 2026: `/` was made the marketing site and `/marketplace` kept as the public marketplace.
+
+Reasoning: most visitors to `iquote.trendscore.co.ke` are businesses looking for quoting/invoicing software, not buyers looking for suppliers. Making the marketplace the front page put the wrong first impression first. `/about` keeps working as an alias of `/` so no links break, and `/marketplace` remains the supplier/sourcing entry point.
+
+Files touched:
+- `web/src/App.tsx` — swap `/` and `/marketplace` rendering.
+- `web/index.html` — `/` no longer waits for `/api/auth/me` in the boot loader.
+- `web/src/PublicNav.tsx` — brand link goes to `/`; active-state logic no longer treats `/` as `/marketplace`.
+- `web/src/PublicFooter.tsx` — brand and legal links go to `/`.
+
 ---
 
 ## 4. Global marketplace search

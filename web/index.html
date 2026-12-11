@@ -157,11 +157,15 @@
       //     parsed — the nav is painted around 80 ms warm — so 400 ms is a
       //     comfortable margin and the loader essentially never appears.
       //
-      //   * `/`, `/marketplace` and `/business` first call `/api/auth/me`,
-      //     because a signed-in visitor belongs in the workspace rather than
-      //     the public marketplace. That is a real network round trip on top of
-      //     the parse, so the threshold is higher; otherwise the loader would
-      //     flash on exactly the pages most people land on.
+      //   * `/marketplace` and `/business` first call `/api/auth/me`, because a
+      //     signed-in visitor at `/business` belongs in the workspace rather
+      //     than the login form, and the marketplace header reflects the
+      //     session. That is a real network round trip on top of the parse, so
+      //     the threshold is higher; otherwise the loader would flash on
+      //     exactly the pages most people land on.
+      //
+      // `/` is now the marketing site, which renders straight from the bundle
+      // like the other public pages, so it takes the short threshold.
       //
       // Either way the loader is `hidden` until this fires, so a warm load
       // never shows one at all.
@@ -172,7 +176,7 @@
         if (/[?&]noloader=1/.test(location.search)) return;
 
         var path = location.pathname.replace(/\/+$/, '') || '/';
-        var needsSession = path === '/' || path === '/marketplace' || path === '/business';
+        var needsSession = path === '/marketplace' || path === '/business';
         var delay = needsSession ? 900 : 400;
 
         window.setTimeout(function () {

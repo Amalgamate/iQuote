@@ -84,14 +84,18 @@ function App() {
   const scopeRequestMatch = pathname.match(/^\/request\/([^/]+)\/?$/)
 
   // Routes that render only when user is NOT authenticated (checked after loading)
-  // `/` and `/marketplace` are the same public marketplace landing page. The marketing
-  // site moved to `/about` — see docs/marketplace/MARKETPLACE_HOMEPAGE_PLAN.md §3.
-  const mpMarketplace = pathname === '/marketplace' || pathname === '/'
+  //
+  // `/` is the marketing site — the product's own front page, since most first-time
+  // visitors are a business looking for quoting software, not a buyer looking for a
+  // supplier. `/about` renders the same page so older links keep working.
+  // The marketplace is its own front door at `/marketplace`.
+  // This reverses MARKETPLACE_HOMEPAGE_PLAN.md §3; §3.3 in that document records why.
+  const mpHome = pathname === '/' || pathname === '/about'
+  const mpMarketplace = pathname === '/marketplace'
   const mpSource = pathname === '/marketplace/source'
   const mpSearch = pathname === '/marketplace/search'
   const mpSuppliers = pathname === '/marketplace/suppliers'
   const mpChina = pathname === '/marketplace/china'
-  const mpAbout = pathname === '/about'
   // Conversation mode is the default; form mode stays reachable for 30 days via ?mode=form.
   const mpSourceConversation = mpSource && new URLSearchParams(window.location.search).get('mode') !== 'form'
   // Explicit check prevents /marketplace/bookshops being silently swallowed by the category regex
@@ -211,16 +215,19 @@ function App() {
   if (mpChina) return withAssistant(<MarketplaceChina />)
   if (mpCategory) return withAssistant(<MarketplaceCategoryPage />)
 
+  // The marketing site is the front page. It does not depend on auth state: a
+  // signed-in user who navigates to `/` gets the site, not their workspace, and
+  // returns to work from the nav's `Marketplace` / `Sign in` entry points.
+  if (mpHome) return <MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} />
+
   if (loading) {
     return <PageLoader loading immediate label="Opening your workspace" minMs={0} />
   }
 
-  // The marketplace landing page is public for signed-out visitors; signed-in users
-  // still land in their workspace below, so a bookmark to `/` behaves as before.
+  // The marketplace landing page is public for signed-out visitors.
   if (!user) {
     if (mpSourceConversation) return withAssistant(<SourcingConversation signedIn={false} />)
     if (mpSource) return withAssistant(<SourcingFlow signedIn={false} />)
-    if (mpAbout) return <MarketingSite />
     if (mpMarketplace) return withAssistant(<MarketplaceHome />)
     if (isBusinessPage) return <MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} />
     return <MarketingSite initialScreen={adminMfaLogin ? 'login' : undefined} />
@@ -229,8 +236,9 @@ function App() {
   if (mpSourceConversation) return withAssistant(<SourcingConversation signedIn />)
   if (mpSource) return withAssistant(<SourcingFlow signedIn />)
 
-  // Everything below is the workspace. A signed-in user opening `/` therefore lands
-  // in their workspace, while `/marketplace` always shows the public marketplace.
+  // Everything below is the workspace. The marketing site has already returned
+  // above, so the only workspace URLs are `/business`, `/marketplace/source` and
+  // whatever the signed-in user was already on.
 
   if (user.role === 'SUPERADMIN' && !actingOrganisation) {
     return <SuperadminDashboard user={user} onLogout={handleLogout} />

@@ -85,7 +85,7 @@ export default function PublicFooter({ market = false, className }: Props) {
     <footer className={`pf-footer${market ? ' pf-footer--market' : ''}${className ? ` ${className}` : ''}`}>
       <div className="pf-inner">
         <div className="pf-brand-col">
-          <a href="/about" className="pf-brand" aria-label="iQuote home">
+          <a href="/" className="pf-brand" aria-label="iQuote home">
             <span className="pf-brand-mark">iQ</span>
             <span className="pf-brand-word">i<span className="pf-brand-q">Q</span>uote</span>
             {market && <span className="pf-brand-mode">Market</span>}
@@ -116,7 +116,7 @@ export default function PublicFooter({ market = false, className }: Props) {
         <div className="pf-legal">
           <span>&copy; {year} iQuote</span>
           <span className="pf-sep" aria-hidden="true">·</span>
-          <a href="/about">About</a>
+          <a href="/">Home</a>
           <a href="mailto:hello@trendscore.co.ke">hello@trendscore.co.ke</a>
         </div>
         <span className="pf-made">Built for businesses across East Africa</span>

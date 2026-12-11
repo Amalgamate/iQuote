@@ -78,7 +78,10 @@ type Props = {
 function isActive(pathname: string, href: string): boolean {
   const [rawPath, rawQuery] = href.split('?')
   const path = rawPath.split('#')[0]
-  if (!path || path === '/about') return false
+  // `/` and `/about` are the same marketing page. Neither carries a nav item of
+  // its own — the brand link does, and `aria-label` already says "home" — so
+  // they never claim an active state here.
+  if (!path || path === '/' || path === '/about') return false
 
   // Links that carry a query (`/marketplace/suppliers?country=Japan`) share a
   // path with their siblings, so the path alone would light all of them up.
@@ -94,7 +97,9 @@ function isActive(pathname: string, href: string): boolean {
   // claim active state while that sibling's filter is applied.
   if (path === '/marketplace/suppliers' && new URLSearchParams(window.location.search).get('country')) return false
 
-  if (path === '/marketplace') return pathname === '/marketplace' || pathname === '/'
+  // `/` is the marketing site now, not the marketplace, so it must not light up
+  // the Marketplace link.
+  if (path === '/marketplace') return pathname === '/marketplace'
   return pathname === path || pathname.startsWith(`${path}/`)
 }
 
@@ -122,7 +127,7 @@ export default function PublicNav({ market = false, hideSearch = false, onSignIn
 
   return (
     <header className={`pn-bar${market ? ' pn-bar--market' : ''}${className ? ` ${className}` : ''}`}>
-      <a href="/about" className="pn-brand" aria-label="iQuote home">
+      <a href="/" className="pn-brand" aria-label="iQuote home">
         <span className="pn-brand-mark">iQ</span>
         <span className="pn-brand-word">i<span className="pn-brand-q">Q</span>uote</span>
         {market && <span className="pn-brand-mode">Market</span>}
