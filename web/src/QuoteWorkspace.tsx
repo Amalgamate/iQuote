@@ -356,12 +356,14 @@ function LineItemDescriptionField({
   onUpdateLine,
   onUpdateFullLine,
   onSaveToCatalog,
+  disabled = false,
 }: {
   index: number
   line: QuoteLine
   serviceItems: ServiceItem[]
   currency: string
   businessTaxRate: number
+  disabled?: boolean
   onUpdateLine: (index: number, field: keyof QuoteLine, value: string | number) => void
   onUpdateFullLine: (index: number, patch: Partial<QuoteLine>) => void
   onSaveToCatalog: (line: QuoteLine) => Promise<void>
@@ -445,7 +447,8 @@ function LineItemDescriptionField({
         className="input-control"
         value={line.description}
         placeholder="Service or product name…"
-        onFocus={() => setIsOpen(true)}
+        readOnly={disabled}
+        onFocus={() => { if (!disabled) setIsOpen(true) }}
         onChange={(event) => {
           setSaved(false)
           onUpdateLine(index, 'description', event.target.value)
@@ -572,6 +575,9 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const [conversationQuote, setConversationQuote] = useState<{ id: string; documentNumber: string; publicToken: string | null; status: QuoteStatus } | null>(null)
   const [editorNumber, setEditorNumber] = useState('')
   const [editorDirty, setEditorDirty] = useState(false)
+  // Opening a quote must never write. A sent quote is opened read-only; editing
+  // one is an explicit "Revise" action that forks a new draft version.
+  const [editorReadOnly, setEditorReadOnly] = useState(false)
   const [saveState, setSaveState] = useState('')
   const [sharedUrl, setSharedUrl] = useState('')
   const [copied, setCopied] = useState(false)
@@ -1021,7 +1027,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   }
 
   useEffect(() => {
-    if (page !== 'editor' || !editor || !editorDirty || !editor.customerId) return
+    if (page !== 'editor' || !editor || editorReadOnly || !editorDirty || !editor.customerId) return
     const snapshot = editor
     const timer = window.setTimeout(async () => {
       setSaveState('Saving…')
@@ -1039,7 +1045,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       }
     }, 700)
     return () => window.clearTimeout(timer)
-  }, [page, editor, editorDirty, editorQuoteId])
+  }, [page, editor, editorDirty, editorQuoteId, editorReadOnly])
 
   const startNewQuote = () => {
     if (page === 'settings' && documentDesignDirty && !window.confirm('You have unsaved document design changes. Leave this page and discard them?')) return
@@ -1056,6 +1062,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     offlineDraftKeyRef.current = crypto.randomUUID()
     setEditorQuoteId(null)
     setEditorRevisionSource(null)
+    setEditorReadOnly(false)
     setEditorNumber(`${business?.quotePrefix || 'QT'}-${new Date().getFullYear()}-Draft`)
     setEditorDirty(false)
     setSaveState('')
@@ -1088,6 +1095,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     offlineDraftKeyRef.current = crypto.randomUUID()
     setEditorQuoteId(null)
     setEditorRevisionSource(null)
+    setEditorReadOnly(false)
     setEditorNumber(`${business.quotePrefix || 'QT'}-${new Date().getFullYear()}-Draft`)
     setEditorDirty(true)
     setSaveState('Review AI draft before sending')
@@ -1121,6 +1129,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       offlineDraftKeyRef.current = crypto.randomUUID()
       setEditorQuoteId(null)
       setEditorRevisionSource(null)
+      setEditorReadOnly(false)
       setEditorNumber(`${business.quotePrefix || 'QT'}-${new Date().getFullYear()}-Draft`)
       setEditorDirty(draftLines.length > 0)
       setSaveState(draftLines.length > 0 ? 'Review the AI draft before sending' : '')
@@ -1172,6 +1181,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       offlineDraftKeyRef.current = crypto.randomUUID()
       setEditorQuoteId(null)
       setEditorRevisionSource(null)
+      setEditorReadOnly(false)
       setEditorNumber(`${business.quotePrefix || 'QT'}-${new Date().getFullYear()}-Draft`)
       setEditorDirty(draftLines.length > 0)
       setSaveState(draftLines.length > 0 ? 'Review the AI draft before sending' : '')
@@ -1188,8 +1198,33 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     }
   }
 
+  // Opening a quote is a read operation. Drafts open in the editor; anything
+  // already sent opens read-only so simply looking at it cannot mint a version.
   const openQuote = async (quote: Quote) => {
-    if (quote.status !== 'DRAFT' && trialUsage?.status === 'TRIALING' && trialUsage.trialUsage && trialUsage.trialLimits && trialUsage.trialUsage.quotes >= trialUsage.trialLimits.quotes) {
+    setError('')
+    setSaveState('Loading quote…')
+    try {
+      const response = await apiRequest<{ quote: Quote }>(`/api/quotes/${encodeURIComponent(quote.id)}`)
+      setEditor(quoteDraftFrom(response.quote))
+      offlineDraftKeyRef.current = null
+      setEditorQuoteId(response.quote.id)
+      setEditorNumber(response.quote.documentNumber)
+      setEditorRevisionSource(null)
+      setEditorDirty(false)
+      setEditorReadOnly(response.quote.status !== 'DRAFT')
+      setQuotes((current) => [response.quote, ...current.filter((item) => item.id !== response.quote.id)])
+      setPage('editor')
+      setSharedUrl('')
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Unable to open quote.')
+    } finally {
+      setSaveState('')
+    }
+  }
+
+  // Revising a sent quote is the only path that creates a draft version.
+  const reviseQuote = async (quote: Quote) => {
+    if (trialUsage?.status === 'TRIALING' && trialUsage.trialUsage && trialUsage.trialLimits && trialUsage.trialUsage.quotes >= trialUsage.trialLimits.quotes) {
       setError(`Your free trial includes up to ${trialUsage.trialLimits.quotes} quotes, and you have used them all. Choose a plan to create quote revisions. Your existing quotes remain available.`)
       return
     }
@@ -1203,6 +1238,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       offlineDraftKeyRef.current = null
       setEditorQuoteId(response.quote.id)
       setEditorNumber(response.quote.documentNumber)
+      setEditorReadOnly(false)
       const revisionBase = response.revisedFrom ?? quote
       setEditorRevisionSource(quote.status === 'DRAFT' ? null : { id: revisionBase.id, documentNumber: revisionBase.documentNumber, publicToken: revisionBase.publicToken, total: revisionBase.total, lines: revisionBase.lines, version: response.quote.version ?? 2 })
       setEditorDirty(false)
@@ -1215,6 +1251,17 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     } finally {
       setSaveState('')
     }
+  }
+
+  // From the read-only preview: edit a draft, or fork a revision of a sent quote.
+  const editFromPreview = () => {
+    const current = quotes.find((item) => item.id === editorQuoteId)
+    if (!current) return
+    if (current.status === 'DRAFT') {
+      setEditorReadOnly(false)
+      return
+    }
+    void reviseQuote(current)
   }
 
   const convertQuoteToInvoice = async (quote: Quote) => {
@@ -1757,6 +1804,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       setEditor(null)
       setEditorQuoteId(null)
       setEditorRevisionSource(null)
+      setEditorReadOnly(false)
       setPage('quotes')
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Unable to delete draft.')
@@ -1902,7 +1950,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
         {error && <div className="workspace-alert" role="alert"><span>{error}</span>{error.toLowerCase().includes('trial includes up to') && <button type="button" className="workspace-alert-action" onClick={() => onOpenBilling('trial-cap')}>View packages</button>}<button type="button" onClick={() => setError('')} aria-label="Dismiss">×</button></div>}
 
-        {page === 'dashboard' && business && <CustomerDashboard user={user} business={business} quotes={quotes} customers={customers} chartRange={chartRange} chartData={chartData} onRangeChange={setChartRange} onNewQuote={startNewQuote} onViewQuotes={() => changePage('quotes')} onViewCustomers={() => changePage('contacts')} onViewServices={() => changePage('services')} onViewSettings={() => changePage('settings')} onOpenQuote={openQuote} bookshopOpenCount={bookshopEnquiryCount} bookshopNewCount={bookshopNewCount} onViewBooklistRequests={() => changePage('booklist-requests')} />}
+        {page === 'dashboard' && business && <CustomerDashboard user={user} business={business} quotes={quotes} customers={customers} chartRange={chartRange} chartData={chartData} onRangeChange={setChartRange} onNewQuote={startNewQuote} onViewQuotes={() => changePage('quotes')} onViewCustomers={() => changePage('contacts')} onViewServices={() => changePage('services')} onViewSettings={() => changePage('settings')} onOpenQuote={openQuote} onReviseQuote={reviseQuote} bookshopOpenCount={bookshopEnquiryCount} bookshopNewCount={bookshopNewCount} onViewBooklistRequests={() => changePage('booklist-requests')} />}
 
         {page === 'booklist-requests' && isBookshop && <div className="workspace-content"><BookshopEnquiriesPanel onCreateQuote={(enquiry) => { void startQuoteFromBookshopEnquiry(enquiry) }} onOpenInInbox={openEnquiryInInbox} /></div>}
 
@@ -1990,7 +2038,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
           <section className="workspace-content">
             <div className="list-toolbar"><div><p className="workspace-eyebrow">Documents</p><h2>All quotes</h2></div><button className="button button-primary" type="button" onClick={startNewQuote}>New quote</button></div>
             <div className="filter-row"><input className="input-control search-control" type="search" placeholder="Search by quote or customer" value={search} onChange={(event) => setSearch(event.target.value)} /><select className="input-control filter-control" value={quoteStatusFilter} onChange={(event) => setQuoteStatusFilter(event.target.value)}><option value="ALL">All statuses</option>{Object.entries(statusNames).map(([status, label]) => <option key={status} value={status}>{label}</option>)}</select></div>
-            <section className="workspace-panel quote-list-panel"><QuoteTable quotes={filteredQuotes} currency={business.currency} onOpen={openQuote} onConvert={convertQuoteToInvoice} onViewInvoices={() => changePage('invoices')} convertingId={invoiceConvertingId} canConvert={user.teamRole === 'OWNER' || user.teamRole === 'ADMIN'} /><Pagination page={quotesPage} limit={quotesLimit} total={quotesTotal} onPageChange={setQuotesPage} />{quotes.length === 0 ? <div className="panel-empty"><h3>No quotes yet</h3><p>Create a quotation and send a public link to your customer.</p><button className="button button-primary" type="button" onClick={startNewQuote}>Create your first quote</button></div> : <EmptyRows hasQuotes={filteredQuotes.length > 0} label="No quotes match this search" />}</section>
+            <section className="workspace-panel quote-list-panel"><QuoteTable quotes={filteredQuotes} currency={business.currency} onOpen={openQuote} onRevise={reviseQuote} onConvert={convertQuoteToInvoice} onViewInvoices={() => changePage('invoices')} convertingId={invoiceConvertingId} canConvert={user.teamRole === 'OWNER' || user.teamRole === 'ADMIN'} /><Pagination page={quotesPage} limit={quotesLimit} total={quotesTotal} onPageChange={setQuotesPage} />{quotes.length === 0 ? <div className="panel-empty"><h3>No quotes yet</h3><p>Create a quotation and send a public link to your customer.</p><button className="button button-primary" type="button" onClick={startNewQuote}>Create your first quote</button></div> : <EmptyRows hasQuotes={filteredQuotes.length > 0} label="No quotes match this search" />}</section>
           </section>
         )}
 
@@ -2136,7 +2184,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
         {page === 'editor' && editor && business && (
           <section className="editor-content">
-            <div className="editor-toolbar"><button className="link-button" type="button" onClick={() => changePage('quotes')}>← All quotes</button><div className="editor-toolbar-actions"><span className="save-feedback" role="status">{saveState || (editorDirty ? 'Unsaved changes' : 'Draft')}</span><button className="button button-secondary" type="button" onClick={() => { setTemplateName(''); setTemplateDescription(''); setTemplateModal(true) }}>Save as template</button><button className="button button-secondary mobile-preview-toggle" type="button" onClick={() => setShowMobilePreview(true)}>Preview</button>{editorQuoteId && <button className="button button-secondary" type="button" onClick={() => void deleteDraft()}>Delete draft</button>}<QuotePdfDownloadLink className="button button-secondary" quoteId={editorQuoteId ?? undefined} useServer={!editorDirty} quote={documentFromDraft(editor, editorNumber, business, customers.find((customer) => customer.id === editor.customerId))} /><button className="button button-secondary" type="button" onClick={() => window.print()}>Print</button>{editorQuoteId && <button className="button button-primary" type="button" onClick={openSendModal} disabled={!editor.customerId}>{editorRevisionSource ? 'Send updated quote' : 'Send quote'}</button>}{!editorRevisionSource && <button className="button button-secondary" type="button" onClick={() => void shareQuote()} disabled={!editor.customerId}>Create share link</button>}</div></div>
+            <div className="editor-toolbar"><button className="link-button" type="button" onClick={() => changePage('quotes')}>← All quotes</button><div className="editor-toolbar-actions"><span className="save-feedback" role="status">{editorReadOnly ? 'Read only · sent quote' : saveState || (editorDirty ? 'Unsaved changes' : 'Draft')}</span>{editorReadOnly ? <><button className="button button-primary" type="button" onClick={editFromPreview}>Edit this quote</button><button className="button button-secondary" type="button" onClick={() => { const current = quotes.find((item) => item.id === editorQuoteId); if (current) void reviseQuote(current) }}>Revise</button></> : <><button className="button button-secondary" type="button" onClick={() => { setTemplateName(''); setTemplateDescription(''); setTemplateModal(true) }}>Save as template</button><button className="button button-secondary mobile-preview-toggle" type="button" onClick={() => setShowMobilePreview(true)}>Preview</button>{editorQuoteId && !editorReadOnly && <button className="button button-secondary" type="button" onClick={() => void deleteDraft()}>Delete draft</button>}<QuotePdfDownloadLink className="button button-secondary" quoteId={editorQuoteId ?? undefined} useServer={!editorDirty} quote={documentFromDraft(editor, editorNumber, business, customers.find((customer) => customer.id === editor.customerId))} /><button className="button button-secondary" type="button" onClick={() => window.print()}>Print</button>{editorQuoteId && <button className="button button-primary" type="button" onClick={openSendModal} disabled={!editor.customerId}>{editorRevisionSource ? 'Send updated quote' : 'Send quote'}</button>}{!editorRevisionSource && <button className="button button-secondary" type="button" onClick={() => void shareQuote()} disabled={!editor.customerId}>Create share link</button>}</>}</div></div>
             {editorRevisionSource && <div className="workspace-alert" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}><span><strong>Updated quotation · Version {editorRevisionSource.version}</strong><br />Based on {editorRevisionSource.documentNumber}. {(() => { const changes = quoteRevisionChanges(editorRevisionSource.lines, editor.lines); return `${changes.added} added · ${changes.removed} removed · ${changes.changed} changed · ${formatMoney(editorRevisionSource.total, editorRevisionSource.lines.length ? business.currency : business.currency)} → ${formatMoney(quoteTotals(editor.lines).total, business.currency)}.` })()} Saving does not notify the customer; use “Send updated quote” to email the update.</span>{editorRevisionSource.publicToken && <a href={`/quote/${encodeURIComponent(editorRevisionSource.publicToken)}`} target="_blank" rel="noreferrer">View current customer copy</a>}</div>}
             {sharedUrl && <div className="share-callout"><div><strong>Quote link is ready</strong><span>{sharedUrl}</span></div><div className="share-actions"><button className="button button-secondary" type="button" onClick={() => { void navigator.clipboard.writeText(sharedUrl).then(() => setCopied(true)).catch(() => setError('Copy the quote link from the address shown.')) }}>{copied ? 'Copied' : 'Copy link'}</button><button className="button button-secondary" type="button" onClick={openSendModal}>Send on WhatsApp</button><button className="quiet-button danger-button" type="button" onClick={() => void revokeQuoteLink()} disabled={revoking}>{revoking ? 'Revoking…' : 'Revoke link'}</button></div></div>}
             {sendMessage && <div className={sendStatus === 'success' ? 'workspace-alert workspace-alert-success' : 'workspace-alert'} role="status"><span>{sendMessage}</span><button type="button" onClick={() => { setSendMessage(''); setSendStatus(null) }} aria-label="Dismiss">×</button></div>}
@@ -2171,13 +2219,13 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                   </div>
                   <label className="field-label">
                     Customer
-                    <CustomerCombobox
+                    {editorReadOnly ? <span className="readonly-value">{customers.find((c) => c.id === editor.customerId)?.name ?? '—'}</span> : <CustomerCombobox
                       customers={customers}
                       selectedId={editor.customerId}
                       onSelect={(c) => updateEditor({ customerId: c.id })}
                       onCreateQuick={createCustomerQuick}
                       onCreateAndEdit={openCustomerCreateAndEdit}
-                    />
+                    />}
                   </label>
                   <label className="field-label">
                     Valid until
@@ -2185,6 +2233,8 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                       className="input-control"
                       type="date"
                       value={editor.validUntil}
+                      readOnly={editorReadOnly}
+                      disabled={editorReadOnly}
                       onChange={(event) => updateEditor({ validUntil: event.target.value })}
                     />
                   </label>
@@ -2196,7 +2246,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                       <h2>Line items</h2>
                       <p>Describe the work or products in this quotation.</p>
                     </div>
-                    <div className="quote-line-tools">
+                    <div className="quote-line-tools" hidden={editorReadOnly}>
                       {priceLists.length > 0 && (
                         <select
                           className="input-control template-select"
@@ -2272,6 +2322,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                             onUpdateLine={updateLine}
                             onUpdateFullLine={updateFullLine}
                             onSaveToCatalog={saveLineToCatalog}
+                            disabled={editorReadOnly}
                           />
                         </label>
                         <label>
@@ -2282,6 +2333,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                             min="0.001"
                             step="0.001"
                             value={line.quantity}
+                            disabled={editorReadOnly}
                             onChange={(event) => updateLine(index, 'quantity', event.target.value)}
                           />
                         </label>
@@ -2290,6 +2342,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                           <input
                             className="input-control"
                             value={line.unit}
+                            disabled={editorReadOnly}
                             onChange={(event) => updateLine(index, 'unit', event.target.value)}
                           />
                         </label>
@@ -2301,6 +2354,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                             min="0"
                             step="0.01"
                             value={line.unitPrice}
+                            disabled={editorReadOnly}
                             onChange={(event) => updateLine(index, 'unitPrice', event.target.value)}
                           />
                         </label>
@@ -2313,6 +2367,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                             max="100"
                             step="0.01"
                             value={line.taxRate ?? ''}
+                            disabled={editorReadOnly}
                             onChange={(event) => updateLine(index, 'taxRate', event.target.value)}
                           />
                         </label>
@@ -2321,6 +2376,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                           <button
                             className="quiet-button danger-button"
                             type="button"
+                            hidden={editorReadOnly}
                             aria-label="Remove line"
                             onClick={() =>
                               updateEditor({ lines: editor.lines.filter((_, rowIndex) => rowIndex !== index) })
@@ -2332,9 +2388,9 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                       </div>
                     ))}
                   </div>
-                  <button className="add-line-button" type="button" onClick={addLine}>
+                  {!editorReadOnly && <button className="add-line-button" type="button" onClick={addLine}>
                     + Add a line item
-                  </button>
+                  </button>}
                   <div className="totals-summary">
                     <div>
                       <span>Subtotal</span>
@@ -2351,7 +2407,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                   </div>
                 </section>
 
-                <section className="workspace-panel editor-section notes-section"><label className="field-label">Notes<textarea className="input-control" rows={3} value={editor.notes} onChange={(event) => updateEditor({ notes: event.target.value })} placeholder="Anything the customer should know" /></label><label className="field-label">Terms<textarea className="input-control" rows={3} value={editor.terms} onChange={(event) => updateEditor({ terms: event.target.value })} placeholder="Payment, delivery, and validity terms" /></label></section>
+                <section className="workspace-panel editor-section notes-section"><label className="field-label">Notes<textarea className="input-control" rows={3} value={editor.notes} readOnly={editorReadOnly} disabled={editorReadOnly} onChange={(event) => updateEditor({ notes: event.target.value })} placeholder="Anything the customer should know" /></label><label className="field-label">Terms<textarea className="input-control" rows={3} value={editor.terms} readOnly={editorReadOnly} disabled={editorReadOnly} onChange={(event) => updateEditor({ terms: event.target.value })} placeholder="Payment, delivery, and validity terms" /></label></section>
               </div>
               {showMobilePreview && <div className="document-preview preview-open"><div className="preview-label"><span>Approximate document preview · final PDF may paginate differently</span><span>A4</span><button className="mobile-preview-close" type="button" onClick={() => setShowMobilePreview(false)} aria-label="Close preview">×</button></div><QuoteDocument quote={documentFromDraft(editor, editorNumber, business, customers.find((customer) => customer.id === editor.customerId))} /></div>}
             </div>
@@ -2548,9 +2604,9 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   )
 }
 
-function QuoteTable({ quotes, currency, onOpen, onConvert, onViewInvoices, convertingId, canConvert }: { quotes: Quote[]; currency: string; onOpen: (quote: Quote) => void; onConvert: (quote: Quote) => void; onViewInvoices: () => void; convertingId: string | null; canConvert: boolean }) {
+function QuoteTable({ quotes, currency, onOpen, onRevise, onConvert, onViewInvoices, convertingId, canConvert }: { quotes: Quote[]; currency: string; onOpen: (quote: Quote) => void; onRevise: (quote: Quote) => void; onConvert: (quote: Quote) => void; onViewInvoices: () => void; convertingId: string | null; canConvert: boolean }) {
   if (!quotes.length) return null
-  return <div className="table-scroll"><table className="data-table"><thead><tr><th>Quote</th><th>Customer</th><th>Valid until</th><th>Total</th><th>Status</th><th /></tr></thead><tbody>{quotes.map((quote) => <tr key={quote.id} onClick={() => onOpen(quote)}><td><strong>{quote.documentNumber}</strong><small>{new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium' }).format(new Date(quote.updatedAt))}</small></td><td>{quote.customer.name}</td><td>{quote.validUntil ? new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium' }).format(new Date(quote.validUntil)) : '—'}</td><td>{formatMoney(quote.total, currency)}</td><td><span className={statusClass(quote.status)}>{statusNames[quote.status]}</span></td><td><div className="table-action-group"><button className="quiet-button" type="button" onClick={(event) => { event.stopPropagation(); onOpen(quote) }}>{quote.status === 'DRAFT' ? 'Edit' : 'Revise'}</button><span onClick={(event) => event.stopPropagation()}><QuotePdfDownloadLink quoteId={quote.id} quote={quote} className="quiet-button" /></span>{quote.invoice ? <button className="quiet-button" type="button" onClick={(event) => { event.stopPropagation(); onViewInvoices() }}>View invoice</button> : quote.status === 'APPROVED' && canConvert ? <button className="quiet-button" type="button" disabled={convertingId === quote.id} onClick={(event) => { event.stopPropagation(); onConvert(quote) }}>{convertingId === quote.id ? 'Converting…' : 'Convert to invoice'}</button> : null}</div></td></tr>)}</tbody></table></div>
+  return <div className="table-scroll"><table className="data-table"><thead><tr><th>Quote</th><th>Customer</th><th>Valid until</th><th>Total</th><th>Status</th><th /></tr></thead><tbody>{quotes.map((quote) => <tr key={quote.id} onClick={() => onOpen(quote)}><td><strong>{quote.documentNumber}</strong><small>{new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium' }).format(new Date(quote.updatedAt))}</small></td><td>{quote.customer.name}</td><td>{quote.validUntil ? new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium' }).format(new Date(quote.validUntil)) : '—'}</td><td>{formatMoney(quote.total, currency)}</td><td><span className={statusClass(quote.status)}>{statusNames[quote.status]}</span></td><td><div className="table-action-group"><button className="quiet-button" type="button" onClick={(event) => { event.stopPropagation(); onRevise(quote) }}>{quote.status === 'DRAFT' ? 'Edit' : 'Revise'}</button><span onClick={(event) => event.stopPropagation()}><QuotePdfDownloadLink quoteId={quote.id} quote={quote} className="quiet-button" /></span>{quote.invoice ? <button className="quiet-button" type="button" onClick={(event) => { event.stopPropagation(); onViewInvoices() }}>View invoice</button> : quote.status === 'APPROVED' && canConvert ? <button className="quiet-button" type="button" disabled={convertingId === quote.id} onClick={(event) => { event.stopPropagation(); onConvert(quote) }}>{convertingId === quote.id ? 'Converting…' : 'Convert to invoice'}</button> : null}</div></td></tr>)}</tbody></table></div>
 }
 
 function EmptyRows({ hasQuotes, label }: { hasQuotes: boolean; label: string }) {
@@ -2569,7 +2625,7 @@ function Pagination({ page, limit, total, onPageChange }: { page: number; limit:
   )
 }
 
-function DashboardQuoteTable({ quotes, currency, onOpen }: { quotes: Quote[]; currency: string; onOpen: (quote: Quote) => void }) {
+function DashboardQuoteTable({ quotes, currency, onOpen, onRevise }: { quotes: Quote[]; currency: string; onOpen: (quote: Quote) => void; onRevise: (quote: Quote) => void }) {
   return (
     <div className="table-scroll">
       <table className="data-table dashboard-table">
@@ -2591,7 +2647,7 @@ function DashboardQuoteTable({ quotes, currency, onOpen }: { quotes: Quote[]; cu
               <td className="muted-cell">{new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium' }).format(new Date(quote.updatedAt))}</td>
               <td className="amount-cell">{formatMoney(quote.total, currency)}</td>
               <td><span className={statusClass(quote.status)}>{statusNames[quote.status]}</span></td>
-              <td><button className="quiet-button" type="button" onClick={(event) => { event.stopPropagation(); onOpen(quote) }}>{quote.status === 'DRAFT' ? 'Edit' : 'Revise'}</button></td>
+              <td><button className="quiet-button" type="button" onClick={(event) => { event.stopPropagation(); onRevise(quote) }}>{quote.status === 'DRAFT' ? 'Edit' : 'Revise'}</button></td>
             </tr>
           ))}
         </tbody>
@@ -2600,7 +2656,7 @@ function DashboardQuoteTable({ quotes, currency, onOpen }: { quotes: Quote[]; cu
   )
 }
 
-function CustomerDashboard({ user, business, quotes, customers, chartRange, chartData, onRangeChange, onNewQuote, onViewQuotes, onViewCustomers, onViewServices, onViewSettings, onOpenQuote, bookshopOpenCount, bookshopNewCount, onViewBooklistRequests }: {
+function CustomerDashboard({ user, business, quotes, customers, chartRange, chartData, onRangeChange, onNewQuote, onViewQuotes, onViewCustomers, onViewServices, onViewSettings, onOpenQuote, onReviseQuote, bookshopOpenCount, bookshopNewCount, onViewBooklistRequests }: {
   user: User
   business: Business
   quotes: Quote[]
@@ -2614,6 +2670,7 @@ function CustomerDashboard({ user, business, quotes, customers, chartRange, char
   onViewServices: () => void
   onViewSettings: () => void
   onOpenQuote: (quote: Quote) => void
+  onReviseQuote: (quote: Quote) => void
   bookshopOpenCount: number
   bookshopNewCount: number
   onViewBooklistRequests: () => void
@@ -2762,7 +2819,7 @@ function CustomerDashboard({ user, business, quotes, customers, chartRange, char
 
           <section className="customer-dashboard-panel customer-recent-quotes">
             <div className="customer-panel-heading"><div><h3>Recent Quotations</h3><p>Your latest quotation activity</p></div><button type="button" className="dashboard-text-link" onClick={onViewQuotes}>View all quotes →</button></div>
-            {quotes.length ? <DashboardQuoteTable quotes={recentQuotes} currency={business.currency} onOpen={onOpenQuote}/> : <div className="customer-dashboard-empty"><strong>Your first quote is one step away.</strong><p>Create a quote and share a clear link with your customer.</p><button type="button" className="button button-primary" onClick={onNewQuote}>Create a quote</button></div>}
+            {quotes.length ? <DashboardQuoteTable quotes={recentQuotes} currency={business.currency} onOpen={onOpenQuote} onRevise={onReviseQuote}/> : <div className="customer-dashboard-empty"><strong>Your first quote is one step away.</strong><p>Create a quote and share a clear link with your customer.</p><button type="button" className="button button-primary" onClick={onNewQuote}>Create a quote</button></div>}
           </section>
         </div>
 
