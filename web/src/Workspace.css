@@ -616,32 +616,165 @@
   .workspace-root .app-navigation .app-nav-item { min-height: 30px; }
 }
 
+/* ─── Mobile primary nav: 5 tabs + More sheet ──────────────────────────────
+ * The sidebar's nav is replaced on a phone by `.workspace-tabbar`, which is
+ * rendered next to the sidebar in QuoteWorkspace. The sidebar itself stays as
+ * the bottom bar's frame (the tab bar is positioned over it), so the existing
+ * 58px height, safe-area padding and `.workspace-root` bottom reserve keep
+ * working untouched.
+ */
+.workspace-tabbar { display: none; }
+
 @media (max-width: 780px) {
+  /* The old 17-item horizontal scroller is gone; the tab bar takes its place. */
+  .workspace-root .app-navigation { display: none; }
   .workspace-root .app-sidebar { display: flex; overflow: hidden; }
-  /* The bottom bar is a fixed 58px row, so the nav must not scroll vertically or grow —
-     it is a single row of icons. It does scroll sideways when there are more items than
-     fit, so nothing is silently hidden. */
-  .workspace-root .app-navigation {
-    display: flex;
-    overflow-x: auto;
-    overflow-y: hidden;
-    flex: 1 1 auto;
-    gap: 4px;
-    padding: 0;
-    scrollbar-gutter: auto;
-    scrollbar-width: none;
-  }
-  .workspace-root .app-navigation::-webkit-scrollbar { display: none; }
   .workspace-root .sidebar-nav-group { display: contents; }
   .workspace-root .sidebar-nav-group.sidebar-collapsible-group { display: contents; }
   .workspace-root .sidebar-group-children { display: contents; }
-  .workspace-root .app-navigation .sidebar-group-toggle { display: flex; min-width: 0; min-height: 48px; flex: 1 1 0; flex-direction: column; justify-content: center; gap: 1px; padding: 4px 2px; font-size: 9px; text-align: center; }
-  .workspace-root .app-navigation .sidebar-group-toggle .sidebar-submenu-chevron { display: none; }
-  .workspace-root .app-navigation .sidebar-nav-group .app-nav-item { display: flex; min-width: 0; min-height: 48px; flex: 1 1 0; flex-direction: column; justify-content: center; gap: 1px; padding: 4px 2px; font-size: 9px; font-weight: 500; }
-  .workspace-root .app-navigation .sidebar-nav-group .app-nav-item > span:last-child { width: 100%; text-align: center; white-space: normal; line-height: 1.05; }
-  .workspace-root .app-navigation .sidebar-nav-group .app-nav-item.active::before { display: none; }
-  .workspace-root .app-navigation .sidebar-nav-group .app-nav-item small { display: none; }
+
+  .workspace-tabbar {
+    position: fixed;
+    z-index: 11; /* above the sidebar frame (10), below the More sheet (30) */
+    inset: auto 0 0;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    height: calc(58px + var(--safe-bottom, 0px));
+    align-items: start;
+    padding: 4px 4px var(--safe-bottom, 0px);
+    border-top: 1px solid #e7e5e4;
+    background: #fff;
+  }
+
+  .workspace-tab {
+    position: relative;
+    display: flex;
+    min-width: 0;
+    height: 48px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 4px 2px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: #78716c;
+    cursor: pointer;
+    font: inherit;
+    font-size: 9px;
+    font-weight: 500;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .workspace-tab.active { color: #0f766e; font-weight: 650; }
+  .workspace-tab.active::before {
+    content: '';
+    position: absolute;
+    top: -4px;
+    left: 50%;
+    width: 22px;
+    height: 2.5px;
+    border-radius: 0 0 2px 2px;
+    background: #0f766e;
+    transform: translateX(-50%);
+  }
+  .workspace-tab-glyph { height: 19px; font-size: 15px; line-height: 19px; }
+  .workspace-tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* The count badge is absolute so a 2-digit number cannot change the row height. */
+  .workspace-tab-count {
+    position: absolute;
+    top: 1px;
+    left: calc(50% + 5px);
+    min-width: 15px;
+    padding: 0 4px;
+    border-radius: 9px;
+    background: #e7e5e4;
+    color: #57534e;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 15px;
+    text-align: center;
+  }
+  .workspace-tab-count.is-new { background: #0f766e; color: #fff; }
+  .workspace-tab-more .workspace-tab-glyph { font-size: 19px; line-height: 19px; }
 }
+
+/* The More sheet itself. Rendered only while open, so it needs no hidden state. */
+.workspace-more-backdrop {
+  position: fixed;
+  z-index: 30;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgb(15 23 20 / 42%);
+  animation: more-backdrop-in 160ms ease both;
+}
+@keyframes more-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+
+.workspace-more-sheet {
+  display: flex;
+  width: min(560px, 100%);
+  max-height: min(78vh, 640px);
+  flex-direction: column;
+  border-radius: 18px 18px 0 0;
+  background: #fff;
+  box-shadow: 0 -12px 40px rgb(15 23 20 / 18%);
+  animation: more-sheet-in 220ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+/* Transform is safe here: the sheet has no `position: fixed` descendants and
+   `animation-fill-mode: both` would otherwise leave one applied (see index.css). */
+@keyframes more-sheet-in { from { transform: translateY(100%); } to { transform: translateY(0); } }
+
+.workspace-more-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 18px 16px 10px;
+  border-bottom: 1px solid #f0eeec;
+}
+.workspace-more-grabber { position: absolute; top: 7px; left: 50%; width: 34px; height: 4px; border-radius: 2px; background: #ddd9d5; transform: translateX(-50%); }
+.workspace-more-head h2 { margin: 0; color: #1c1917; font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
+.workspace-more-close { width: 30px; height: 30px; border: 1px solid #e7e5e4; border-radius: 8px; background: #fff; color: #57534e; cursor: pointer; font-size: 19px; line-height: 1; }
+
+.workspace-more-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 6px 12px calc(14px + var(--safe-bottom, 0px));
+}
+.workspace-more-group { padding: 8px 0 2px; }
+.workspace-more-group-label { display: block; padding: 0 6px 5px; color: #8a827c; font-size: 9.5px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; }
+.workspace-more-items { display: grid; gap: 1px; }
+.workspace-more-item { display: flex; min-height: 44px; align-items: center; gap: 11px; padding: 0 8px; border: 0; border-radius: 9px; background: transparent; color: #44403c; cursor: pointer; font: inherit; font-size: 13.5px; font-weight: 500; text-align: left; }
+.workspace-more-item:active { background: #f5f5f4; }
+.workspace-more-item.active { background: #f0fdfa; color: #0f766e; font-weight: 600; }
+.workspace-more-glyph { display: grid; width: 24px; height: 24px; flex: 0 0 auto; place-items: center; border-radius: 7px; background: #f5f5f4; color: #78716c; font-size: 13px; }
+.workspace-more-item.active .workspace-more-glyph { background: #ccfbf1; color: #0f766e; }
+.workspace-more-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-more-chevron { flex: 0 0 auto; color: #c4bfba; font-size: 15px; }
+.workspace-more-count { flex: 0 0 auto; min-width: 18px; padding: 1px 6px; border-radius: 9px; background: #e7e5e4; color: #57534e; font-size: 10px; font-weight: 700; text-align: center; }
+.workspace-more-count.is-new { background: #0f766e; color: #fff; }
+
+.workspace-more-account { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; padding: 12px 6px 0; border-top: 1px solid #f0eeec; }
+.workspace-more-account-info { display: flex; min-width: 0; align-items: center; gap: 9px; }
+.workspace-more-account-info div { display: grid; min-width: 0; }
+.workspace-more-account-info strong { color: #1c1917; font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-more-account-info small { color: #8a827c; font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-more-signout { flex: 0 0 auto; min-height: 34px; padding: 0 12px; border: 1px solid #e7e5e4; border-radius: 8px; background: #fff; color: #b91c1c; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; }
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-more-backdrop, .workspace-more-sheet { animation: none; }
+}
+
+/* Desktop: the sheet is a mobile surface only. */
+@media (min-width: 781px) {
+  .workspace-more-backdrop { display: none; }
+}
+
 
 .workspace-loading {
   min-height: 100vh;
@@ -1641,21 +1774,11 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
      the gesture area; the page reserves the same total, otherwise the last row of
      content sits behind the bar. */
   .workspace-root { display: block; padding-bottom: calc(58px + var(--safe-bottom, 0px)); }
+  /* The sidebar is now only the bottom-bar *frame*: its nav is hidden (see the tab
+     bar block above) and `.workspace-tabbar` draws the actual controls over it. The
+     frame keeps the safe-area height so the tab bar and the page reserve agree. */
   .app-sidebar { position: fixed; z-index: 10; inset: auto 0 0; width: 100%; height: calc(58px + var(--safe-bottom, 0px)); flex-direction: row; align-items: flex-start; padding: 4px 8px var(--safe-bottom, 0px); border-top: 1px solid #e7e5e4; border-right: 0; }
   .brand-workspace,.sidebar-caption,.sidebar-spacer,.sidebar-business,.logout-item { display: none; }
-  /* The bottom bar is a fixed 58px row, so every item must fit on ONE line: the label
-     truncates with an ellipsis instead of wrapping (a wrapped label pushed the row to
-     86px and was clipped by the bar). The nav itself scrolls sideways if there are more
-     items than fit, so nothing disappears without a scrollbar to show it. */
-  .app-navigation { width: 100%; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 2px; }
-  /* These must out-specify the desktop rule `.workspace-root .app-navigation .app-nav-item`,
-     otherwise the 12px/36px desktop sizes win and the row overflows the 58px bar.
-     `width: 100%` is desktop-only: in the flex row it made every item the full width of
-     the bar, so only the first was ever on screen. */
-  .workspace-root .app-navigation .app-nav-item { width: auto; min-width: 62px; max-width: 92px; height: 48px; min-height: 48px; flex: 0 0 auto; flex-direction: column; justify-content: center; gap: 1px; padding: 4px 2px; font-size: 9px; font-weight: 500; }
-  .workspace-root .app-navigation .app-nav-item > span:last-child { width: 100%; max-width: 100%; overflow: hidden; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
-  .workspace-root .app-navigation .nav-glyph { width: auto; height: 19px; font-size: 15px; line-height: 1; }
-  .app-nav-item small { display: none; }
   .workspace-topbar { min-height: 62px; padding: 10px 16px; }
   .workspace-topbar h1 { font-size: 18px; }
   .workspace-eyebrow { font-size: 9px; }

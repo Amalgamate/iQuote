@@ -33,6 +33,7 @@ import DataTransferPanel from './DataTransferPanel'
 import WorkspaceAssistant, { type DraftProposal } from './WorkspaceAssistant'
 import ContactsModule from './ContactsModule'
 import InboxModule from './InboxModule'
+import { WorkspaceTabBar, WorkspaceMoreSheet, assertPrimaryMatchesGroups } from './WorkspaceMobileNav'
 import './Workspace.css'
 import googlePlayBadge from './assets/google-play-badge.svg'
 
@@ -534,6 +535,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const [staffMenuOpen, setStaffMenuOpen] = useState(false)
   const [salesMenuOpen, setSalesMenuOpen] = useState(true)
   const [financeMenuOpen, setFinanceMenuOpen] = useState(true)
+  const [moreSheetOpen, setMoreSheetOpen] = useState(false)
   // The request the user wants to open in the Inbox. Set when they click a
   // request in the Booklist/Scope requests list.
   const [inboxEnquiryId, setInboxEnquiryId] = useState<string | null>(null)
@@ -1852,6 +1854,67 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   }
   const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'booklist-requests' ? 'Booklist requests' : page === 'scope-requests' ? `${currentScope.label} requests` : page === 'contacts' || page === 'inbox' ? 'Operations Desk' : page === 'services' || page === 'price-lists' ? 'Catalogue & pricing' : page === 'jobs' ? 'Projects' : page === 'invoices' ? 'Invoices' : page === 'delivery-notes' ? 'Delivery notes' : page === 'receipts' ? 'Receipts' : page === 'profit-loss' ? 'Profit & loss' : page === 'expenses' ? 'Expenses' : page === 'chart-of-accounts' ? 'Chart of accounts' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'marketplace' ? 'Marketplace' : page === 'procurement' ? 'Procurement' : page === 'restocking' ? 'Restocking' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
 
+  /*
+   * One nav definition, three consumers: the desktop sidebar, the mobile tab bar
+   * and the mobile More sheet. Keeping it in a single array is what stops the two
+   * mobile views from drifting out of sync with the sidebar as items are added.
+   *
+   * `primary` marks the four items that live on the mobile tab bar (the fifth tab
+   * is "More", which is not a destination). Everything else falls through to the
+   * More sheet, which groups them exactly as the sidebar does.
+   */
+  const navGroups: Array<{ title: string; items: Array<{ key: Page; label: string; glyph: string; module?: string; primary?: boolean }> }> = [
+    { title: 'Workspace', items: [
+      { key: 'dashboard', label: 'Overview', glyph: '▦', primary: true },
+      { key: 'inbox', label: 'Inbox', glyph: '▤', primary: true },
+      { key: 'contacts', label: 'Contacts', glyph: '♙', primary: true },
+      { key: 'services', label: 'Catalogue & pricing', glyph: '◇' },
+      { key: 'procurement', label: 'Procurement', glyph: '▧', module: 'procurement' },
+      { key: 'restocking', label: 'Restocking', glyph: '↻', module: 'restocking' },
+    ] },
+    { title: 'Sales', items: [
+      { key: 'quotes', label: 'Quotes', glyph: '▤', primary: true }, { key: 'invoices', label: 'Invoices', glyph: '▧' },
+      { key: 'receipts', label: 'Receipts', glyph: '▣' }, { key: 'delivery-notes', label: 'Delivery notes', glyph: '⇢' },
+    ] },
+    { title: 'Find work', items: [{ key: 'marketplace', label: 'Marketplace', glyph: '◎', module: 'marketplace' }] },
+    { title: 'Deliver work', items: [{ key: 'jobs', label: 'Projects', glyph: '▣' }] },
+    { title: 'Finance', items: [{ key: 'profit-loss', label: 'Books', glyph: '↗' }, { key: 'chart-of-accounts', label: 'Charts', glyph: '▦' }, { key: 'expenses', label: 'Expenses', glyph: '−' }] },
+    { title: 'Insights', items: [{ key: 'reports', label: 'Reports', glyph: '▥' }] },
+    { title: 'Account', items: [{ key: 'settings', label: 'Settings', glyph: '⚙' }] },
+  ]
+
+  // Module gating and the growth-features flag applied once, so every consumer
+  // sees the same item set the sidebar does.
+  const visibleNavGroups = navGroups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => (!item.module || modules.includes(item.module)) && (item.key !== 'restocking' || growthFeaturesEnabled)),
+    }))
+    .filter((group) => group.items.length > 0)
+
+  // Dev-only: fail loudly if the `primary` flags and the tab bar's own list ever
+  // disagree. That drift would silently either duplicate an item (on the bar and
+  // in the sheet) or drop it from both.
+  if (import.meta.env.DEV) assertPrimaryMatchesGroups(visibleNavGroups)
+
+  // Booklist / scope requests are sidebar-only extras (they are not `Page` items in
+  // `navGroups` because their label is dynamic), so the More sheet takes them as a
+  // separate list rather than pretending they belong to a group.
+  const requestNavItem = isBookshop
+    ? { key: 'booklist-requests' as Page, label: 'Booklist requests', count: bookshopEnquiryCount, isNew: bookshopNewCount > 0 }
+    : { key: 'scope-requests' as Page, label: `${currentScope.label} requests`, count: scopeEnquiryCount, isNew: scopeNewCount > 0 }
+
+  // A destination reached some other way (deep link, notification, another tab)
+  // must not leave the More sheet open over the new page. Escape handling and the
+  // scroll lock live in `WorkspaceMoreSheet`, which owns the sheet's lifecycle.
+  useEffect(() => { setMoreSheetOpen(false) }, [page])
+  const goFromSheet = (destination: Page) => {
+    setMoreSheetOpen(false)
+    if (destination === 'services') { changeCatalogueView(catalogueKindFilter); return }
+    if (destination === 'contacts') { setContactsRoleFilter('ALL'); changePage('contacts'); return }
+    changePage(destination)
+  }
+
   const renderWorkspaceNavItem = (item: { key: Page; label: string; glyph: string; module?: string }) => {
     if (item.key !== 'contacts') return <button key={item.key} type="button" className={`app-nav-item ${page === item.key || (item.key === 'services' && page === 'price-lists') ? 'active' : ''}`} onClick={() => item.key === 'services' ? changeCatalogueView(catalogueKindFilter) : changePage(item.key)}><span className="nav-icon nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span>{item.key === 'quotes' && quotes.length > 0 && <small>{quotes.length}</small>}{item.key === 'inbox' && inboxUnreadCount > 0 && <small className="nav-count-new">{inboxUnreadCount > 99 ? '99+' : inboxUnreadCount}</small>}</button>
     return <div className="sidebar-nested-group" key={item.key}>
@@ -1874,36 +1937,13 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
           <span className="brand-mark">iQ</span><span className="brand-word">i<span className="brand-q">Q</span>uote<span className="brand-period">.</span></span>
         </a>
         <nav className="app-navigation" aria-label="Workspace navigation">
-          {([
-            { title: 'Workspace', items: [
-              { key: 'dashboard', label: 'Overview', glyph: '▦' },
-              { key: 'inbox', label: 'Inbox', glyph: '▤' },
-              { key: 'contacts', label: 'Contacts', glyph: '♙' },
-              { key: 'services', label: 'Catalogue & pricing', glyph: '◇' },
-              { key: 'procurement', label: 'Procurement', glyph: '▧', module: 'procurement' },
-              { key: 'restocking', label: 'Restocking', glyph: '↻', module: 'restocking' },
-            ] },
-            { title: 'Sales', items: [
-              { key: 'quotes', label: 'Quotes', glyph: '▤' }, { key: 'invoices', label: 'Invoices', glyph: '▧' },
-              { key: 'receipts', label: 'Receipts', glyph: '▣' }, { key: 'delivery-notes', label: 'Delivery notes', glyph: '⇢' },
-            ] },
-            { title: 'Find work', items: [{ key: 'marketplace', label: 'Marketplace', glyph: '◎', module: 'marketplace' }] },
-            { title: 'Deliver work', items: [{ key: 'jobs', label: 'Projects', glyph: '▣' }] },
-            { title: 'Finance', items: [{ key: 'profit-loss', label: 'Books', glyph: '↗' }, { key: 'chart-of-accounts', label: 'Charts', glyph: '▦' }, { key: 'expenses', label: 'Expenses', glyph: '−' }] },
-            { title: 'Insights', items: [{ key: 'reports', label: 'Reports', glyph: '▥' }] },
-            { title: 'Account', items: [{ key: 'settings', label: 'Settings', glyph: '⚙' }] },
-          ] as Array<{ title: string; items: Array<{ key: Page; label: string; glyph: string; module?: string }> }>).map((group) => {
-            const visibleItems = group.items.filter((item) => !item.module || modules.includes(item.module))
-            if (group.title === 'Workspace' && !growthFeaturesEnabled) {
-              return <div className="sidebar-nav-group" key={group.title}><span className="sidebar-section-label">{group.title}</span>{visibleItems.filter((item) => item.key !== 'restocking').map(renderWorkspaceNavItem)}</div>
-            }
+          {visibleNavGroups.map((group) => {
             const collapsible = group.title === 'Sales' || group.title === 'Finance'
             const expanded = group.title === 'Sales' ? salesMenuOpen : financeMenuOpen
             const toggleGroup = group.title === 'Sales' ? setSalesMenuOpen : setFinanceMenuOpen
-            const navItems = visibleItems.filter((item) => item.key !== 'restocking' || growthFeaturesEnabled)
             return <div className={`sidebar-nav-group ${group.title === 'Account' ? 'sidebar-nav-account' : ''} ${collapsible ? 'sidebar-collapsible-group' : ''}`} key={group.title}>
               {collapsible ? <button type="button" className="sidebar-group-toggle" aria-expanded={expanded} onClick={() => toggleGroup((open) => !open)}><span>{group.title}</span><span className="sidebar-submenu-chevron" aria-hidden="true">{expanded ? '⌄' : '›'}</span></button> : <span className="sidebar-section-label">{group.title}</span>}
-              {(!collapsible || expanded) && <div className={collapsible ? 'sidebar-group-children' : undefined}>{navItems.map(renderWorkspaceNavItem)}</div>}
+              {(!collapsible || expanded) && <div className={collapsible ? 'sidebar-group-children' : undefined}>{group.items.map(renderWorkspaceNavItem)}</div>}
             </div>
           })}
           {isBookshop && <button type="button" className={`app-nav-item ${page === 'booklist-requests' ? 'active' : ''}`} onClick={() => changePage('booklist-requests')}>
@@ -1929,6 +1969,35 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
           </button>
         </div>
       </aside>
+
+      {/*
+       * Mobile primary navigation. The sidebar above collapses into a 58px bottom
+       * bar at <=780px, and it used to hold every nav item in a horizontal
+       * scroller (~1,100px of content in a ~390px viewport) — Settings, Reports and
+       * Books were effectively unreachable. It now carries four destinations plus a
+       * More tab that opens a sheet mirroring the sidebar's own grouping.
+       *
+       * Hidden above 780px by CSS; the sidebar is the only nav there.
+       */}
+      <WorkspaceTabBar
+        page={page}
+        counts={{ quotes: quotes.length, inbox: inboxUnreadCount }}
+        newKeys={['inbox']}
+        moreOpen={moreSheetOpen}
+        onNavigate={goFromSheet}
+        onToggleMore={() => setMoreSheetOpen((open) => !open)}
+      />
+      <WorkspaceMoreSheet
+        open={moreSheetOpen}
+        page={page}
+        groups={visibleNavGroups}
+        extras={[{ ...requestNavItem, glyph: '✉' }, { key: 'team' as const, label: 'Team', glyph: '♚' }, ...(modules.includes('suppliers') ? [{ key: 'suppliers' as const, label: 'Suppliers', glyph: '⊞' }] : [])]}
+        userName={user.name || ''}
+        businessName={business?.name || 'Your business'}
+        onNavigate={goFromSheet}
+        onClose={() => setMoreSheetOpen(false)}
+        onSignOut={() => { setMoreSheetOpen(false); if (page === 'settings' && documentDesignDirty && !window.confirm('You have unsaved document design changes. Sign out and discard them?')) return; onLogout() }}
+      />
 
       <main className="workspace-main">
         <header className="workspace-topbar">
