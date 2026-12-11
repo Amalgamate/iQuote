@@ -120,6 +120,7 @@ export function WorkspaceMoreSheet({
   onNavigate,
   onClose,
   onSignOut,
+  onOpenAssistant,
 }: {
   open: boolean
   page: NavKey
@@ -132,6 +133,11 @@ export function WorkspaceMoreSheet({
   onNavigate: (key: NavKey) => void
   onClose: () => void
   onSignOut: () => void
+  /**
+   * The assistant's floating launcher is hidden on a phone, so the sheet is the
+   * only way to open it there. Omitted on surfaces with no assistant.
+   */
+  onOpenAssistant?: () => void
 }) {
   /*
    * A modal surface on a phone has to behave like one: Escape closes it, and the
@@ -211,6 +217,18 @@ export function WorkspaceMoreSheet({
                     <span className="workspace-more-chevron" aria-hidden="true">›</span>
                   </button>
                 ))}
+              </div>
+            </div>
+          )}
+          {onOpenAssistant && (
+            <div className="workspace-more-group">
+              <span className="workspace-more-group-label">Assistant</span>
+              <div className="workspace-more-items">
+                <button type="button" className="workspace-more-item" onClick={() => { onClose(); onOpenAssistant() }}>
+                  <span className="workspace-more-glyph" aria-hidden="true">✦</span>
+                  <span className="workspace-more-label">Ask iQuote AI</span>
+                  <span className="workspace-more-chevron" aria-hidden="true">›</span>
+                </button>
               </div>
             </div>
           )}

@@ -23,3 +23,28 @@
 .workspace-assistant-compose > button:disabled { opacity: .45; cursor: default; }
 .workspace-assistant-footnote { padding: 0 14px 10px; color: #77847d; font-size: 10px; line-height: 1.4; }
 @media (max-width: 600px) { .workspace-assistant-root { right: 14px; bottom: 14px; } .workspace-assistant-panel { bottom: 57px; } }
+
+/*
+ * On a phone the floating launcher is hidden.
+ *
+ * It sits at `bottom: 14px`, which is inside the workspace's 58px bottom tab
+ * bar — it covered the Contacts and More tabs and swallowed their taps. Lifting
+ * it was not an option: the bar owns the only corner a thumb can reach, and
+ * anything raised above it lands mid-content over the page.
+ *
+ * The assistant is not lost on mobile: the More sheet carries an "Ask iQuote AI"
+ * row that opens the same panel, and the panel itself is re-anchored to sit
+ * above the tab bar. That is why only the launcher is hidden here, not the root.
+ */
+@media (max-width: 780px) {
+  .workspace-assistant-launcher { display: none; }
+  /* With no launcher to sit above, the panel takes the screen's usable height and
+     clears the 58px bar plus the home indicator. */
+  .workspace-assistant-panel {
+    position: fixed;
+    right: 12px;
+    bottom: calc(66px + var(--safe-bottom, 0px));
+    width: min(390px, calc(100vw - 24px));
+    height: min(560px, calc(100dvh - 140px - var(--safe-bottom, 0px)));
+  }
+}

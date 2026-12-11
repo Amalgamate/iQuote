@@ -536,6 +536,9 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const [salesMenuOpen, setSalesMenuOpen] = useState(true)
   const [financeMenuOpen, setFinanceMenuOpen] = useState(true)
   const [moreSheetOpen, setMoreSheetOpen] = useState(false)
+  // The assistant's panel is opened from the More sheet on a phone (its floating
+  // launcher is hidden there, see WorkspaceAssistant.css), so the state lives here.
+  const [assistantOpen, setAssistantOpen] = useState(false)
   // The request the user wants to open in the Inbox. Set when they click a
   // request in the Booklist/Scope requests list.
   const [inboxEnquiryId, setInboxEnquiryId] = useState<string | null>(null)
@@ -1996,6 +1999,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
         businessName={business?.name || 'Your business'}
         onNavigate={goFromSheet}
         onClose={() => setMoreSheetOpen(false)}
+        onOpenAssistant={() => setAssistantOpen(true)}
         onSignOut={() => { setMoreSheetOpen(false); if (page === 'settings' && documentDesignDirty && !window.confirm('You have unsaved document design changes. Sign out and discard them?')) return; onLogout() }}
       />
 
@@ -2660,7 +2664,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
           </div>
         </div>
       )}
-      <WorkspaceAssistant onUseDraft={startQuoteFromAssistant} />
+      <WorkspaceAssistant onUseDraft={startQuoteFromAssistant} open={assistantOpen} onOpenChange={setAssistantOpen} />
       <NotificationToasts
         toasts={liveToasts}
         onDismiss={(id) => setLiveToasts((current) => current.filter((entry) => entry.id !== id))}

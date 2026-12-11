@@ -15,8 +15,19 @@ export type DraftProposal = {
 type ChatReply = { ok: true; reply: string; proposal: DraftProposal | null }
 type ChatMessage = { role: 'user' | 'assistant'; content: string; proposal?: DraftProposal | null }
 
-export default function WorkspaceAssistant({ onUseDraft }: { onUseDraft: (proposal: DraftProposal) => void }) {
-  const [open, setOpen] = useState(false)
+export default function WorkspaceAssistant({ onUseDraft, open: openProp, onOpenChange }: { onUseDraft: (proposal: DraftProposal) => void; open?: boolean; onOpenChange?: (open: boolean) => void }) {
+  const [openState, setOpenState] = useState(false)
+  /*
+   * Controlled when the parent passes `open` (the mobile More sheet opens the
+   * assistant by setting it), uncontrolled otherwise. The launcher is hidden on a
+   * phone, so the sheet is the only way in there — it has to be able to drive it.
+   */
+  const open = openProp ?? openState
+  const setOpen = (next: boolean | ((current: boolean) => boolean)) => {
+    const value = typeof next === 'function' ? next(open) : next
+    if (openProp === undefined) setOpenState(value)
+    onOpenChange?.(value)
+  }
   const [messages, setMessages] = useState<ChatMessage[]>([{ role: 'assistant', content: 'Hi! I can answer questions about this workspace, read a customer file, or prepare a quote draft from your catalogue. I’ll leave every quote for you to review before sending.' }])
   const [input, setInput] = useState('')
   const [file, setFile] = useState<File | null>(null)
