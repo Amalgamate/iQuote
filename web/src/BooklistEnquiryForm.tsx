@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef, type FormEvent, type DragEvent } from 'react'
 import './Marketplace.css'
 import { ShopFormHeader, ShopFormActionBar, ShopPoweredBy, ShopInstallRow } from './ShopFormChrome'
+import ShopInstallGate from './ShopInstallGate'
 import ChatbotWidget from './ChatbotWidget'
-import { forgetShop, readRememberedShop, rememberShop } from './shopMemory'
+import { forgetShop, isInstalledApp, readRememberedShop, rememberShop } from './shopMemory'
 
 interface EnquiryPayload {
   parentName: string
@@ -106,6 +107,10 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
   // set only when that shop was a *different* one. Drives the switch notice.
   const [previousShopName, setPreviousShopName] = useState<string | null>(null)
   const [switchNoticeDismissed, setSwitchNoticeDismissed] = useState(false)
+  // The install gate is shown on arrival and only steps aside once the app is
+  // installed — or once the parent explicitly chooses to carry on in the
+  // browser. Session-scoped on purpose: a fresh visit (a new scan) asks again.
+  const [continueInBrowser, setContinueInBrowser] = useState(false)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -299,6 +304,25 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
           <ShopPoweredBy />
         </div>
       </div>
+    )
+  }
+
+  // The gate comes before the form: "Add {shop} to your home screen" is the
+  // first thing a parent sees when they open the link, and the form is only
+  // revealed once the app is installed (or they explicitly choose to continue
+  // in the browser).
+  //
+  // The gate knows whether the app is installed, so it asks twice: once
+  // "should I show the install screen?" and, when the answer is no, it
+  // renders `null` and lets the form through. The form therefore asks the
+  // same question rather than guessing — an installed launch goes straight to
+  // the form, and so does a parent who chose to continue in the browser.
+  if (!continueInBrowser && !isInstalledApp()) {
+    return (
+      <ShopInstallGate
+        shopName={shopName}
+        onContinueInBrowser={() => setContinueInBrowser(true)}
+      />
     )
   }
 
