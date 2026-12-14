@@ -21,9 +21,20 @@ interface ChatbotWidgetProps {
    * "What is included in the trial?".
    */
   audience?: 'visitor' | 'member'
+  /**
+   * `floating` (the default) pins the launcher to the bottom-right of the
+   * viewport. `docked` lets the launcher sit wherever the component is
+   * mounted, which is what a page whose content runs the full width needs.
+   *
+   * The shop's booklist form is that case: its fields run to the edge of a
+   * 390px phone, so a floating launcher lands squarely on the textarea the
+   * parent is typing into. Docked, the launcher sits in the action bar's own
+   * row and covers nothing.
+   */
+  variant?: 'floating' | 'docked'
 }
 
-export default function ChatbotWidget({ onStartTrial, audience = 'visitor' }: ChatbotWidgetProps) {
+export default function ChatbotWidget({ onStartTrial, audience = 'visitor', variant = 'floating' }: ChatbotWidgetProps) {
   const isMember = audience === 'member'
   const [isOpen, setIsOpen] = useState(false)
   const [hasUnread, setHasUnread] = useState(true)
@@ -100,7 +111,7 @@ export default function ChatbotWidget({ onStartTrial, audience = 'visitor' }: Ch
       ]
 
   return (
-    <div className="iq-chatbot-root">
+    <div className={`iq-chatbot-root iq-chatbot-root--${variant}`}>
       {/* Pop-up Greeting Teaser when closed */}
       {!isOpen && hasUnread && (
         <div className="iq-chat-teaser" onClick={() => setIsOpen(true)}>

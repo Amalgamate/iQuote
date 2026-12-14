@@ -113,9 +113,33 @@ export function ShopFormHeader({ shop, backHref = '/marketplace/bookshops' }: { 
  * 2. The home indicator. On iOS the bottom of the screen is a gesture bar.
  *    The bar pads itself by the safe-area inset so the button never sits
  *    underneath it.
+ *
+ * ## The bar publishes its own height
+ *
+ * The chat launcher floats above the bar, and the form body pads itself so
+ * the last field is not hidden behind the bar. Both need the bar's height.
+ * That used to be a hand-written constant in the stylesheet, and it was
+ * wrong: the real bar is ~100px, the constant said 148px. The launcher was
+ * therefore lifted 48px too high and landed on the "Paste" control halfway
+ * down the form.
+ *
+ * A constant cannot be trusted here, because the bar's height depends on
+ * whether the note is present, how tall the button is, and the device's
+ * safe-area inset. So the bar measures itself and publishes the number to
+ * `--shop-actionbar-height`, and everything else reads that.
  */
-export function ShopFormActionBar({ children, note }: { children: ReactNode; note?: string }) {
+export function ShopFormActionBar({
+  children,
+  note,
+  trailing,
+}: {
+  children: ReactNode
+  note?: string
+  /** An optional item that shares the note's line on a phone (the docked chat). */
+  trailing?: ReactNode
+}) {
   const [lift, setLift] = useState(0)
+  const barRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const viewport = window.visualViewport
@@ -135,10 +159,38 @@ export function ShopFormActionBar({ children, note }: { children: ReactNode; not
     }
   }, [])
 
+  // Publish the measured height so the launcher and the form body can clear
+  // the bar exactly. Written straight to the document element so the value is
+  // available to CSS that is not a descendant of this bar.
+  useEffect(() => {
+    const bar = barRef.current
+    if (!bar) return
+    const publish = () => {
+      const height = Math.ceil(bar.getBoundingClientRect().height)
+      if (height > 0) {
+        document.documentElement.style.setProperty('--shop-actionbar-height', `${height}px`)
+      }
+    }
+    publish()
+    const observer = new ResizeObserver(publish)
+    observer.observe(bar)
+    window.addEventListener('resize', publish)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', publish)
+      document.documentElement.style.removeProperty('--shop-actionbar-height')
+    }
+  }, [])
+
   return (
-    <div className="shop-actionbar" style={{ transform: lift ? `translateY(-${lift}px)` : undefined }}>
+    <div className="shop-actionbar" ref={barRef} style={{ transform: lift ? `translateY(-${lift}px)` : undefined }}>
       <div className="shop-actionbar-inner">
-        {note && <p className="shop-actionbar-note">{note}</p>}
+        {note && (
+          <div className="shop-actionbar-head">
+            <p className="shop-actionbar-note">{note}</p>
+            {trailing && <div className="shop-actionbar-assistant">{trailing}</div>}
+          </div>
+        )}
         {children}
       </div>
     </div>

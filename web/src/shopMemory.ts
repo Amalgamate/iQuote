@@ -112,14 +112,33 @@ export function shopFormPath(orgId: string): string {
  * Returns null in a browser tab: a parent who opens `iquote.trendscore.co.ke`
  * in Chrome and lands on a bookshop's form instead of the site would think
  * the site was broken. The redirect is for the installed app only.
+ *
+ * ## Only a launch redirects
+ *
+ * This is the second correction to this function, and both were the same
+ * mistake in different clothes: treating "not the remembered shop's form" as
+ * "must be redirected". A parent in the installed app who taps "Browse all
+ * bookshops" is *choosing* the directory; sending them back to their shop's
+ * form makes the link look broken, and it made the whole app feel like it had
+ * one page. So the redirect now fires only for an actual launch — the paths
+ * the app opens at from a home-screen tap (`/`, `/?installed=1`, `/about`) —
+ * and every deliberate in-app navigation is left alone.
+ *
+ * ## Why the comparison is on the org id, not on the shape of the path
+ *
+ * An earlier version bailed out for *any* `/suppliers/:id/request`, so a
+ * parent who deep-linked to a second shop was judged to be "already home",
+ * nothing corrected the memory, and the next cold launch opened the old shop
+ * again. Comparing the id fixes that without reintroducing the loop: landing
+ * on the *remembered* shop is the only case that could loop.
  */
+const LAUNCH_PATHS = new Set(['/', '/about'])
+
 export function launchRedirectTarget(pathname: string): string | null {
   if (!isInstalledApp()) return null
+  const normalised = pathname.replace(/\/+$/, '') || '/'
+  if (!LAUNCH_PATHS.has(normalised)) return null
   const shop = readRememberedShop()
   if (!shop) return null
-  // Already on a shop form — including this shop's — so there is nothing to do.
-  // Checking this is what stops the redirect from firing on every navigation
-  // inside the app, and from looping.
-  if (/^\/suppliers\/[^/]+\/request\/?$/.test(pathname)) return null
   return shopFormPath(shop.orgId)
 }

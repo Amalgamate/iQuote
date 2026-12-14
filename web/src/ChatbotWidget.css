@@ -151,6 +151,50 @@
   100% { opacity: 1; transform: translateY(0) scale(1); }
 }
 
+/* ─── Docked variant ─────────────────────────────────────────────────
+   Used by the shop's booklist form, whose fields run to the edge of a
+   phone screen. A floating launcher sits on top of the textarea there, so
+   the docked variant is mounted inside the form's action bar instead: the
+   launcher stays in the layout, and the chat panel opens upward from it
+   rather than off the bottom of the viewport. */
+.iq-chatbot-root--docked {
+  position: static;
+  bottom: auto;
+  right: auto;
+  display: flex;
+  /* `flex-start`, not `center`: the wrapper that holds this widget may be
+     shorter than the launcher (the shop form's action-bar row is 18px tall
+     and lets the 44px launcher overhang upwards). Centring would push the
+     launcher down into whatever sits below the row. */
+  align-items: flex-start;
+  width: 44px;
+  height: 44px;
+}
+
+/* Docked inside the shop form's action bar, the launcher is pinned to the
+   wrapper's right edge and its own corner, so it takes no vertical space in
+   the note's line. */
+.iq-chatbot-root--docked .iq-chat-launcher {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+}
+
+/* The teaser is a viewport-floating pill; it has no meaning docked. */
+.iq-chatbot-root--docked .iq-chat-teaser {
+  display: none;
+}
+
+.iq-chatbot-root--docked .iq-chat-window {
+  position: fixed;
+  bottom: calc(var(--shop-actionbar-height, 100px) + 12px + var(--safe-bottom, 0px));
+  right: clamp(12px, 3vw, 24px);
+  width: min(380px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  height: min(540px, calc(100dvh - var(--shop-actionbar-height, 100px) - 32px));
+  max-height: calc(100dvh - var(--shop-actionbar-height, 100px) - 32px);
+}
+
 /* ─── Chat Header (Solid Navy) ──────────────────────────────────── */
 .iq-chat-header {
   height: 66px;

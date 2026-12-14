@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef, type FormEvent, type DragEvent } from 'react'
 import './Marketplace.css'
 import { ShopFormHeader, ShopFormActionBar, ShopPoweredBy, ShopInstallRow } from './ShopFormChrome'
-import { forgetShop, rememberShop } from './shopMemory'
+import ChatbotWidget from './ChatbotWidget'
+import { forgetShop, readRememberedShop, rememberShop } from './shopMemory'
 
 interface EnquiryPayload {
   parentName: string
@@ -101,6 +102,10 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
   const [error, setError] = useState('')
   const [referenceNumber, setReferenceNumber] = useState('')
   const [referenceCopied, setReferenceCopied] = useState(false)
+  // The name of the shop this device was pointing at before it arrived here,
+  // set only when that shop was a *different* one. Drives the switch notice.
+  const [previousShopName, setPreviousShopName] = useState<string | null>(null)
+  const [switchNoticeDismissed, setSwitchNoticeDismissed] = useState(false)
 
   const galleryInputRef = useRef<HTMLInputElement>(null)
   const cameraInputRef = useRef<HTMLInputElement>(null)
@@ -108,8 +113,21 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
   useEffect(() => {
     if (!shopFromUrl) return
     let cancelled = false
+    // The name this device already holds for *this* shop, if any. It is the
+    // only fallback available when the lookup fails: the page must still say
+    // whose form it is rather than "the bookshop". A name remembered for a
+    // different shop is never used — showing the previous shop's name here
+    // would be actively misleading.
+    const remembered = readRememberedShop()
+    const fallbackName = remembered && remembered.orgId === shopFromUrl ? remembered.displayName : ''
     fetch(`/api/public/marketplace/suppliers/${encodeURIComponent(shopFromUrl)}`)
-      .then((r) => r.json())
+      .then((r) => {
+        // A 429 or 502 still parses as JSON (`{ message: ... }`), so a bare
+        // r.json() would flow on as if it were a supplier. Check the status
+        // first so a failed lookup takes the failure path below instead.
+        if (!r.ok) throw new Error(`shop lookup failed: ${r.status}`)
+        return r.json()
+      })
       .then((data: SupplierSummary) => {
         if (cancelled) return
         setSelectedSupplier(data)
@@ -119,9 +137,32 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
         // their shop's icon on the home screen. `rememberShop` is a no-op when
         // storage is blocked, so it cannot fail the form.
         const name = data?.displayName || data?.name
-        if (name) rememberShop({ orgId: shopFromUrl, displayName: name })
+        if (name) {
+          // Read *before* writing: this is the only moment where both facts
+          // exist. `readRememberedShop` returns null on a first visit, which
+          // is what keeps the switch notice off a normal arrival.
+          const previous = readRememberedShop()
+          if (previous && previous.orgId !== shopFromUrl) {
+            setPreviousShopName(previous.displayName || 'another bookshop')
+          }
+          rememberShop({ orgId: shopFromUrl, displayName: name })
+        }
       })
-      .catch(() => { if (!cancelled) setSelectedSupplier(null) })
+      .catch(() => {
+        if (cancelled) return
+        // Lookup failed (rate limit, brief outage, offline). Keep whatever the
+        // device already knew about this shop so the header does not fall back
+        // to "the bookshop"; the form itself still works and submits.
+        if (fallbackName) {
+          setSelectedSupplier({
+            orgId: shopFromUrl,
+            displayName: fallbackName,
+            name: fallbackName,
+            logoUrl: null,
+            description: null,
+          })
+        }
+      })
     return () => { cancelled = true }
   }, [shopFromUrl])
 
@@ -219,7 +260,19 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
   // Leaving this shop on purpose. Clears the device's memory first, otherwise
   // the next launch — or the installed app resuming — drops them straight back
   // here and the link looks broken.
+  //
+  // Lands on the rescan screen rather than the directory: the parent is
+  // standing in a shop with a code in front of them, so telling them to point
+  // the camera at it beats asking them to find the shop by name in a list.
   const switchShop = () => {
+    forgetShop()
+    window.location.href = '/marketplace/bookshops/rescan'
+  }
+
+  // A parent who has just sent a list is finished, not switching — they get
+  // the directory, not the "scan a code" screen. The memory is still cleared,
+  // because otherwise the installed app bounces them straight back here.
+  const leaveForDirectory = () => {
     forgetShop()
     window.location.href = '/marketplace/bookshops'
   }
@@ -240,7 +293,7 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
             <button className="mp-btn mp-btn-outline" type="button" onClick={() => { void navigator.clipboard.writeText(referenceNumber).then(() => setReferenceCopied(true)) }}>
               {referenceCopied ? 'Reference copied' : 'Copy reference'}
             </button>
-            <button className="mp-btn mp-btn-outline" type="button" onClick={switchShop}>
+            <button className="mp-btn mp-btn-outline" type="button" onClick={leaveForDirectory}>
               Back to Bookshops
             </button>
           </div>
@@ -255,6 +308,31 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
   return (
     <div className="enquiry-page enquiry-page--shop">
       <ShopFormHeader shop={shop} />
+
+      {/* A parent who tapped a WhatsApp link to this shop while the device
+          still pointed at another one has, in effect, switched shops — and
+          the only visible sign of that is this line. Without it the switch is
+          silent, and a parent who half-expected the old shop's name has no
+          way to tell whether the link worked. Shown once, dismissible, and
+          never on a first visit (nothing was remembered to compare against). */}
+      {previousShopName && !switchNoticeDismissed && (
+        <div className="shop-switched" role="status">
+          <span className="shop-switched-text">
+            Now showing <strong>{shopName}</strong>
+            <span className="shop-switched-was"> · was {previousShopName}</span>
+          </span>
+          <button
+            type="button"
+            className="shop-switched-close"
+            aria-label="Dismiss"
+            onClick={() => setSwitchNoticeDismissed(true)}
+          >
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+        </div>
+      )}
 
       <form id="booklist-enquiry-form" className="enquiry-form enquiry-form-quick" onSubmit={handleSubmit} noValidate>
         <div className="quick-form-chips">
@@ -398,7 +476,15 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
           bottom of the viewport. The button is associated with the form by
           id, which is what actually makes it submit — a submit button that
           lives outside its form needs the `form` attribute. */}
-      <ShopFormActionBar note={`Only ${shopName} sees this`}>
+      {/* The assistant lives in the bar rather than floating over the form.
+          On a phone the fields run to the edge of the screen, so a floating
+          launcher would sit on the booklist textarea — the one field the
+          parent is typing into. It is passed as `trailing` so it shares the
+          note's line instead of adding a row to the bar. */}
+      <ShopFormActionBar
+        note={`Only ${shopName} sees this`}
+        trailing={<ChatbotWidget audience="visitor" variant="docked" />}
+      >
         <ShopInstallRow shopName={shopName} />
         <button
           type="submit"

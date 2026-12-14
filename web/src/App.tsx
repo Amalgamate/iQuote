@@ -17,6 +17,7 @@ import MarketplaceChina from './MarketplaceChina'
 import MarketplaceCategoryPage from './MarketplaceCategoryPage'
 import BookshopLanding from './BookshopLanding'
 import BooklistEnquiryForm from './BooklistEnquiryForm'
+import ShopRescan from './ShopRescan'
 import ScopeRequestForm from './ScopeRequestForm'
 import SupplierPublicProfile from './SupplierPublicProfile'
 import AcceptInvite from './AcceptInvite'
@@ -106,6 +107,30 @@ function shopFormOwnsPwaControls(pathname: string) {
     || pathname === '/marketplace/bookshops/request'
 }
 
+/**
+ * The rescan screen stands between two shops, so it is not "at" one.
+ *
+ * It gets no install prompt of its own: the app is installed *for a shop*, and
+ * the shop the parent is about to scan is not yet known. The generic floating
+ * row there read as an instruction to install an app that would then point at
+ * the wrong shop.
+ */
+function rescanScreenSuppressesPwa(pathname: string) {
+  return pathname === '/marketplace/bookshops/rescan' || pathname === '/marketplace/bookshops/rescan/'
+}
+
+/**
+ * The rescan screen has no assistant either.
+ *
+ * It is three instructions and one link, aimed at a parent standing in a shop
+ * with a phone in one hand. A sales assistant on that screen is noise they
+ * have to read past, and it has nothing to answer — they are not buying
+ * anything yet, they are pointing a camera at a poster.
+ */
+function rescanScreenSuppressesAssistant(pathname: string) {
+  return rescanScreenSuppressesPwa(pathname)
+}
+
 function App() {
   // Every public navigation is a full document request, so the wait starts at
   // the click. Warming the target on hover/focus moves most of that wait to
@@ -120,11 +145,10 @@ function App() {
 
   // Installed app + a remembered shop → open that shop's form, not the site.
   //
-  // This has to sit above every route match: the parent taps the icon, the
-  // manifest's `start_url` opens `/?installed=1`, and the very first thing the
-  // app does is send them to their bookshop. `launchRedirectTarget` returns
-  // null in a browser tab and null when already on a shop form, which is what
-  // keeps this from hijacking normal browsing or looping.
+  // Fires only on a launch path (`/`, `/about`) — the paths a home-screen tap
+  // opens. Every deliberate in-app navigation, including "Browse all
+  // bookshops", is left alone; redirecting those made the directory look
+  // broken and the app look like it had a single page.
   //
   // `replace`, not `assign`: the marketing page should not sit in the back
   // stack, otherwise the phone's back gesture from the form lands on a page
@@ -260,8 +284,13 @@ function App() {
     : (
       <>
         {page}
-        {!pwaOwnedByWorkspace && !shopFormOwnsPwaControls(pathname) && <PwaControls variant="floating" />}
-        <ChatbotWidget audience={user ? 'member' : 'visitor'} />
+        {!pwaOwnedByWorkspace && !shopFormOwnsPwaControls(pathname) && !rescanScreenSuppressesPwa(pathname) && <PwaControls variant="floating" />}
+        {/* The shop's form mounts its own docked assistant in its action bar,
+            so the floating one is left off that route — two launchers would
+            be confusing, and the floating one covers the textarea. */}
+        {shopFormOwnsPwaControls(pathname) || rescanScreenSuppressesAssistant(pathname)
+          ? null
+          : <ChatbotWidget audience={user ? 'member' : 'visitor'} />}
       </>
     )
 
@@ -280,6 +309,9 @@ function App() {
   if (marketingPagePath) return withAssistant(<MarketingPages pathname={pathname.replace(/\/+$/, '')} />)
   if (scopeRequestMatch) return withAssistant(<ScopeRequestForm requestSlug={decodeURIComponent(scopeRequestMatch[1])} />)
   if (mpBooklistRequest) return withAssistant(<BooklistEnquiryForm businessId={bookshopRequestMatch ? decodeURIComponent(bookshopRequestMatch[1]) : undefined} />)
+  if (pathname === '/marketplace/bookshops/rescan' || pathname === '/marketplace/bookshops/rescan/') {
+    return withAssistant(<ShopRescan />)
+  }
   if (mpBookshops) return withAssistant(<BookshopLanding />)
   if (supplierProfile) return withAssistant(<SupplierPublicProfile />)
   if (mpSearch) return withAssistant(<MarketplaceSearchResults />)
