@@ -1640,25 +1640,22 @@
   margin: 4px 0 18px;
 }
 
-/* ─── Attachment: one row, not two big cards ────────────────────── */
+/* ─── Attachment: one button ────────────────────────────────────── */
 
-/* The old treatment gave an optional field 120px of phone screen in two
-   stacked cards. This is one row of two compact options. */
+/* One control, not two. "Take a photo" (which forced the camera) and "Choose
+   a file" did nearly the same job; the single input lets Android offer
+   camera-or-files itself. The dropzone keeps its dashed card, the button now
+   spans the full width of it. */
 .enquiry-page--shop .attachment-dropzone {
   display: block;
   padding: 10px;
-}
-
-.enquiry-page--shop .attachment-options {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
 }
 
 .enquiry-page--shop .attachment-option {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
   padding: 10px;
   text-align: left;
 }
@@ -1678,25 +1675,16 @@
 
 .enquiry-page--shop .attachment-option-copy strong {
   font-size: 12px;
-  white-space: nowrap;
 }
 
 .enquiry-page--shop .attachment-option-copy small {
   font-size: 10px;
-  white-space: nowrap;
 }
 
 .enquiry-page--shop .attachment-drop-hint {
   margin: 8px 0 0;
   text-align: center;
   font-size: 10.5px;
-}
-
-@media (max-width: 380px) {
-  /* Two columns of icons plus text do not fit on the narrowest phones. */
-  .enquiry-page--shop .attachment-options {
-    grid-template-columns: 1fr;
-  }
 }
 
 /* ─── Confirmation screen ───────────────────────────────────────── */

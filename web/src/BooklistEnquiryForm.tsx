@@ -107,8 +107,7 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
   const [previousShopName, setPreviousShopName] = useState<string | null>(null)
   const [switchNoticeDismissed, setSwitchNoticeDismissed] = useState(false)
 
-  const galleryInputRef = useRef<HTMLInputElement>(null)
-  const cameraInputRef = useRef<HTMLInputElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (!shopFromUrl) return
@@ -409,7 +408,9 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
         <div className="form-field">
           <span className="form-field-icon field-icon-teal" aria-hidden="true"><Icon path="paperclip" /></span>
           <div className="field-label-row">
-            <label>Photo or PDF <span className="field-optional">optional</span></label>
+            {/* The button below says "Add a photo or PDF" — repeating it here
+                made the field read the same thing twice. */}
+            <label>Attachment <span className="field-optional">optional</span></label>
           </div>
 
           {attachment ? (
@@ -430,37 +431,29 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
               onDragLeave={() => setDragging(false)}
               onDrop={handleDrop}
             >
-              <div className="attachment-options">
-                <button type="button" className="attachment-option attachment-camera" onClick={() => cameraInputRef.current?.click()}>
-                  <span className="attachment-option-icon"><Icon path="camera" /></span>
-                  <span className="attachment-option-copy">
-                    <strong>Take a photo</strong>
-                    <small>Camera</small>
-                  </span>
-                </button>
-                <button type="button" className="attachment-option" onClick={() => galleryInputRef.current?.click()}>
-                  <span className="attachment-option-icon"><Icon path="upload" /></span>
-                  <span className="attachment-option-copy">
-                    <strong>Choose a file</strong>
-                    <small>JPG, PNG, PDF · 6 MB</small>
-                  </span>
-                </button>
-              </div>
+              {/* One button, not two. Both old buttons opened the same picker
+                  on a phone: "Take a photo" used `capture="environment"`, which
+                  forces the camera, and "Choose a file" opened the gallery — so
+                  two controls did nearly the same job. A single input with no
+                  `capture` attribute lets Android offer "Camera" or "Files"
+                  itself, which is the choice the parent actually wants and is
+                  one fewer button to read. */}
+              <button type="button" className="attachment-option" onClick={() => fileInputRef.current?.click()}>
+                <span className="attachment-option-icon"><Icon path="upload" /></span>
+                <span className="attachment-option-copy">
+                  <strong>Add a photo or PDF</strong>
+                  <small>Take a photo or choose a file · 6 MB</small>
+                </span>
+              </button>
               <p className="attachment-drop-hint">…or drag a file here</p>
             </div>
           )}
 
           <input
-            ref={cameraInputRef}
+            ref={fileInputRef}
             type="file"
-            accept="image/*"
-            capture="environment"
-            style={{ display: 'none' }}
-            onChange={(event) => { acceptFile(event.target.files?.[0] ?? null); event.target.value = '' }}
-          />
-          <input
-            ref={galleryInputRef}
-            type="file"
+            /* No `capture` attribute on purpose: with it, Android jumps
+               straight to the camera and never offers the photo library. */
             accept="application/pdf,image/png,image/jpeg,image/webp"
             style={{ display: 'none' }}
             onChange={(event) => { acceptFile(event.target.files?.[0] ?? null); event.target.value = '' }}
