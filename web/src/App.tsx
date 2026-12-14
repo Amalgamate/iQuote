@@ -23,6 +23,7 @@ import AcceptInvite from './AcceptInvite'
 import PageLoader from './PageLoader'
 import ChatbotWidget from './ChatbotWidget'
 import PwaControls from './PwaControls'
+import { launchRedirectTarget } from './shopMemory'
 import usePrefetchOnIntent from './usePrefetchOnIntent'
 
 type User = {
@@ -88,6 +89,23 @@ function workspaceOwnsPwaControls(pathname: string) {
   return false
 }
 
+/**
+ * The shop-branded booklist form owns its own PWA affordances.
+ *
+ * The floating row is a fixed-position overlay anchored to the left edge of the
+ * viewport. On a browsing page that is fine — there is nothing else down there.
+ * On a form it lands squarely on top of the booklist textarea, which is the
+ * one field a parent is looking at while they paste their list.
+ *
+ * So on this route the floating row is suppressed and the install prompt is
+ * rendered inside the form's own action bar instead, where it is part of the
+ * page rather than floating over it.
+ */
+function shopFormOwnsPwaControls(pathname: string) {
+  return /^\/suppliers\/[^/]+\/request\/?$/.test(pathname)
+    || pathname === '/marketplace/bookshops/request'
+}
+
 function App() {
   // Every public navigation is a full document request, so the wait starts at
   // the click. Warming the target on hover/focus moves most of that wait to
@@ -99,6 +117,20 @@ function App() {
 
   // Redirect /market to /marketplace (fires before any render)
   if (pathname === '/market') { window.location.replace('/marketplace'); return null }
+
+  // Installed app + a remembered shop → open that shop's form, not the site.
+  //
+  // This has to sit above every route match: the parent taps the icon, the
+  // manifest's `start_url` opens `/?installed=1`, and the very first thing the
+  // app does is send them to their bookshop. `launchRedirectTarget` returns
+  // null in a browser tab and null when already on a shop form, which is what
+  // keeps this from hijacking normal browsing or looping.
+  //
+  // `replace`, not `assign`: the marketing page should not sit in the back
+  // stack, otherwise the phone's back gesture from the form lands on a page
+  // the parent never chose to see.
+  const shopRedirect = launchRedirectTarget(pathname)
+  if (shopRedirect) { window.location.replace(shopRedirect); return null }
 
   const publicMatch = pathname.match(/^\/quote\/([^/]+)\/?$/)
   const publicJobMatch = pathname.match(/^\/job-progress\/([^/]+)\/?$/)
@@ -228,7 +260,7 @@ function App() {
     : (
       <>
         {page}
-        {!pwaOwnedByWorkspace && <PwaControls variant="floating" />}
+        {!pwaOwnedByWorkspace && !shopFormOwnsPwaControls(pathname) && <PwaControls variant="floating" />}
         <ChatbotWidget audience={user ? 'member' : 'visitor'} />
       </>
     )

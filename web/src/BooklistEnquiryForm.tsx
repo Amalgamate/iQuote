@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, type FormEvent, type DragEvent } from 'react'
 import './Marketplace.css'
-import MarketplaceTopNav from './MarketplaceTopNav'
-import PublicFooter from './PublicFooter'
+import { ShopFormHeader, ShopFormActionBar, ShopPoweredBy, ShopInstallRow } from './ShopFormChrome'
+import { forgetShop, rememberShop } from './shopMemory'
 
 interface EnquiryPayload {
   parentName: string
@@ -27,6 +27,10 @@ interface SupplierSummary {
   name: string
   logoUrl: string | null
   description: string | null
+  /** Short context line under the shop name: coverage area, country, type. */
+  businessType?: string
+  country?: string
+  coverageAreas?: string[]
 }
 
 const SUPPORTED_TYPES = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp']
@@ -107,7 +111,15 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
     fetch(`/api/public/marketplace/suppliers/${encodeURIComponent(shopFromUrl)}`)
       .then((r) => r.json())
       .then((data: SupplierSummary) => {
-        if (!cancelled) setSelectedSupplier(data)
+        if (cancelled) return
+        setSelectedSupplier(data)
+        // This is the moment the device learns which shop it belongs to.
+        // Recording it here — on arrival, not on submit — means a parent who
+        // opens the link, installs the app and never sends a list still gets
+        // their shop's icon on the home screen. `rememberShop` is a no-op when
+        // storage is blocked, so it cannot fail the form.
+        const name = data?.displayName || data?.name
+        if (name) rememberShop({ orgId: shopFromUrl, displayName: name })
       })
       .catch(() => { if (!cancelled) setSelectedSupplier(null) })
     return () => { cancelled = true }
@@ -190,71 +202,61 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
     }
   }
 
+  // The shop's identity, used by both the form header and the confirmation
+  // screen. Falls back to a generic name when the supplier lookup failed, so
+  // the page still renders if the API is briefly unreachable.
+  const shopName = selectedSupplier?.displayName || selectedSupplier?.name || 'the bookshop'
+  const shopContext = selectedSupplier
+    ? [selectedSupplier.businessType, selectedSupplier.country].filter(Boolean).join(' · ') || undefined
+    : undefined
+  const shop = {
+    orgId: bookshopOrgId,
+    displayName: shopName,
+    logoUrl: selectedSupplier?.logoUrl ?? null,
+    context: shopContext,
+  }
+
+  // Leaving this shop on purpose. Clears the device's memory first, otherwise
+  // the next launch — or the installed app resuming — drops them straight back
+  // here and the link looks broken.
+  const switchShop = () => {
+    forgetShop()
+    window.location.href = '/marketplace/bookshops'
+  }
+
   if (referenceNumber) {
     return (
-      <div className="enquiry-page">
-        <MarketplaceTopNav />
+      <div className="enquiry-page enquiry-page--shop">
+        <ShopFormHeader shop={shop} />
         <div className="enquiry-confirmation">
           <span className="confirm-icon">✅</span>
-          <h2>Request submitted!</h2>
-          <p>Your booklist request has been received. The bookshop will be in touch shortly.</p>
+          <h2>Sent to {shopName}</h2>
+          <p>They'll text your quote to the number you gave.</p>
           <div className="enquiry-ref">
             <span>Reference:</span>
             <strong>{referenceNumber}</strong>
           </div>
-          <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>
+          <div className="enquiry-confirm-actions">
             <button className="mp-btn mp-btn-outline" type="button" onClick={() => { void navigator.clipboard.writeText(referenceNumber).then(() => setReferenceCopied(true)) }}>
               {referenceCopied ? 'Reference copied' : 'Copy reference'}
             </button>
-            <a className="mp-btn mp-btn-outline" href="/marketplace/bookshops">
+            <button className="mp-btn mp-btn-outline" type="button" onClick={switchShop}>
               Back to Bookshops
-            </a>
+            </button>
           </div>
+          <ShopPoweredBy />
         </div>
-        <PublicFooter market />
       </div>
     )
   }
 
   const listItemCount = countListItems(booklist)
-  const shopName = selectedSupplier?.displayName || selectedSupplier?.name
 
   return (
-    <div className="enquiry-page">
-      <MarketplaceTopNav />
+    <div className="enquiry-page enquiry-page--shop">
+      <ShopFormHeader shop={shop} />
 
-      <form className="enquiry-form enquiry-form-quick" onSubmit={handleSubmit} noValidate>
-        <div className="mp-breadcrumb" style={{ marginBottom: 20 }}>
-          <a href="/marketplace">Marketplace</a>
-          <span aria-hidden="true">›</span>
-          <a href="/marketplace/bookshops">Bookshops</a>
-          <span aria-hidden="true">›</span>
-          <span>Request</span>
-        </div>
-
-        {selectedSupplier && (
-          <div className="enquiry-shop-header">
-            {selectedSupplier.logoUrl && <img src={selectedSupplier.logoUrl} alt="" className="enquiry-shop-logo" />}
-            <div>
-              <h1>Send your booklist to {shopName}</h1>
-              <p>Fill in the form below and {shopName} will prepare your school booklist quote.</p>
-            </div>
-          </div>
-        )}
-
-        {!selectedSupplier && <>
-        <h1>Send your booklist</h1>
-        <p>Three quick fields. Paste your list or snap a photo — we'll do the rest.</p>
-        </>}
-
-        <div className="enquiry-hero">
-          <span className="enquiry-hero-icon"><Icon path="book" size={22} /></span>
-          <span className="enquiry-hero-copy">
-            <strong>One list, one quote</strong>
-            <span>We price every title and send it straight back to you.</span>
-          </span>
-        </div>
-
+      <form id="booklist-enquiry-form" className="enquiry-form enquiry-form-quick" onSubmit={handleSubmit} noValidate>
         <div className="quick-form-chips">
           <span className="quick-chip quick-chip-accent">
             <Icon path="clock" />
@@ -293,7 +295,7 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
             onChange={(e) => setPhone(e.target.value)}
             placeholder="e.g. 0712 345 678"
           />
-          <small className="field-hint">The bookshop replies to this number with your quote.</small>
+          <small className="field-hint">We'll text your quote here.</small>
         </div>
 
         <div className="form-field">
@@ -321,13 +323,9 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
             className="booklist-textarea"
             value={booklist}
             onChange={(e) => setBooklist(e.target.value)}
-            placeholder={'1. Kiswahili Dadisi Gredi 4 — 1 copy\n2. Oxford Primary Maths 4 — 2 copies\n3. Longhorn English Learner\u2019s Book — 1'}
-            rows={9}
+            placeholder={'1. Kiswahili Dadisi Gredi 4 — 1 copy\n2. Oxford Primary Maths 4 — 2 copies\n3. Longhorn English Learner\u2019s Book — 1\n\nPaste from WhatsApp, Excel or a school list — one item per line.'}
+            rows={8}
           />
-          <div className="booklist-tip">
-            <Icon path="bulb" />
-            <span>Copy straight from WhatsApp, Excel or a school list — one item per line.</span>
-          </div>
         </div>
 
         <div className="form-field">
@@ -354,16 +352,22 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
               onDragLeave={() => setDragging(false)}
               onDrop={handleDrop}
             >
-              <button type="button" className="attachment-option attachment-camera" onClick={() => cameraInputRef.current?.click()}>
-                <span className="attachment-option-icon"><Icon path="camera" /></span>
-                <strong>Take a photo</strong>
-                <small>Opens your camera</small>
-              </button>
-              <button type="button" className="attachment-option" onClick={() => galleryInputRef.current?.click()}>
-                <span className="attachment-option-icon"><Icon path="upload" /></span>
-                <strong>From gallery / PC</strong>
-                <small>JPG, PNG, PDF · 6 MB</small>
-              </button>
+              <div className="attachment-options">
+                <button type="button" className="attachment-option attachment-camera" onClick={() => cameraInputRef.current?.click()}>
+                  <span className="attachment-option-icon"><Icon path="camera" /></span>
+                  <span className="attachment-option-copy">
+                    <strong>Take a photo</strong>
+                    <small>Camera</small>
+                  </span>
+                </button>
+                <button type="button" className="attachment-option" onClick={() => galleryInputRef.current?.click()}>
+                  <span className="attachment-option-icon"><Icon path="upload" /></span>
+                  <span className="attachment-option-copy">
+                    <strong>Choose a file</strong>
+                    <small>JPG, PNG, PDF · 6 MB</small>
+                  </span>
+                </button>
+              </div>
               <p className="attachment-drop-hint">…or drag a file here</p>
             </div>
           )}
@@ -385,23 +389,26 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
           />
         </div>
 
+        {error && <div className="form-error">{error}</div>}
+
+        <ShopPoweredBy onSwitchShop={switchShop} />
+      </form>
+
+      {/* The action bar sits outside the <form> so it can be pinned to the
+          bottom of the viewport. The button is associated with the form by
+          id, which is what actually makes it submit — a submit button that
+          lives outside its form needs the `form` attribute. */}
+      <ShopFormActionBar note={`Only ${shopName} sees this`}>
+        <ShopInstallRow shopName={shopName} />
         <button
           type="submit"
+          form="booklist-enquiry-form"
           className="form-submit-btn"
           disabled={submitting}
         >
-          {submitting ? 'Sending…' : <>Send my booklist <Icon path="send" /></>}
+          {submitting ? 'Sending…' : <>Send booklist <Icon path="send" /></>}
         </button>
-
-        <p className="form-privacy-note">
-          <Icon path="lock" size={12} />
-          {shopName ? `Only ${shopName} can see your list.` : 'Only the bookshop you send this to can see your list.'}
-        </p>
-
-        {error && <div className="form-error">{error}</div>}
-      </form>
-
-      <PublicFooter market />
+      </ShopFormActionBar>
     </div>
   )
 }

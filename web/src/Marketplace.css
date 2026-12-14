@@ -1071,6 +1071,407 @@
 }
 
 
+/* ═══════════════════════════════════════════════════════════════════════
+   Shop-branded booklist form
+   ───────────────────────────────────────────────────────────────────────
+   A parent who scans a bookshop's QR code should feel they have opened
+   that bookshop's app, not a marketplace. So this page drops the iQuote
+   navigation entirely and replaces it with the shop's own identity:
+
+   - `.shop-bar` is the top bar: logo tile, shop name, context line.
+   - `.shop-actionbar` is pinned to the bottom of the viewport: privacy
+     note plus the one action that matters.
+
+   The form body below keeps the tinted-card treatment, but the labels are
+   no longer shouted in uppercase and the decorative gradient hero is gone.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* The action bar's own height: the note plus the 54px button plus the
+   padding and the safe-area inset. Published as a variable because the
+   chat launcher has to clear the bar by exactly the same amount. */
+:root {
+  --shop-actionbar-height: 148px;
+}
+
+.enquiry-page--shop {
+  /* The action bar is pinned to the viewport, so the page needs bottom
+     padding to stop the last field hiding behind it. The bar's height is
+     published as a variable because the chat launcher has to clear it by
+     the same amount. */
+  padding-block: 16px calc(var(--shop-actionbar-height, 148px) + 16px);
+  background:
+    radial-gradient(900px 420px at 12% -6%, #e3f4ea 0%, transparent 62%),
+    radial-gradient(760px 380px at 92% 2%, #e8eefb 0%, transparent 58%),
+    linear-gradient(180deg, #f5faf7 0%, #eef5f1 100%);
+  /* The bar must not be able to trigger a horizontal scrollbar on a phone. */
+  overflow-x: hidden;
+}
+
+/* ─── Shop bar (the header) ─────────────────────────────────────── */
+
+.shop-bar {
+  position: sticky;
+  top: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px clamp(14px, 4vw, 28px);
+  background: linear-gradient(100deg, #0d5c3f 0%, #176b4b 60%, #1d7d57 100%);
+  color: #ffffff;
+  box-shadow: 0 2px 14px -6px rgb(13 92 63 / 45%);
+}
+
+.shop-bar-back {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 10px;
+  color: #ffffff;
+  background: rgb(255 255 255 / 14%);
+  text-decoration: none;
+  transition: background 0.15s ease;
+}
+
+.shop-bar-back:hover {
+  background: rgb(255 255 255 / 24%);
+}
+
+/* The logo tile. When the shop has uploaded a logo we show the logo; when
+   they have not, we show the first letter of their name on a colour derived
+   from that name, so the same shop always looks the same. */
+.shop-tile {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.shop-tile--image {
+  object-fit: contain;
+  background: #ffffff;
+  border: 1px solid rgb(255 255 255 / 40%);
+}
+
+.shop-tile--letter {
+  color: #ffffff;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 22%);
+}
+
+.shop-bar-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.shop-bar-name {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 750;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+  /* A long shop name must not push the row wider than the screen. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shop-bar-context {
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  color: #b9dfcc;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ─── Sticky action bar (the bottom) ────────────────────────────── */
+
+.shop-actionbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 95;
+  padding: 10px clamp(14px, 4vw, 28px);
+  /* Clear the iOS home indicator and the Android gesture bar. */
+  padding-bottom: calc(10px + var(--safe-bottom, 0px));
+  background: rgb(255 255 255 / 94%);
+  backdrop-filter: blur(12px);
+  border-top: 1px solid #dce9e1;
+  box-shadow: 0 -6px 24px -14px rgb(18 48 34 / 35%);
+  /* Lifts with the on-screen keyboard. The transition is short so the bar
+     tracks the keyboard rather than lagging behind it. */
+  transition: transform 0.18s ease;
+}
+
+.shop-actionbar-inner {
+  max-width: 600px;
+  margin-inline: auto;
+}
+
+.shop-actionbar-note {
+  margin: 0 0 8px;
+  text-align: center;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  color: #6f8378;
+}
+
+/* The install prompt lives in the bar rather than floating over the form.
+   It only renders when the browser offers the prompt, so on iOS — where it
+   never fires and the instruction is "Share → Add to Home Screen" — the
+   row is simply absent. */
+.shop-install {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 9px 14px;
+  border: 1px solid #cfe7db;
+  border-radius: 10px;
+  background: #f1faf5;
+  color: #14724c;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.shop-install:hover {
+  background: #e6f6ee;
+  border-color: #a9d9c1;
+}
+
+.shop-install svg {
+  flex: 0 0 auto;
+}
+
+/* The submit button lives in the bar now, so it is full width and no
+   longer carries the old in-flow margin. */
+.shop-actionbar .form-submit-btn {
+  margin-top: 0;
+}
+
+/* ─── Powered by ────────────────────────────────────────────────── */
+
+.shop-poweredby {
+  margin: 20px 0 0;
+  text-align: center;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  color: #8a9c92;
+}
+
+.shop-poweredby-link {
+  color: #6f8378;
+  text-decoration: none;
+}
+
+.shop-poweredby-link:hover {
+  color: var(--blue-primary);
+  text-decoration: underline;
+}
+
+/* The "Not your bookshop?" escape hatch. A button rather than a link because
+   it does work (clearing the remembered shop) before it navigates, and it is
+   styled to the same weight as the "Powered by" text so a family with one
+   bookshop never registers it as a control they are meant to press. */
+.shop-switch-shop {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: #6f8378;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: #c3d0c8;
+}
+
+.shop-switch-shop:hover {
+  color: var(--blue-primary);
+  text-decoration-color: currentColor;
+}
+
+/* 44px is the smallest reliable touch target. The visual text stays small,
+   so the extra height is bought with padding rather than font-size. */
+@media (max-width: 900px) {
+  .shop-switch-shop {
+    padding: 12px 6px;
+    margin: -12px -6px;
+  }
+}
+
+.shop-poweredby-sep {
+  margin: 0 6px;
+  color: #b3c2b9;
+}
+
+/* ─── Quieter form labels ───────────────────────────────────────── */
+
+/* Uppercase micro-labels were shouting. The card layout works just as
+   well with a sentence-case label, and it reads warmer. */
+.enquiry-form-quick .form-field label {
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: 0;
+  text-transform: none;
+  color: #46685a;
+}
+
+.enquiry-form-quick .form-field .field-hint {
+  font-size: 11.5px;
+  color: #7d8f86;
+}
+
+/* The chips row sits directly under the shop bar now, so it needs a little
+   more room above it than it did under the old hero. */
+.enquiry-page--shop .quick-form-chips {
+  margin: 4px 0 18px;
+}
+
+/* ─── Attachment: one row, not two big cards ────────────────────── */
+
+/* The old treatment gave an optional field 120px of phone screen in two
+   stacked cards. This is one row of two compact options. */
+.enquiry-page--shop .attachment-dropzone {
+  display: block;
+  padding: 10px;
+}
+
+.enquiry-page--shop .attachment-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.enquiry-page--shop .attachment-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  text-align: left;
+}
+
+.enquiry-page--shop .attachment-option-icon {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+}
+
+.enquiry-page--shop .attachment-option-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.enquiry-page--shop .attachment-option-copy strong {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.enquiry-page--shop .attachment-option-copy small {
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.enquiry-page--shop .attachment-drop-hint {
+  margin: 8px 0 0;
+  text-align: center;
+  font-size: 10.5px;
+}
+
+@media (max-width: 380px) {
+  /* Two columns of icons plus text do not fit on the narrowest phones. */
+  .enquiry-page--shop .attachment-options {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ─── Confirmation screen ───────────────────────────────────────── */
+
+.enquiry-page--shop .enquiry-confirmation {
+  padding-top: 40px;
+}
+
+.enquiry-confirm-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+.enquiry-page--shop .enquiry-confirmation h2 {
+  font-size: 1.5rem;
+}
+
+.enquiry-page--shop .enquiry-confirmation p {
+  margin-bottom: 20px;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Keeping the bottom of the screen clear
+   ───────────────────────────────────────────────────────────────────────
+   Three things want the bottom of the viewport on this page: the action
+   bar (ours), the floating PWA install row (global), and the chat
+   launcher (global). They used to stack because the action bar did not
+   exist. Now they must not overlap each other.
+
+   The action bar is the tallest of the three, so it owns the floor and
+   the other two lift above it. `:has()` on the body is how the page says
+   "there is an action bar down here" to the two global overlays, which
+   are mounted by `App.tsx` and cannot be told about it directly.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* The teaser pill is 316px wide on a 390px phone. On a page that is
+   nothing but a form, it lies across the field the parent is reading.
+   The launcher button stays — it is 60px and sits in the corner — but
+   the pill that opens it does not. */
+body:has(.enquiry-page--shop) .iq-chat-teaser {
+  display: none;
+}
+
+/* The chat launcher has to clear the action bar at every width, not just on
+   a phone. On a desktop the launcher sits at the floor by default, which
+   puts it behind the bar. */
+body:has(.shop-actionbar) .iq-chatbot-root {
+  bottom: calc(var(--shop-actionbar-height) + 24px + var(--safe-bottom, 0px));
+}
+
+@media (max-width: 900px) {
+  /* The floating PWA row is suppressed on this route (see
+     `shopFormOwnsPwaControls`), so only the chat launcher has to clear the
+     action bar. The launcher's own button is 60px tall and sits inside a
+     root that is anchored above the action bar, so the root offset must
+     clear the bar plus the button plus a gap. */
+  body:has(.shop-actionbar) .iq-chatbot-root {
+    bottom: calc(var(--shop-actionbar-height) + 76px + var(--safe-bottom, 0px));
+  }
+}
+
+/* Below 480px the chat widget uses its own tighter offsets, so it needs
+   the same lift applied to its mobile values. */
+@media (max-width: 480px) {
+  body:has(.shop-actionbar) .iq-chatbot-root {
+    bottom: calc(var(--shop-actionbar-height) + 68px + var(--safe-bottom, 0px));
+  }
+}
+
+
 /* ─── Enquiry Confirmation ──────────────────────────────────────── */
 .enquiry-confirmation {
   text-align: center;
