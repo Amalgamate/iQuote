@@ -6730,21 +6730,111 @@ app.post('/api/notifications/:id/read', requireAuth, async (req, res) => {
   res.json({ ok: true })
 })
 
+// ---- Quote conversation attachments ----
+// Files shared in a quote thread are stored outside the public uploads folder
+// and served only through an authorised endpoint. The customer side reaches
+// them with the quote's public token, the business side with their session.
+const QUOTE_ATTACHMENT_MAX_BYTES = 6 * 1024 * 1024
+const QUOTE_ATTACHMENT_TYPES: Record<string, string> = {
+  'application/pdf': '.pdf',
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+  'text/plain': '.txt',
+  'text/csv': '.csv',
+}
+const quotePrivateUploadsDir = join(uploadsDir, 'quote-private')
+app.use('/uploads/quote-private', (_req, res) => res.status(404).end())
+
+function parseQuoteAttachment(body: unknown):
+  | { value: { buffer: Buffer; mimeType: string; originalFilename: string; extension: string } }
+  | { error: string; status: number } {
+  const input = body && typeof body === 'object' ? body as Record<string, unknown> : {}
+  const mimeType = typeof input.mimeType === 'string' ? input.mimeType.toLowerCase() : ''
+  const extension = QUOTE_ATTACHMENT_TYPES[mimeType]
+  const encoded = typeof input.contentBase64 === 'string' ? input.contentBase64 : ''
+  if (!extension || !encoded || encoded.length > Math.ceil(QUOTE_ATTACHMENT_MAX_BYTES * 4 / 3) + 8 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+    return { error: 'Attach a PDF, PNG, JPEG, WebP, GIF, TXT, or CSV file no larger than 6 MB.', status: 400 }
+  }
+  const buffer = Buffer.from(encoded, 'base64')
+  if (!buffer.length || buffer.length > QUOTE_ATTACHMENT_MAX_BYTES) {
+    return { error: 'Conversation attachments are limited to 6 MB.', status: 413 }
+  }
+  // The declared type must match the actual bytes, so a renamed executable
+  // cannot pass as an image.
+  const validContent = mimeType === 'application/pdf'
+    ? buffer.subarray(0, 5).toString('ascii') === '%PDF-'
+    : mimeType.startsWith('image/')
+      ? detectImageType(buffer)?.mime === mimeType
+      : true
+  if (!validContent) return { error: 'File content does not match its supported type.', status: 400 }
+
+  const originalFilename = String(input.filename ?? 'attachment')
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
+    .trim()
+    .slice(0, 160) || 'attachment'
+  return { value: { buffer, mimeType, originalFilename, extension } }
+}
+
+async function saveQuoteAttachmentFile(file: { buffer: Buffer; extension: string }): Promise<string> {
+  const storageKey = `${randomBytes(24).toString('hex')}${file.extension}`
+  await mkdir(quotePrivateUploadsDir, { recursive: true })
+  await writeFile(join(quotePrivateUploadsDir, storageKey), file.buffer, { flag: 'wx' })
+  return storageKey
+}
+
+function quoteMessageInclude() {
+  return {
+    attachments: {
+      orderBy: { createdAt: 'asc' as const },
+      select: { id: true, originalFilename: true, mimeType: true, sizeBytes: true, uploaderName: true, createdAt: true },
+    },
+  }
+}
+
+/** Walk up the revision chain to the quote that owns the shared thread. */
+async function quoteConversationRoot(quote: { id: string; organisationId: string; parentQuoteId?: string | null }): Promise<string | null> {
+  let rootId = quote.id
+  let parentId = quote.parentQuoteId ?? null
+  while (parentId) {
+    rootId = parentId
+    const parent = await prisma.quote.findFirst({ where: { id: parentId, organisationId: quote.organisationId }, select: { parentQuoteId: true } })
+    parentId = parent?.parentQuoteId ?? null
+  }
+  return rootId
+}
+
+/** Every quote id in the same thread, so a revision keeps the same history. */
+async function quoteConversationLineage(quote: { id: string; organisationId: string; parentQuoteId?: string | null }): Promise<string[]> {
+  const rows = await prisma.quote.findMany({ where: { organisationId: quote.organisationId }, select: { id: true, parentQuoteId: true } })
+  const rootId = await quoteConversationRoot(quote)
+  if (!rootId) return []
+  const lineageIds = new Set([rootId])
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const row of rows) {
+      if (row.parentQuoteId && lineageIds.has(row.parentQuoteId) && !lineageIds.has(row.id)) {
+        lineageIds.add(row.id)
+        grew = true
+      }
+    }
+  }
+  return [...lineageIds]
+}
+
 app.get('/api/quotes/:id/messages', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
   const quote = await prisma.quote.findFirst({ where: { id: String(req.params.id), organisationId: await getOrganisationId(user.id) ?? '__none__' } })
   if (!quote || quote.status === 'DRAFT') return res.status(404).json({ message: 'Conversation is not available.' })
-  let rootId = quote.id
-  let parentId = quote.parentQuoteId
-  while (parentId) { rootId = parentId; const parent = await prisma.quote.findFirst({ where: { id: parentId, organisationId: quote.organisationId }, select: { parentQuoteId: true } }); parentId = parent?.parentQuoteId ?? null }
+  const rootId = await quoteConversationRoot(quote)
+  if (!rootId) return res.status(404).json({ message: 'Conversation is not available.' })
   const root = await prisma.quote.findFirst({ where: { id: rootId, organisationId: quote.organisationId }, select: { publicToken: true } })
   if (!root?.publicToken) return res.status(404).json({ message: 'Conversation is not available.' })
-  const ids = await prisma.quote.findMany({ where: { organisationId: quote.organisationId }, select: { id: true, parentQuoteId: true } })
-  const lineageIds = new Set([rootId])
-  let grew = true
-  while (grew) { grew = false; for (const row of ids) if (row.parentQuoteId && lineageIds.has(row.parentQuoteId) && !lineageIds.has(row.id)) { lineageIds.add(row.id); grew = true } }
-  const messages = await prisma.quoteMessage.findMany({ where: { quoteId: { in: [...lineageIds] } }, orderBy: { createdAt: 'asc' }, take: 100 })
+  const lineageIds = await quoteConversationLineage(quote)
+  const messages = await prisma.quoteMessage.findMany({ where: { quoteId: { in: lineageIds } }, orderBy: { createdAt: 'asc' }, take: 100, include: quoteMessageInclude() })
   res.json({ messages })
 })
 
@@ -6756,13 +6846,73 @@ app.post('/api/quotes/:id/messages', requireAuth, async (req, res) => {
   if (quote.status === 'EXPIRED') return res.status(409).json({ message: 'This quote has expired; messaging is closed.' })
   const content = String(req.body?.content ?? '').trim()
   if (!content || content.length > 4000) return res.status(400).json({ message: 'Write a message up to 4,000 characters.' })
-  let rootId = quote.id
-  let parentId = quote.parentQuoteId
-  while (parentId) { rootId = parentId; const parent = await prisma.quote.findFirst({ where: { id: parentId, organisationId: quote.organisationId }, select: { parentQuoteId: true } }); parentId = parent?.parentQuoteId ?? null }
+  const rootId = await quoteConversationRoot(quote)
+  if (!rootId) return res.status(404).json({ message: 'Conversation is not available.' })
   const root = await prisma.quote.findFirst({ where: { id: rootId, organisationId: quote.organisationId }, select: { publicToken: true } })
   if (!root?.publicToken) return res.status(404).json({ message: 'Conversation is not available.' })
-  const message = await prisma.quoteMessage.create({ data: { quoteId: rootId, organisationId: quote.organisationId, authorUserId: user.id, authorType: 'BUSINESS', authorName: user.name, content } })
+  const message = await prisma.quoteMessage.create({ data: { quoteId: rootId, organisationId: quote.organisationId, authorUserId: user.id, authorType: 'BUSINESS', authorName: user.name, content }, include: quoteMessageInclude() })
   res.status(201).json({ message })
+})
+
+// Upload a file into the quote conversation. The bytes are written first and
+// the row is created afterwards; a failure removes the file so nothing is
+// orphaned on disk.
+app.post('/api/quotes/:id/messages/attachments', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const quote = await prisma.quote.findFirst({ where: { id: String(req.params.id), organisationId: await getOrganisationId(user.id) ?? '__none__' } })
+  if (!quote || quote.status === 'DRAFT') return res.status(404).json({ message: 'Conversation is not available.' })
+  if (quote.status === 'EXPIRED') return res.status(409).json({ message: 'This quote has expired; messaging is closed.' })
+  const rootId = await quoteConversationRoot(quote)
+  if (!rootId) return res.status(404).json({ message: 'Conversation is not available.' })
+
+  const parsed = parseQuoteAttachment(req.body)
+  if ('error' in parsed) return res.status(parsed.status).json({ message: parsed.error })
+  const messageContent = String(req.body?.content ?? '').trim()
+  if (!messageContent || messageContent.length > 4000) return res.status(400).json({ message: 'Write a message up to 4,000 characters.' })
+
+  let storageKey: string | null = null
+  try {
+    storageKey = await saveQuoteAttachmentFile(parsed.value)
+    const message = await prisma.$transaction(async (tx) => {
+      const created = await tx.quoteMessage.create({
+        data: { quoteId: rootId, organisationId: quote.organisationId, authorUserId: user.id, authorType: 'BUSINESS', authorName: user.name, content: messageContent },
+        include: quoteMessageInclude(),
+      })
+      await tx.quoteMessageAttachment.create({
+        data: {
+          quoteMessageId: created.id,
+          storageKey: storageKey as string,
+          originalFilename: parsed.value.originalFilename,
+          mimeType: parsed.value.mimeType,
+          sizeBytes: parsed.value.buffer.length,
+          uploadedBy: user.id,
+          uploaderName: user.name,
+        },
+      })
+      return created
+    })
+    return res.status(201).json({ message })
+  } catch {
+    if (storageKey) await unlink(join(quotePrivateUploadsDir, storageKey)).catch(() => {})
+    return res.status(500).json({ message: 'Could not share that file.' })
+  }
+})
+
+app.get('/api/quotes/:id/messages/attachments/:attachmentId', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  const attachment = await prisma.quoteMessageAttachment.findFirst({
+    where: {
+      id: String(req.params.attachmentId),
+      quoteMessage: { quote: { organisationId: organisationId ?? '__none__' } },
+    },
+  })
+  if (!attachment) return res.status(404).json({ message: 'Attachment not found.' })
+  return res.download(join(quotePrivateUploadsDir, attachment.storageKey), attachment.originalFilename, (error) => {
+    if (error && !res.headersSent) res.status(404).json({ message: 'Attachment file is unavailable.' })
+  })
 })
 
 app.put('/api/quotes/:id', requireAuth, async (req, res) => {
@@ -7546,32 +7696,13 @@ app.get('/api/public/quotes/:token/messages', publicRateLimit, async (req, res) 
   const quote = await prisma.quote.findUnique({ where: { publicToken: String(req.params.token ?? '') } })
   if (!quote || quote.status === 'DRAFT') return res.status(404).json({ message: 'Conversation is not available.' })
   if (!await workspaceIsActive(quote.organisationId)) return res.status(404).json({ message: 'Conversation is not available.' })
-  let rootId = quote.id
-  let parentId = quote.parentQuoteId
-  while (parentId) { rootId = parentId; const parent = await prisma.quote.findFirst({ where: { id: parentId, organisationId: quote.organisationId }, select: { parentQuoteId: true } }); parentId = parent?.parentQuoteId ?? null }
-  const rows = await prisma.quote.findMany({ where: { organisationId: quote.organisationId }, select: { id: true, parentQuoteId: true } })
-  const ids = new Set([rootId])
-  let grew = true
-  while (grew) { grew = false; for (const row of rows) if (row.parentQuoteId && ids.has(row.parentQuoteId) && !ids.has(row.id)) { ids.add(row.id); grew = true } }
-  const messages = await prisma.quoteMessage.findMany({ where: { quoteId: { in: [...ids] } }, orderBy: { createdAt: 'asc' }, take: 100 })
+  const lineageIds = await quoteConversationLineage(quote)
+  const messages = await prisma.quoteMessage.findMany({ where: { quoteId: { in: lineageIds } }, orderBy: { createdAt: 'asc' }, take: 100, include: quoteMessageInclude() })
   res.json({ messages })
 })
 
-app.post('/api/public/quotes/:token/messages', publicRateLimit, async (req, res) => {
-  const quote = await prisma.quote.findUnique({ where: { publicToken: String(req.params.token ?? '') }, include: { customer: { select: { name: true } } } })
-  if (!quote || quote.status === 'DRAFT') return res.status(404).json({ message: 'Conversation is not available.' })
-  if (!await workspaceIsActive(quote.organisationId)) return res.status(404).json({ message: 'Conversation is not available.' })
-  if (quote.status === 'EXPIRED' || (quote.validUntil && quote.validUntil < new Date() && ['SENT', 'VIEWED'].includes(quote.status))) return res.status(409).json({ message: 'This quote has expired; messaging is closed.' })
-  const content = String(req.body?.content ?? '').trim()
-  if (!content || content.length > 4000) return res.status(400).json({ message: 'Write a message up to 4,000 characters.' })
-  let rootId = quote.id
-  let parentId = quote.parentQuoteId
-  while (parentId) { rootId = parentId; const parent = await prisma.quote.findFirst({ where: { id: parentId, organisationId: quote.organisationId }, select: { parentQuoteId: true } }); parentId = parent?.parentQuoteId ?? null }
-  const message = await prisma.$transaction(async (tx) => {
-    const created = await tx.quoteMessage.create({ data: { quoteId: rootId, organisationId: quote.organisationId, authorType: 'CUSTOMER', authorName: quote.customer.name, content } })
-    await tx.notification.create({ data: { recipientUserId: quote.ownerId, organisationId: quote.organisationId, quoteId: rootId, quoteMessageId: created.id, type: 'QUOTE_MESSAGE', title: 'New quote message', body: `${quote.customer.name} sent a message about ${quote.documentNumber}.`, sourceKey: `quote-message:${created.id}` } })
-    return created
-  })
+/** Tell the business side a customer replied, and wake the open tabs. */
+async function announceCustomerQuoteMessage(quote: { ownerId: string; organisationId: string; documentNumber: string; publicToken: string | null; customer: { name: string } }, message: { id: string }, content: string, rootId: string) {
   // Push it to the open workspace tabs so the bell, the toast and the chime
   // react straight away instead of waiting for the next poll.
   await createAndBroadcastNotification({
@@ -7590,7 +7721,82 @@ app.post('/api/public/quotes/:token/messages', publicRateLimit, async (req, res)
     subject: quote.customer.name,
     preview: content.slice(0, 160),
   })
+}
+
+app.post('/api/public/quotes/:token/messages', publicRateLimit, async (req, res) => {
+  const quote = await prisma.quote.findUnique({ where: { publicToken: String(req.params.token ?? '') }, include: { customer: { select: { id: true, name: true } } } })
+  if (!quote || quote.status === 'DRAFT') return res.status(404).json({ message: 'Conversation is not available.' })
+  if (!await workspaceIsActive(quote.organisationId)) return res.status(404).json({ message: 'Conversation is not available.' })
+  if (quote.status === 'EXPIRED' || (quote.validUntil && quote.validUntil < new Date() && ['SENT', 'VIEWED'].includes(quote.status))) return res.status(409).json({ message: 'This quote has expired; messaging is closed.' })
+  const content = String(req.body?.content ?? '').trim()
+  if (!content || content.length > 4000) return res.status(400).json({ message: 'Write a message up to 4,000 characters.' })
+  const rootId = await quoteConversationRoot(quote)
+  if (!rootId) return res.status(404).json({ message: 'Conversation is not available.' })
+  const message = await prisma.$transaction(async (tx) => {
+    const created = await tx.quoteMessage.create({ data: { quoteId: rootId, organisationId: quote.organisationId, authorType: 'CUSTOMER', authorName: quote.customer.name, content }, include: quoteMessageInclude() })
+    await tx.notification.create({ data: { recipientUserId: quote.ownerId, organisationId: quote.organisationId, quoteId: rootId, quoteMessageId: created.id, type: 'QUOTE_MESSAGE', title: 'New quote message', body: `${quote.customer.name} sent a message about ${quote.documentNumber}.`, sourceKey: `quote-message:${created.id}` } })
+    return created
+  })
+  await announceCustomerQuoteMessage(quote, message, content, rootId)
   res.status(201).json({ message })
+})
+
+// The customer side of the shared thread: attach a file to a new message.
+app.post('/api/public/quotes/:token/messages/attachments', publicRateLimit, async (req, res) => {
+  const quote = await prisma.quote.findUnique({ where: { publicToken: String(req.params.token ?? '') }, include: { customer: { select: { id: true, name: true } } } })
+  if (!quote || quote.status === 'DRAFT') return res.status(404).json({ message: 'Conversation is not available.' })
+  if (!await workspaceIsActive(quote.organisationId)) return res.status(404).json({ message: 'Conversation is not available.' })
+  if (quote.status === 'EXPIRED' || (quote.validUntil && quote.validUntil < new Date() && ['SENT', 'VIEWED'].includes(quote.status))) return res.status(409).json({ message: 'This quote has expired; messaging is closed.' })
+  const rootId = await quoteConversationRoot(quote)
+  if (!rootId) return res.status(404).json({ message: 'Conversation is not available.' })
+
+  const parsed = parseQuoteAttachment(req.body)
+  if ('error' in parsed) return res.status(parsed.status).json({ message: parsed.error })
+  const content = String(req.body?.content ?? '').trim()
+  if (!content || content.length > 4000) return res.status(400).json({ message: 'Write a message up to 4,000 characters.' })
+
+  let storageKey: string | null = null
+  try {
+    storageKey = await saveQuoteAttachmentFile(parsed.value)
+    const message = await prisma.$transaction(async (tx) => {
+      const created = await tx.quoteMessage.create({
+        data: { quoteId: rootId, organisationId: quote.organisationId, authorType: 'CUSTOMER', authorName: quote.customer.name, content },
+        include: quoteMessageInclude(),
+      })
+      await tx.quoteMessageAttachment.create({
+        data: {
+          quoteMessageId: created.id,
+          storageKey: storageKey as string,
+          originalFilename: parsed.value.originalFilename,
+          mimeType: parsed.value.mimeType,
+          sizeBytes: parsed.value.buffer.length,
+          uploadedBy: quote.customer.id,
+          uploaderName: quote.customer.name,
+        },
+      })
+      return created
+    })
+    await announceCustomerQuoteMessage(quote, message, content, rootId)
+    return res.status(201).json({ message })
+  } catch {
+    if (storageKey) await unlink(join(quotePrivateUploadsDir, storageKey)).catch(() => {})
+    return res.status(500).json({ message: 'Could not share that file.' })
+  }
+})
+
+// Customers read a shared file with the quote's public token; the business
+// side uses the session-scoped route above.
+app.get('/api/public/quotes/:token/messages/attachments/:attachmentId', publicRateLimit, async (req, res) => {
+  const quote = await prisma.quote.findUnique({ where: { publicToken: String(req.params.token ?? '') }, select: { id: true, organisationId: true, status: true } })
+  if (!quote || quote.status === 'DRAFT') return res.status(404).json({ message: 'Attachment not found.' })
+  if (!await workspaceIsActive(quote.organisationId)) return res.status(404).json({ message: 'Attachment not found.' })
+  const attachment = await prisma.quoteMessageAttachment.findFirst({
+    where: { id: String(req.params.attachmentId), quoteMessage: { quote: { organisationId: quote.organisationId } } },
+  })
+  if (!attachment) return res.status(404).json({ message: 'Attachment not found.' })
+  return res.download(join(quotePrivateUploadsDir, attachment.storageKey), attachment.originalFilename, (error) => {
+    if (error && !res.headersSent) res.status(404).json({ message: 'Attachment file is unavailable.' })
+  })
 })
 
 app.get('/api/business/me', requireAuth, async (req, res) => {
@@ -12203,8 +12409,84 @@ app.get('/api/public/jobs/:token/messages', publicRateLimit, async (req, res) =>
   const job = await prisma.job.findUnique({ where: { progressTokenHash: hashToken(token) }, select: { quoteId: true, organisationId: true } })
   if (!job?.quoteId) return res.status(404).json({ message: 'Conversation is not available.' })
   if (!await workspaceIsActive(job.organisationId)) return res.status(404).json({ message: 'Conversation is not available.' })
-  const messages = await prisma.quoteMessage.findMany({ where: { quoteId: job.quoteId }, orderBy: { createdAt: 'asc' }, take: 100 })
+  const messages = await prisma.quoteMessage.findMany({ where: { quoteId: job.quoteId }, orderBy: { createdAt: 'asc' }, take: 100, include: quoteMessageInclude() })
   return res.json({ messages })
+})
+
+// The project thread shares the same attachment store as the quote thread.
+app.post('/api/public/jobs/:token/messages/attachments', publicRateLimit, async (req, res) => {
+  const token = String(req.params.token ?? '')
+  if (token.length < 32 || token.length > 128) return res.status(404).json({ message: 'Conversation is not available.' })
+  const content = String(req.body?.content ?? '').trim()
+  if (!content || content.length > 4000) return res.status(400).json({ message: 'Write a message up to 4,000 characters.' })
+  const job = await prisma.job.findUnique({ where: { progressTokenHash: hashToken(token) }, select: { quoteId: true, organisationId: true, customer: { select: { id: true, name: true } } } })
+  if (!job?.quoteId) return res.status(404).json({ message: 'Conversation is not available.' })
+  if (!await workspaceIsActive(job.organisationId)) return res.status(404).json({ message: 'Conversation is not available.' })
+  const quote = await prisma.quote.findFirst({ where: { id: job.quoteId, organisationId: job.organisationId }, select: { id: true, ownerId: true, status: true } })
+  if (!quote) return res.status(404).json({ message: 'Conversation is not available.' })
+  if (quote.status === 'EXPIRED') return res.status(409).json({ message: 'This conversation is read-only because the quote has expired.' })
+
+  const parsed = parseQuoteAttachment(req.body)
+  if ('error' in parsed) return res.status(parsed.status).json({ message: parsed.error })
+
+  let storageKey: string | null = null
+  try {
+    storageKey = await saveQuoteAttachmentFile(parsed.value)
+    const created = await prisma.$transaction(async (tx) => {
+      const message = await tx.quoteMessage.create({
+        data: { quoteId: quote.id, organisationId: job.organisationId, authorType: 'CUSTOMER', authorName: job.customer.name, content },
+        include: quoteMessageInclude(),
+      })
+      await tx.quoteMessageAttachment.create({
+        data: {
+          quoteMessageId: message.id,
+          storageKey: storageKey as string,
+          originalFilename: parsed.value.originalFilename,
+          mimeType: parsed.value.mimeType,
+          sizeBytes: parsed.value.buffer.length,
+          uploadedBy: job.customer.id,
+          uploaderName: job.customer.name,
+        },
+      })
+      await tx.notification.create({ data: { recipientUserId: quote.ownerId, organisationId: job.organisationId, quoteId: quote.id, quoteMessageId: message.id, type: 'QUOTE_MESSAGE', title: 'New project message', body: `${job.customer.name} sent a message about the project.`, sourceKey: `quote-message:${message.id}` } })
+      return message
+    })
+    await createAndBroadcastNotification({
+      recipientUserId: quote.ownerId,
+      organisationId: job.organisationId,
+      type: 'QUOTE_MESSAGE',
+      title: 'New project message',
+      body: `${job.customer.name} sent a message about the project.`,
+      sourceKey: `quote-message:${created.id}`,
+      quoteId: quote.id,
+      quoteMessageId: created.id,
+    }).catch(() => null)
+    publishToOrganisation(job.organisationId, 'inbox-message', {
+      channel: 'QUOTE',
+      externalKey: job.customer.name,
+      subject: job.customer.name,
+      preview: content.slice(0, 160),
+    })
+    return res.status(201).json({ message: created })
+  } catch {
+    if (storageKey) await unlink(join(quotePrivateUploadsDir, storageKey)).catch(() => {})
+    return res.status(500).json({ message: 'Could not share that file.' })
+  }
+})
+
+app.get('/api/public/jobs/:token/messages/attachments/:attachmentId', publicRateLimit, async (req, res) => {
+  const token = String(req.params.token ?? '')
+  if (token.length < 32 || token.length > 128) return res.status(404).json({ message: 'Attachment not found.' })
+  const job = await prisma.job.findUnique({ where: { progressTokenHash: hashToken(token) }, select: { quoteId: true, organisationId: true } })
+  if (!job?.quoteId) return res.status(404).json({ message: 'Attachment not found.' })
+  if (!await workspaceIsActive(job.organisationId)) return res.status(404).json({ message: 'Attachment not found.' })
+  const attachment = await prisma.quoteMessageAttachment.findFirst({
+    where: { id: String(req.params.attachmentId), quoteMessage: { quoteId: job.quoteId } },
+  })
+  if (!attachment) return res.status(404).json({ message: 'Attachment not found.' })
+  return res.download(join(quotePrivateUploadsDir, attachment.storageKey), attachment.originalFilename, (error) => {
+    if (error && !res.headersSent) res.status(404).json({ message: 'Attachment file is unavailable.' })
+  })
 })
 
 app.post('/api/public/jobs/:token/messages', publicRateLimit, async (req, res) => {

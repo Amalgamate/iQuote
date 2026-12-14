@@ -1669,25 +1669,64 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
 @media (max-width: 640px) { .notification-toasts { right: 12px; bottom: 76px; left: 12px; width: auto; } }
 .notification-item:not(.unread) .notification-unread-dot { visibility: hidden; }
 .notification-empty { margin: 0; padding: 22px 17px; color: #77857c; font-size: 11px; line-height: 1.5; }
-.quote-chatter { display: grid; min-width: 0; gap: 14px; padding: 18px; border: 1px solid #e5ebe6; border-radius: 13px; background: #fff; box-shadow: 0 8px 28px rgb(23 44 34 / 5%); }
+/* The quote conversation is a green panel: it sits in the workspace editor
+   aside and on the public quote page, and it is the one place on those
+   screens where the customer and the business talk directly. */
+.quote-chatter { display: grid; min-width: 0; gap: 14px; padding: 18px; border: 1px solid #9ecdb4; border-radius: 13px; background: linear-gradient(180deg, #dcf0e4 0%, #c9e6d6 100%); box-shadow: 0 8px 28px rgb(16 80 58 / 9%); }
 .chatter-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.chatter-heading h2 { margin: 0 0 4px; color: #20362b; font-size: 14px; font-weight: 700; letter-spacing: -.015em; }
-.chatter-heading p { margin: 0; color: #89948d; font-size: 10px; }
-.chatter-live { display: inline-flex; align-items: center; gap: 6px; color: #34805f; font-size: 9px; white-space: nowrap; }
+.chatter-heading h2 { margin: 0 0 4px; color: #0d4a33; font-size: 14px; font-weight: 700; letter-spacing: -.015em; }
+.chatter-heading p { margin: 0; color: #3d6b56; font-size: 10px; }
+.chatter-live { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 999px; background: rgb(23 107 75 / 12%); color: #10503a; font-size: 9px; font-weight: 650; white-space: nowrap; }
 .chatter-messages { display: grid; max-height: 360px; gap: 10px; overflow: auto; padding: 2px 3px 2px 0; }
-.chatter-empty { margin: 0; padding: 18px 12px; border: 1px dashed #dce6de; border-radius: 9px; color: #849188; font-size: 11px; text-align: center; }
-.chatter-message { width: min(88%, 540px); padding: 10px 12px; border: 1px solid #e7ece8; border-radius: 11px 11px 11px 3px; background: #f8faf8; }
-.chatter-message.own-message { justify-self: end; border-color: #d7eade; border-radius: 11px 11px 3px 11px; background: #edf7f0; }
+.chatter-empty { margin: 0; padding: 18px 12px; border: 1px dashed #b5d8c4; border-radius: 9px; color: #4e7a67; font-size: 11px; text-align: center; }
+.chatter-message { width: min(88%, 540px); padding: 10px 12px; border: 1px solid #cfe3d7; border-radius: 11px 11px 11px 3px; background: #fff; }
+.chatter-message.own-message { justify-self: end; border-color: #9ed3b6; border-radius: 11px 11px 3px 11px; background: #176b4b; }
 .chatter-message-meta { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; }
-.chatter-message-meta strong { color: #355242; font-size: 10px; }
-.chatter-message-meta time { color: #96a199; font-size: 9px; }
+.chatter-message-meta strong { color: #2c5744; font-size: 10px; }
+.chatter-message-meta time { color: #7c9488; font-size: 9px; }
+.chatter-message.own-message .chatter-message-meta strong { color: #d3f0e0; }
+.chatter-message.own-message .chatter-message-meta time { color: #9fd0ba; }
 .chatter-message p { margin: 6px 0 0; color: #3f5046; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
-.chatter-compose { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid #edf1ed; }
-.chatter-compose textarea { width: 100%; min-height: 74px; padding: 10px 11px; border: 1px solid #dce5de; border-radius: 9px; background: #fff; color: #263a30; font: inherit; font-size: 11px; resize: vertical; }
+.chatter-message.own-message p { color: #f2fbf6; }
+/* Files shared inside the thread. */
+.chatter-attachments { display: grid; gap: 6px; margin-top: 8px; }
+.chatter-attachment { display: flex; align-items: center; gap: 9px; width: 100%; padding: 6px 8px; border: 1px solid #d6e7dd; border-radius: 8px; background: #f6fbf8; color: inherit; cursor: pointer; font: inherit; text-align: left; }
+.chatter-attachment:hover { border-color: #9ed3b6; background: #eaf6ef; }
+.chatter-attachment img { width: 38px; height: 38px; flex: 0 0 auto; border-radius: 6px; object-fit: cover; }
+.chatter-attachment-icon { display: grid; width: 38px; height: 38px; flex: 0 0 auto; place-items: center; border-radius: 6px; background: #d9ede1; color: #176b4b; font-size: 17px; }
+.chatter-attachment-meta { display: grid; min-width: 0; gap: 2px; }
+.chatter-attachment-meta strong { overflow: hidden; color: #2c5744; font-size: 10px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.chatter-attachment-meta small { color: #7c9488; font-size: 9px; }
+.chatter-message.own-message .chatter-attachment { border-color: rgb(255 255 255 / 22%); background: rgb(255 255 255 / 12%); }
+.chatter-message.own-message .chatter-attachment:hover { background: rgb(255 255 255 / 20%); }
+.chatter-message.own-message .chatter-attachment-meta strong { color: #f2fbf6; }
+.chatter-message.own-message .chatter-attachment-meta small { color: #9fd0ba; }
+.chatter-message.own-message .chatter-attachment-icon { background: rgb(255 255 255 / 18%); color: #d3f0e0; }
+/* The compose box: actions on the left, send on the right. It sits on a white
+   card so the input and the buttons stay legible against the green panel. */
+.chatter-compose { display: grid; gap: 8px; padding: 12px; border: 1px solid #b7d9c5; border-radius: 11px; background: #fff; box-shadow: 0 2px 8px rgb(16 80 58 / 6%); }
+.chatter-compose.is-dragging { outline: 2px dashed #4d9e76; outline-offset: 3px; }
+.chatter-compose textarea { width: 100%; min-height: 74px; padding: 10px 11px; border: 1px solid #c5ded0; border-radius: 9px; background: #fff; color: #263a30; font: inherit; font-size: 11px; resize: vertical; }
 .chatter-compose textarea:focus { border-color: #338963; outline: 3px solid #3389631c; }
-.chatter-compose > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.chatter-compose small { color: #98a29b; font-size: 9px; }
+.chatter-compose-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.chatter-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.chatter-action { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 0 10px; border: 1px solid #c5ded0; border-radius: 999px; background: #fff; color: #176b4b; cursor: pointer; font: inherit; font-size: 10px; font-weight: 600; }
+.chatter-action:hover { border-color: #7fbc9b; background: #eaf6ef; }
+.chatter-action > span { font-size: 12px; }
+.chatter-compose small { color: #6b8878; font-size: 9px; }
+.chatter-compose-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .chatter-compose .button { min-height: 34px; padding-inline: 12px; font-size: 10px; }
+.chatter-send { background: #176b4b; border-color: #176b4b; }
+.chatter-send:hover { background: #0f4c35; border-color: #0f4c35; }
+/* Files picked but not sent yet. */
+.chatter-pending { display: flex; flex-wrap: wrap; gap: 7px; }
+.chatter-pending-chip { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; padding: 4px 6px 4px 4px; border: 1px solid #c5ded0; border-radius: 9px; background: #fff; }
+.chatter-pending-chip img { width: 30px; height: 30px; flex: 0 0 auto; border-radius: 6px; object-fit: cover; }
+.chatter-pending-chip .chatter-attachment-icon { width: 30px; height: 30px; font-size: 14px; }
+.chatter-pending-name { display: grid; min-width: 0; gap: 1px; overflow: hidden; color: #2c5744; font-size: 10px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.chatter-pending-name small { color: #7c9488; font-size: 9px; font-weight: 400; }
+.chatter-pending-chip > button { width: 20px; height: 20px; flex: 0 0 auto; border: 0; border-radius: 50%; background: #e6f2ea; color: #3d6b56; cursor: pointer; font-size: 14px; line-height: 1; }
+.chatter-pending-chip > button:hover { background: #d3e9dc; }
 .chatter-error { margin: 0; color: #b34a3c; font-size: 10px; }
 .chatter-closed { margin: 0; padding: 9px 10px; border-radius: 8px; background: #f5f6f4; color: #859087; font-size: 10px; }
 .conversation-page { display: grid; align-content: start; gap: 15px; }
@@ -1756,6 +1795,13 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
   .notification-popover { position: fixed; top: 70px; right: 12px; }
   .quote-chatter { padding: 14px; }
   .chatter-message { width: 94%; }
+  .chatter-messages { max-height: 52vh; }
+  /* The action row wraps under the send button on narrow screens, so the
+     three actions keep their full labels instead of being squeezed. */
+  .chatter-compose-bar { align-items: flex-end; flex-direction: column-reverse; }
+  .chatter-actions { width: 100%; }
+  .chatter-action { flex: 1 1 auto; justify-content: center; }
+  .chatter-send { width: 100%; }
   .conversation-actions { width: 100%; }
   .public-project-heading { align-items: flex-start; flex-direction: column; gap: 5px; }
   .public-project-card { padding: 13px; }

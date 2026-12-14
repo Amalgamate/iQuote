@@ -955,9 +955,28 @@ model QuoteMessage {
   content        String         @db.VarChar(4000)
   createdAt      DateTime       @default(now())
   notifications  Notification[]
+  attachments    QuoteMessageAttachment[]
 
   @@index([quoteId, createdAt])
   @@index([organisationId, createdAt])
+}
+
+// Files shared inside a quote conversation. The bytes live on disk under a
+// random storage key; the original filename is only ever a label, never a
+// path, so a hostile filename cannot escape the uploads directory.
+model QuoteMessageAttachment {
+  id               String       @id @default(cuid())
+  quoteMessageId   String
+  quoteMessage     QuoteMessage @relation(fields: [quoteMessageId], references: [id], onDelete: Cascade)
+  storageKey       String       @unique
+  originalFilename String
+  mimeType         String
+  sizeBytes        Int
+  uploadedBy       String
+  uploaderName     String
+  createdAt        DateTime     @default(now())
+
+  @@index([quoteMessageId, createdAt])
 }
 
 model Notification {
