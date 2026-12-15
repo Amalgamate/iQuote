@@ -19,13 +19,13 @@ export default function ShopRescan() {
   return (
     <div className="enquiry-page enquiry-page--shop">
       <header className="shop-bar shop-bar--plain">
-        <a className="shop-bar-back" href="/marketplace/bookshops" aria-label="Back to bookshops">
+        <a className="shop-bar-back" href="/marketplace/bookshops" aria-label="Back">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M15 18l-6-6 6-6" />
           </svg>
         </a>
         <div className="shop-bar-text">
-          <strong className="shop-bar-name">Your bookshop</strong>
+          <strong className="shop-bar-name">Your shop</strong>
           <span className="shop-bar-context">Scan to switch shops</span>
         </div>
       </header>
@@ -41,7 +41,7 @@ export default function ShopRescan() {
           </svg>
         </div>
 
-        <h1 className="shop-rescan-title">Scan the bookshop’s code</h1>
+        <h1 className="shop-rescan-title">Scan the shop’s code</h1>
         <p className="shop-rescan-lead">
           Point your phone’s camera at the QR code on the shop’s counter or poster.
           Your phone will offer to open it — tap that, and you’re back in the right shop.
@@ -64,7 +64,7 @@ export default function ShopRescan() {
 
         <p className="shop-rescan-alt">
           No code to hand?{' '}
-          <a href="/marketplace/bookshops">Browse all bookshops</a>
+          <a href="/marketplace/bookshops">Browse all shops</a>
         </p>
       </div>
     </div>

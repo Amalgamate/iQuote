@@ -87,7 +87,7 @@ export function ShopLogoTile({ shop, size = 44 }: { shop: Shop; size?: number })
 export function ShopFormHeader({ shop, backHref = '/marketplace/bookshops' }: { shop: Shop; backHref?: string }) {
   return (
     <header className="shop-bar">
-      <a className="shop-bar-back" href={backHref} aria-label="Back to bookshops">
+      <a className="shop-bar-back" href={backHref} aria-label="Back">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M15 18l-6-6 6-6" />
         </svg>
@@ -215,7 +215,7 @@ export function ShopPoweredBy({ onSwitchShop }: { onSwitchShop?: () => void }) {
       {onSwitchShop && (
         <>
           <button type="button" className="shop-switch-shop" onClick={onSwitchShop}>
-            Not your bookshop?
+            Not your shop?
           </button>
           <span className="shop-poweredby-sep" aria-hidden="true">·</span>
         </>

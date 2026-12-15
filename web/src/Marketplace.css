@@ -4735,8 +4735,10 @@ button.msr-chip.is-active {
   min-height: 100dvh;
   align-items: center;
   justify-content: center;
-  padding: 24px 18px calc(24px + var(--safe-bottom, 0px));
-  padding-block-start: calc(24px + var(--safe-top, 0px));
+  /* `.enquiry-page` (also on this element) sets `padding-block: 48px 80px`;
+     the gate is a full-screen backdrop, so it takes the whole viewport with
+     only the safe-area insets. */
+  padding: calc(24px + var(--safe-top, 0px)) 18px calc(24px + var(--safe-bottom, 0px));
   overflow: hidden;
 }
 
@@ -4985,5 +4987,14 @@ button.msr-chip.is-active {
 }
 
 @media (max-width: 900px) {
-  .shop-gate-continue-link { padding: 12px 6px; margin: -12px -6px; }
+  .shop-gate-continue-link { padding: 12px 6px; margin: -12px 6px; }
+}
+
+/* The install gate is a full-screen dialog; nothing else belongs on top of it.
+   On the generic /request/:slug form the floating chat launcher and the
+   floating PWA row are rendered by the app shell, so they are hidden while
+   the gate is up (and come back with the form). */
+body:has(.gate-page) .iq-chatbot-root,
+body:has(.gate-page) .pwa-controls--floating {
+  display: none !important;
 }

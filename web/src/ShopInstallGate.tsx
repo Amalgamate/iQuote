@@ -1,15 +1,21 @@
 /**
- * The gate that makes the app the first thing a parent meets.
+ * The gate that makes the app the first thing a customer meets.
  *
- * A parent who scans a bookshop's QR code should not be looking at a form —
- * they should be looking at "your bookshop's app". The app is the reliable
- * path: installed, it has its own icon, its own storage, and it opens to the
- * right shop. A form in a browser tab has none of that (iOS in particular
- * drops the tab's storage when installing), and a booklist is too much to
- * type twice.
+ * A customer who scans a business's QR code should not be looking at a form —
+ * they should be looking at "your app". The app is the reliable path:
+ * installed, it has its own icon, its own storage, and it opens to the right
+ * business. A form in a browser tab has none of that (iOS in particular drops
+ * the tab's storage when installing), and a request is too much to type twice.
  *
  * So the form link opens onto this screen, *before* anything else, and the
  * form only appears once the app is installed.
+ *
+ * ## It is not bookshop-only
+ *
+ * The same gate serves every supplier profile and every industry pack. So it
+ * takes only what is specific to one business: its name and logo, and the
+ * noun its customers use for what they are sending ("booklist", "order",
+ * "booking"…). Nothing here is written for one industry.
  *
  * ## What "installed" means here
  *
@@ -43,6 +49,38 @@ import { useEffect, useState } from 'react'
 import { ShopLogoTile } from './ShopFormChrome'
 
 type InstallPrompt = WindowEventMap['beforeinstallprompt']
+
+/** The gate looks and reads for a business, whatever industry it is in. */
+
+/** What the gate is about. Every word is chosen by the caller, never assumed. */
+export type InstallGateContent = {
+  /** The business's name, as its customers know it. */
+  shopName: string
+  /** Their logo, or null for the letter tile. */
+  logoUrl?: string | null
+  /** The singular request noun: "booklist", "order", "booking", "job". */
+  noun?: string
+}
+
+type ResolvedContent = {
+  shopName: string
+  logoUrl: string | null
+  noun: string
+}
+
+function resolve(content: InstallGateContent): ResolvedContent {
+  const noun = (content.noun ?? 'request').trim() || 'request'
+  return {
+    shopName: (content.shopName || '').trim() || 'this business',
+    logoUrl: content.logoUrl ?? null,
+    noun,
+  }
+}
+
+/** The app is already installed, so nothing needs to be asked. */
+export function isInstalledNow() {
+  return typeof window !== 'undefined' && window.matchMedia('(display-mode: standalone)').matches
+}
 
 function BookGlyph() {
   return (
@@ -116,24 +154,161 @@ function isAndroid() {
   return typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent)
 }
 
+type Platform = 'ios' | 'android' | 'desktop'
+
+function platform(): Platform {
+  if (isIos()) return 'ios'
+  if (isAndroid()) return 'android'
+  return 'desktop'
+}
+
 /**
- * The install screen.
+ * The platform-specific install steps, without the card around them.
  *
- * Returns `null` when the screen is not needed — the app is installed — so
- * the caller can render the form unconditionally after it.
+ * Shared by every surface that offers the install, so the wording ("Install
+ * app" / "Add to home screen", the Share glyph, the three-dot menu) lives in
+ * exactly one place.
+ */
+export function InstallSteps({
+  shopName,
+  platform: device = platform(),
+}: {
+  shopName: string
+  platform?: Platform
+}) {
+  if (device === 'ios') {
+    return (
+      <ol className="shop-gate-steps">
+        <li><span className="shop-gate-num">1</span><span>Tap the <strong>Share</strong> button <ShareGlyph /></span></li>
+        <li><span className="shop-gate-num">2</span><span>Tap <strong>Add to Home Screen</strong></span></li>
+        <li><span className="shop-gate-num">3</span><span>Open the new <strong>{shopName}</strong> icon on your home screen</span></li>
+      </ol>
+    )
+  }
+  if (device === 'android') {
+    return (
+      <ol className="shop-gate-steps">
+        <li><span className="shop-gate-num">1</span><span>Tap the <strong>menu</strong> <MenuGlyph /></span></li>
+        <li><span className="shop-gate-num">2</span><span>Tap <strong>Install app</strong> / <strong>Add to home screen</strong></span></li>
+        <li><span className="shop-gate-num">3</span><span>Open the new <strong>{shopName}</strong> icon on your home screen</span></li>
+      </ol>
+    )
+  }
+  return (
+    <ol className="shop-gate-steps">
+      <li><span className="shop-gate-num">1</span><span>Look for the <strong>install</strong> icon in your browser’s address bar</span></li>
+      <li><span className="shop-gate-num">2</span><span>Or open the browser <strong>menu</strong> <MenuGlyph /> and choose <strong>Install</strong></span></li>
+      <li><span className="shop-gate-num">3</span><span>Open the new <strong>{shopName}</strong> icon on your desktop</span></li>
+    </ol>
+  )
+}
+
+/** Hook-free card: the full-screen gate. */
+function InstallGateCard({
+  content,
+  prompt,
+  started,
+  onInstall,
+  onContinue,
+}: {
+  content: InstallGateContent
+  prompt: InstallPrompt | null
+  started: boolean
+  onInstall: () => void
+  onContinue: () => void
+}) {
+  const c = resolve(content)
+  const canPrompt = Boolean(prompt)
+  const title = `Add ${c.shopName} to your home screen`
+  const lead = `This form lives in ${c.shopName}’s app — it opens straight to ${c.shopName} next time, with no link to remember.`
+  const tileShop = { orgId: '', displayName: c.shopName, logoUrl: c.logoUrl }
+
+  const card = (
+    <section
+      className="shop-gate-pop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="shop-gate-title"
+    >
+      <div className="shop-gate-pop-head">
+        <span className="shop-gate-eyebrow">Your app</span>
+        <h1 id="shop-gate-title" className="shop-gate-title">{title}</h1>
+        <p className="shop-gate-lead">{lead}</p>
+      </div>
+
+      <ul className="shop-gate-benefits">
+        <li>
+          <span className="shop-gate-benefit-icon" aria-hidden="true"><BookGlyph /></span>
+          <span>Opens straight to {c.shopName}</span>
+        </li>
+        <li>
+          <span className="shop-gate-benefit-icon" aria-hidden="true"><ClockGlyph /></span>
+          <span>One tap from your home screen, every time</span>
+        </li>
+        <li>
+          <span className="shop-gate-benefit-icon" aria-hidden="true"><LockGlyph /></span>
+          <span>Only {c.shopName} sees your {c.noun}</span>
+        </li>
+      </ul>
+
+      {canPrompt && (
+        <button
+          type="button"
+          className="shop-gate-install"
+          onClick={onInstall}
+          disabled={started}
+        >
+          <InstallGlyph />
+          {started ? 'Waiting for the install prompt…' : 'Install the app'}
+        </button>
+      )}
+
+      {!canPrompt && <InstallSteps shopName={c.shopName} />}
+
+      <p className="shop-gate-continue">
+        Can’t install the app?{' '}
+        <button type="button" className="shop-gate-continue-link" onClick={onContinue}>
+          Continue in this browser
+        </button>
+      </p>
+    </section>
+  )
+
+  return (
+    <div className="enquiry-page enquiry-page--shop gate-page">
+      <div className="shop-gate-backdrop" aria-hidden="true">
+        <div className="shop-gate-backdrop-shop">
+          <ShopLogoTile shop={tileShop} size={64} />
+        </div>
+      </div>
+      {card}
+    </div>
+  )
+}
+
+/**
+ * The install gate shown before a request form, on every platform.
+ *
+ * Returns `null` when the app is installed or the customer chose to continue
+ * in the browser — the caller passes `onContinueInBrowser` and stops rendering
+ * this component.
  */
 export default function ShopInstallGate({
   shopName,
+  logoUrl = null,
+  noun = 'request',
   onContinueInBrowser,
 }: {
   shopName: string
-  /** Called when the parent taps "Continue in this browser". */
+  /** The business's logo, or null for the letter tile. */
+  logoUrl?: string | null
+  /** The singular request noun: "booklist", "order", "booking". */
+  noun?: string
+  /** Called when the customer taps "Continue in this browser". */
   onContinueInBrowser: () => void
 }) {
   const [prompt, setPrompt] = useState<InstallPrompt | null>(null)
-  const [installed, setInstalled] = useState(
-    () => typeof window !== 'undefined' && window.matchMedia('(display-mode: standalone)').matches,
-  )
+  const [installed, setInstalled] = useState(isInstalledNow)
   const [started, setStarted] = useState(false)
 
   useEffect(() => {
@@ -145,7 +320,7 @@ export default function ShopInstallGate({
     }
     const onInstalled = () => {
       // The app is on the home screen. Its icon is now the way in, and that
-      // context is `standalone` — so the gate can let go. The parent still
+      // context is `standalone` — so the gate can let go. The customer still
       // has the form open in this tab, so the form is revealed here too
       // rather than waiting for them to find the icon.
       setInstalled(true)
@@ -169,7 +344,7 @@ export default function ShopInstallGate({
       await prompt.prompt()
       const choice = await prompt.userChoice
       if (choice.outcome === 'accepted') {
-        // The install was accepted. The parent is about to be sent to their
+        // The install was accepted. The customer is about to be sent to their
         // home screen to tap the new icon, but the form is still open in this
         // tab — so reveal it rather than making them come back for it. If
         // they use the icon instead, the app opens straight to the form.
@@ -184,85 +359,13 @@ export default function ShopInstallGate({
     }
   }
 
-  const canPrompt = Boolean(prompt)
-  const ios = isIos()
-  const android = isAndroid()
-
   return (
-    <div className="enquiry-page enquiry-page--shop gate-page">
-      <div className="shop-gate-backdrop" aria-hidden="true">
-        <div className="shop-gate-backdrop-shop">
-          <ShopLogoTile shop={{ orgId: '', displayName: shopName, logoUrl: null }} size={64} />
-        </div>
-      </div>
-
-      <section className="shop-gate-pop" role="dialog" aria-modal="true" aria-labelledby="shop-gate-title">
-        <div className="shop-gate-pop-head">
-          <span className="shop-gate-eyebrow">Your bookshop’s app</span>
-          <h1 id="shop-gate-title" className="shop-gate-title">Add {shopName} to your home screen</h1>
-          <p className="shop-gate-lead">
-            This form lives in {shopName}’s app — it opens straight to the shop next time, with no link to remember.
-          </p>
-        </div>
-
-        <ul className="shop-gate-benefits">
-          <li>
-            <span className="shop-gate-benefit-icon" aria-hidden="true"><BookGlyph /></span>
-            <span>Opens straight to {shopName}</span>
-          </li>
-          <li>
-            <span className="shop-gate-benefit-icon" aria-hidden="true"><ClockGlyph /></span>
-            <span>One tap from your home screen, every time</span>
-          </li>
-          <li>
-            <span className="shop-gate-benefit-icon" aria-hidden="true"><LockGlyph /></span>
-            <span>Only {shopName} sees your booklist</span>
-          </li>
-        </ul>
-
-        {canPrompt && (
-          <button
-            type="button"
-            className="shop-gate-install"
-            onClick={() => void handleInstall()}
-            disabled={started}
-          >
-            <InstallGlyph />
-            {started ? 'Waiting for the install prompt…' : 'Install the app'}
-          </button>
-        )}
-
-        {!canPrompt && ios && (
-          <ol className="shop-gate-steps">
-            <li><span className="shop-gate-num">1</span><span>Tap the <strong>Share</strong> button <ShareGlyph /></span></li>
-            <li><span className="shop-gate-num">2</span><span>Tap <strong>Add to Home Screen</strong></span></li>
-            <li><span className="shop-gate-num">3</span><span>Open the new <strong>{shopName}</strong> icon on your home screen</span></li>
-          </ol>
-        )}
-
-        {!canPrompt && android && !ios && (
-          <ol className="shop-gate-steps">
-            <li><span className="shop-gate-num">1</span><span>Tap the <strong>menu</strong> <MenuGlyph /></span></li>
-            <li><span className="shop-gate-num">2</span><span>Tap <strong>Install app</strong> / <strong>Add to home screen</strong></span></li>
-            <li><span className="shop-gate-num">3</span><span>Open the new <strong>{shopName}</strong> icon on your home screen</span></li>
-          </ol>
-        )}
-
-        {!canPrompt && !ios && !android && (
-          <ol className="shop-gate-steps">
-            <li><span className="shop-gate-num">1</span><span>Look for the <strong>install</strong> icon in your browser’s address bar</span></li>
-            <li><span className="shop-gate-num">2</span><span>Or open the browser <strong>menu</strong> <MenuGlyph /> and choose <strong>Install</strong></span></li>
-            <li><span className="shop-gate-num">3</span><span>Open the new <strong>{shopName}</strong> icon on your desktop</span></li>
-          </ol>
-        )}
-
-        <p className="shop-gate-continue">
-          Can’t install the app?{' '}
-          <button type="button" className="shop-gate-continue-link" onClick={onContinueInBrowser}>
-            Continue in this browser
-          </button>
-        </p>
-      </section>
-    </div>
+    <InstallGateCard
+      content={{ shopName, logoUrl, noun }}
+      prompt={prompt}
+      started={started}
+      onInstall={() => void handleInstall()}
+      onContinue={onContinueInBrowser}
+    />
   )
 }

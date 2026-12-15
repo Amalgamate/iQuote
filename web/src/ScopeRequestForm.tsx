@@ -2,6 +2,9 @@ import { useState, useEffect, useRef, useMemo, type FormEvent, type DragEvent } 
 import './Marketplace.css'
 import MarketplaceTopNav from './MarketplaceTopNav'
 import PublicFooter from './PublicFooter'
+import ShopInstallGate from './ShopInstallGate'
+import { isInstalledApp } from './shopMemory'
+import { publicApiUrl } from './api'
 
 // One public request form for every industry scope.
 //
@@ -146,6 +149,10 @@ export default function ScopeRequestForm({ requestSlug }: { requestSlug: string 
   const [error, setError] = useState('')
   const [reference, setReference] = useState('')
   const [referenceCopied, setReferenceCopied] = useState(false)
+  // Same rule as the shop form: the install gate comes before anything else,
+  // and only steps aside once the app is installed or the customer explicitly
+  // chooses to carry on in the browser.
+  const [continueInBrowser, setContinueInBrowser] = useState(false)
 
   const galleryInputRef = useRef<HTMLInputElement>(null)
   const cameraInputRef = useRef<HTMLInputElement>(null)
@@ -153,7 +160,7 @@ export default function ScopeRequestForm({ requestSlug }: { requestSlug: string 
   useEffect(() => {
     let cancelled = false
     const query = businessFromUrl ? `?business=${encodeURIComponent(businessFromUrl)}` : ''
-    fetch(`/api/public/scope-request/${encodeURIComponent(requestSlug)}${query}`)
+    fetch(publicApiUrl(`/api/public/scope-request/${encodeURIComponent(requestSlug)}${query}`))
       .then(async (response) => {
         if (!response.ok) {
           const data = (await response.json().catch(() => ({}))) as { message?: string }
@@ -231,7 +238,7 @@ export default function ScopeRequestForm({ requestSlug }: { requestSlug: string 
         payload.attachment = { filename: attachment.name, mimeType: attachment.type, contentBase64: dataUrl.split(',')[1] ?? '' }
       }
 
-      const response = await fetch('/api/public/scope-enquiry', {
+      const response = await fetch(publicApiUrl('/api/public/scope-enquiry'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -292,6 +299,19 @@ export default function ScopeRequestForm({ requestSlug }: { requestSlug: string 
         </div>
         <PublicFooter market />
       </div>
+    )
+  }
+
+  // The gate is only for a named business: without one there is no shop to
+  // install an app *for*.
+  if (business && !continueInBrowser && !isInstalledApp()) {
+    return (
+      <ShopInstallGate
+        shopName={business.name}
+        logoUrl={business.logoUrl}
+        noun={scope.requestNoun}
+        onContinueInBrowser={() => setContinueInBrowser(true)}
+      />
     )
   }
 

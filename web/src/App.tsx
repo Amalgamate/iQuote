@@ -105,6 +105,7 @@ function workspaceOwnsPwaControls(pathname: string) {
 function shopFormOwnsPwaControls(pathname: string) {
   return /^\/suppliers\/[^/]+\/request\/?$/.test(pathname)
     || pathname === '/marketplace/bookshops/request'
+    || /^\/request\/[^/]+\/?$/.test(pathname)
 }
 
 /**

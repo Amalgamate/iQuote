@@ -4,6 +4,7 @@ import { ShopFormHeader, ShopFormActionBar, ShopPoweredBy, ShopInstallRow } from
 import ShopInstallGate from './ShopInstallGate'
 import ChatbotWidget from './ChatbotWidget'
 import { forgetShop, isInstalledApp, readRememberedShop, rememberShop } from './shopMemory'
+import { publicApiUrl } from './api'
 
 interface EnquiryPayload {
   parentName: string
@@ -124,7 +125,7 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
     // would be actively misleading.
     const remembered = readRememberedShop()
     const fallbackName = remembered && remembered.orgId === shopFromUrl ? remembered.displayName : ''
-    fetch(`/api/public/marketplace/suppliers/${encodeURIComponent(shopFromUrl)}`)
+    fetch(publicApiUrl(`/api/public/marketplace/suppliers/${encodeURIComponent(shopFromUrl)}`))
       .then((r) => {
         // A 429 or 502 still parses as JSON (`{ message: ... }`), so a bare
         // r.json() would flow on as if it were a supplier. Check the status
@@ -147,7 +148,7 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
           // is what keeps the switch notice off a normal arrival.
           const previous = readRememberedShop()
           if (previous && previous.orgId !== shopFromUrl) {
-            setPreviousShopName(previous.displayName || 'another bookshop')
+            setPreviousShopName(previous.displayName || 'another shop')
           }
           rememberShop({ orgId: shopFromUrl, displayName: name })
         }
@@ -156,7 +157,7 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
         if (cancelled) return
         // Lookup failed (rate limit, brief outage, offline). Keep whatever the
         // device already knew about this shop so the header does not fall back
-        // to "the bookshop"; the form itself still works and submits.
+        // to a generic name; the form itself still works and submits.
         if (fallbackName) {
           setSelectedSupplier({
             orgId: shopFromUrl,
@@ -195,9 +196,9 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
     setError('')
 
     if (!parentName.trim()) { setError('Please add your name.'); return }
-    if (!phone.trim()) { setError('Please add a phone number so the bookshop can reply.'); return }
+    if (!phone.trim()) { setError('Please add a phone number so the shop can reply.'); return }
     if (!location.trim()) { setError('Please add your location.'); return }
-    if (!bookshopOrgId) { setError('This link is missing its bookshop. Ask the shop for their booklist link or QR code.'); return }
+    if (!bookshopOrgId) { setError('This link is missing its shop. Ask the shop for their request link or QR code.'); return }
     if (!booklist.trim() && !attachment) {
       setError('Paste your booklist, or attach a photo or PDF of it.')
       return
@@ -226,7 +227,7 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
         })
         payload.attachment = { filename: attachment.name, mimeType: attachment.type, contentBase64: dataUrl.split(',')[1] ?? '' }
       }
-      const response = await fetch('/api/public/bookshop-enquiry', {
+      const response = await fetch(publicApiUrl('/api/public/bookshop-enquiry'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -250,10 +251,20 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
   // The shop's identity, used by both the form header and the confirmation
   // screen. Falls back to a generic name when the supplier lookup failed, so
   // the page still renders if the API is briefly unreachable.
-  const shopName = selectedSupplier?.displayName || selectedSupplier?.name || 'the bookshop'
+  // Until the lookup lands there is no name to show, so the copy stays in the
+  // second person ("your shop") rather than inventing one. Once the profile
+  // arrives, the real name replaces it.
+  const shopName = selectedSupplier?.displayName || selectedSupplier?.name || 'your shop'
   const shopContext = selectedSupplier
     ? [selectedSupplier.businessType, selectedSupplier.country].filter(Boolean).join(' · ') || undefined
     : undefined
+  // What this shop's request form is called. The endpoint and the form are the
+  // bookshop's ("a booklist"), but a supplier whose profile is not a bookshop
+  // still reaches this route, and the gate should not tell them they are
+  // sending a booklist. Anything else gets the generic word.
+  const businessType = (selectedSupplier?.businessType ?? '').toLowerCase()
+  const isNonBookshop = Boolean(businessType) && !/book|stationer/.test(businessType)
+  const requestNoun = isNonBookshop ? 'request' : 'booklist'
   const shop = {
     orgId: bookshopOrgId,
     displayName: shopName,
@@ -298,7 +309,7 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
               {referenceCopied ? 'Reference copied' : 'Copy reference'}
             </button>
             <button className="mp-btn mp-btn-outline" type="button" onClick={leaveForDirectory}>
-              Back to Bookshops
+              Back to shops
             </button>
           </div>
           <ShopPoweredBy />
@@ -321,6 +332,8 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
     return (
       <ShopInstallGate
         shopName={shopName}
+        logoUrl={selectedSupplier?.logoUrl ?? null}
+        noun={requestNoun}
         onContinueInBrowser={() => setContinueInBrowser(true)}
       />
     )
@@ -416,7 +429,7 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
         <div className="form-field booklist-field">
           <span className="form-field-icon field-icon-purple" aria-hidden="true"><Icon path="list" /></span>
           <div className="field-label-row">
-            <label htmlFor="booklist">Your booklist <span className="req-mark">*</span></label>
+            <label htmlFor="booklist">{requestNoun === 'booklist' ? 'Your booklist' : `Your ${requestNoun}`} <span className="req-mark">*</span></label>
             <span className="field-aside">{listItemCount > 0 ? `${listItemCount} ${listItemCount === 1 ? 'item' : 'items'}` : 'Paste or type'}</span>
           </div>
           <textarea
@@ -509,7 +522,7 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
           className="form-submit-btn"
           disabled={submitting}
         >
-          {submitting ? 'Sending…' : <>Send booklist <Icon path="send" /></>}
+          {submitting ? 'Sending…' : <>Send {requestNoun} <Icon path="send" /></>}
         </button>
       </ShopFormActionBar>
     </div>
