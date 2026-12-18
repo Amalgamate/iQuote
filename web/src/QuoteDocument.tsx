@@ -1,4 +1,5 @@
 import { assetUrl, formatMoney } from './api'
+import { describeExchangeRate, taxLabelForCountry } from './pdf/format'
 
 export type QuoteLine = {
   id?: string
@@ -7,6 +8,8 @@ export type QuoteLine = {
   unit: string
   unitPrice: number
   baseUnitPrice?: number | null
+  /** Base-currency price this line was converted from (null/undefined when not converted). */
+  fxSourceUnitPrice?: number | null
   taxRate: number | null
 }
 
@@ -15,6 +18,15 @@ export type QuoteDocumentData = {
   createdAt?: string
   status?: string
   currency: string
+  /** Base currency the quote was converted from, e.g. 'KES' for a quote in ZAR. */
+  baseCurrency?: string | null
+  /** Base units per 1 quote unit: 1 ZAR = 7.12 KES is stored as 7.12. */
+  exchangeRate?: number | null
+  exchangeRateAsOf?: string | null
+  exchangeRateSource?: string | null
+  fxMarginPercent?: number | null
+  /** Server-rendered "1 ZAR = 7.12 KES, 18 Dec 2026" line; computed locally when absent. */
+  fxLine?: string | null
   validUntil?: string | null
   notes?: string | null
   terms?: string | null
@@ -58,6 +70,11 @@ export default function QuoteDocument({ quote }: { quote: QuoteDocumentData }) {
   // Older quotes carry no payment details of their own: show the business's Settings value.
   const paymentDetails = quote.paymentInstructions ?? quote.organisation.paymentInstructions
   const hasFooterDetails = quote.organisation.email || quote.organisation.phone || quote.organisation.country || quote.organisation.website || paymentDetails
+  const taxIds = [
+    quote.organisation.kraPin && `${taxLabelForCountry(quote.organisation.country)}: ${quote.organisation.kraPin}`,
+    quote.organisation.vatNumber && `VAT No: ${quote.organisation.vatNumber}`,
+  ].filter(Boolean) as string[]
+  const fxLine = quote.fxLine || describeExchangeRate(quote.baseCurrency ?? '', quote.currency, Number(quote.exchangeRate ?? 0), quote.exchangeRateAsOf)
 
   // Detect logo aspect ratio
   const logoAspect = (quote.organisation.logoWidth && quote.organisation.logoHeight) 
@@ -82,6 +99,7 @@ export default function QuoteDocument({ quote }: { quote: QuoteDocumentData }) {
               {quote.organisation.country && <span>{quote.organisation.country}</span>}
               {quote.organisation.website && <span>{cleanUrl(quote.organisation.website)}</span>}
             </div>
+            {taxIds.length > 0 && <div className="document-business-meta document-business-tax">{taxIds.join(' · ')}</div>}
           </div>
         </div>
         <div className="document-title">
@@ -120,6 +138,7 @@ export default function QuoteDocument({ quote }: { quote: QuoteDocumentData }) {
         <div><span>Subtotal</span><strong>{formatMoney(quote.subtotal, quote.currency)}</strong></div>
         <div><span>Tax</span><strong>{formatMoney(quote.taxTotal, quote.currency)}</strong></div>
         <div className="document-total"><span>Total</span><strong>{formatMoney(quote.total, quote.currency)}</strong></div>
+        {fxLine && <p className="document-fx-rate">Converted at {fxLine}</p>}
       </div>
 
       {(quote.notes || quote.terms || paymentDetails) && (

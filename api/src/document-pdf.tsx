@@ -1,12 +1,14 @@
 import { Document, Image, Page, StyleSheet, Text, View } from '@react-pdf/renderer'
 import type { Style } from '@react-pdf/stylesheet'
+import { currencyDigits, taxLabelForCountry } from './currencies.js'
 import type { DocumentDesign } from './document-design.js'
 import { TEMPLATE_PRESETS } from './document-design.js'
 
 export type PdfLine = { description: string; quantity: number; unit: string; unitPrice: number; taxRate: number | null; amount: number }
 export type PdfBusiness = { name: string; email?: string | null; phone?: string | null; country?: string | null; website?: string | null; address?: string | null; kraPin?: string | null; vatNumber?: string | null; logoData?: string | null; paymentInstructions?: string | null }
 export type PdfCustomer = { name: string; email?: string | null; phone?: string | null; address?: string | null }
-export type PdfQuote = { kind: 'quote'; documentNumber: string; createdAt: string; validUntil?: string | null; currency: string; subtotal: number; taxTotal: number; total: number; notes?: string | null; terms?: string | null; paymentInstructions?: string | null; lines: PdfLine[]; customer: PdfCustomer; business: PdfBusiness; publicUrl?: string | null }
+/** fxLine is the printed exchange-rate line for a converted quote: "1 ZAR = 7.12 KES, 18 Dec 2026". */
+export type PdfQuote = { kind: 'quote'; documentNumber: string; createdAt: string; validUntil?: string | null; currency: string; subtotal: number; taxTotal: number; total: number; notes?: string | null; terms?: string | null; paymentInstructions?: string | null; fxLine?: string | null; lines: PdfLine[]; customer: PdfCustomer; business: PdfBusiness; publicUrl?: string | null }
 export type PdfInvoice = { kind: 'invoice'; documentNumber: string; quoteNumber?: string | null; issueDate: string; dueDate?: string | null; currency: string; subtotal: number; taxTotal: number; total: number; amountPaid: number; balanceDue: number; depositRequired?: number | null; notes?: string | null; lines: PdfLine[]; customer: PdfCustomer; business: PdfBusiness; publicUrl?: string | null }
 export type PdfReceipt = { kind: 'receipt'; documentNumber: string; invoiceNumber: string; paymentDate: string; currency: string; amount: number; balanceDue: number; method: string; reference?: string | null; customer: PdfCustomer; business: PdfBusiness }
 export type PdfData = PdfQuote | PdfInvoice | PdfReceipt
@@ -52,15 +54,28 @@ function words(value: number, currency: string) {
     if (rest) parts.push(rest < 20 ? units[rest] : `${tens[Math.floor(rest / 10)]}${rest % 10 ? `-${units[rest % 10]}` : ''}`)
     return parts.join(' and ')
   }
-  let cents = Math.round(value * 100)
-  const minor = cents % 100
-  cents = Math.floor(cents / 100)
-  if (cents === 0 && minor === 0) return `${currency} Zero Only`
+  // Currency name from Intl ("South African Rand", "Kenyan Shilling"), fallback to the code.
+  // The business's home currency (KES) keeps its familiar code in words, as the goldens expect.
+  const homeCurrency = currency.trim().toUpperCase() === 'KES'
+  const currencyName = (code: string) => {
+    if (homeCurrency) return code
+    try {
+      const name = new Intl.DisplayNames(['en'], { type: 'currency' }).of(code)
+      return name && name.toLowerCase() !== code.toLowerCase() ? name : code
+    } catch { return code }
+  }
+  // The currency's own minor-unit digits decide how the amount splits: KES two (cents), UGX/JPY none.
+  const digits = Math.min(currencyDigits(currency), 2)
+  const factor = 10 ** digits
+  let minor = Math.round(value * factor) % factor
+  const major = Math.floor(Math.round(value * factor) / factor)
+  if (major === 0 && minor === 0) return `${currencyName(currency)} Zero Only`
   const scales: [number, string][] = [[1e9, 'Billion'], [1e6, 'Million'], [1e3, 'Thousand']]
   const parts: string[] = []
-  for (const [size, label] of scales) { const chunk = Math.floor(cents / size); if (chunk) { parts.push(`${underThousand(chunk)} ${label}`); cents %= size } }
-  if (cents) parts.push(underThousand(cents))
-  return `${currency} ${parts.join(' ')}${minor ? ` and ${underThousand(minor)} Cents` : ''} Only`
+  let remaining = major
+  for (const [size, label] of scales) { const chunk = Math.floor(remaining / size); if (chunk) { parts.push(`${underThousand(chunk)} ${label}`); remaining %= size } }
+  if (remaining) parts.push(underThousand(remaining))
+  return `${currencyName(currency)} ${parts.join(' ')}${minor ? ` and ${underThousand(minor)} Cents` : ''} Only`
 }
 
 function makeStyles(design: DocumentDesign) {
@@ -123,7 +138,9 @@ function makeStyles(design: DocumentDesign) {
 }
 
 function Header({ data, design, styles, title, meta }: { data: PdfData; design: DocumentDesign; styles: Record<string, Style>; title: string; meta: string[] }) {
-  const taxLines = [design.show.kraPin && data.business.kraPin ? `KRA PIN: ${data.business.kraPin}` : null, data.business.vatNumber ? `VAT: ${data.business.vatNumber}` : null].filter(Boolean).join(' · ')
+  // Kenya prints the KRA PIN; businesses elsewhere get their own country's label (TIN, VAT No, ...).
+  const taxLabel = taxLabelForCountry(data.business.country)
+  const taxLines = [design.show.kraPin && data.business.kraPin ? `${taxLabel}: ${data.business.kraPin}` : null, data.business.vatNumber ? `VAT: ${data.business.vatNumber}` : null].filter(Boolean).join(' · ')
   return <View style={styles.header}>
     <View style={styles.brand}>
       {data.business.logoData ? <Image src={data.business.logoData} style={styles.logo} /> : <View style={styles.fallbackLogo}><Text style={styles.fallbackLetter}>{data.business.name.slice(0, 1).toUpperCase() || 'B'}</Text></View>}
@@ -160,6 +177,7 @@ function LineTable({ data, design, styles }: { data: PdfQuote | PdfInvoice; desi
 
 function Totals({ data, design, styles }: { data: PdfQuote | PdfInvoice; design: DocumentDesign; styles: Record<string, Style> }) {
   const wordsText = design.show.totalInWords ? words(data.total, data.currency) : ''
+  const fxLine = data.kind === 'quote' ? data.fxLine : null
   return <View>
     <View style={styles.totals} wrap={false}>
       <View style={styles.totalRow}><Text>Subtotal</Text><Text style={styles.totalValue}>{formatMoney(data.subtotal, data.currency)}</Text></View>
@@ -167,6 +185,7 @@ function Totals({ data, design, styles }: { data: PdfQuote | PdfInvoice; design:
       {data.kind === 'invoice' && data.amountPaid > 0 && <View style={styles.totalRow}><Text>Amount paid</Text><Text style={styles.totalValue}>{formatMoney(data.amountPaid, data.currency)}</Text></View>}
       <View style={styles.grandTotal}><Text>{data.kind === 'invoice' ? 'Balance due' : 'Total'}</Text><Text style={styles.grandValue}>{formatMoney(data.kind === 'invoice' ? data.balanceDue : data.total, data.currency)}</Text></View>
     </View>
+    {fxLine && <Text style={styles.words}>Converted at {fxLine}</Text>}
     {wordsText && <Text style={styles.words}>{wordsText}</Text>}
   </View>
 }

@@ -3,6 +3,7 @@ import { apiRequest, formatMoney, assetUrl } from './api'
 import LogoUpload from './LogoUpload'
 import PublicQuote from './PublicQuote'
 import QuoteDocument, { type QuoteDocumentData, type QuoteLine } from './QuoteDocument'
+import { describeExchangeRate } from './pdf/format'
 import { QuotePdfDownloadLink } from './QuotePdf'
 import QuoteChatter from './QuoteChatter'
 import NotificationCenter from './NotificationCenter'
@@ -98,6 +99,9 @@ type Quote = QuoteDocumentData & {
   parentQuoteId?: string | null
   invoice?: { id: string; invoiceNumber: string; status: string } | null
 }
+type CurrencyOption = { code: string; name: string; symbol: string; digits: number }
+type SavedExchangeRate = { id: string; baseCurrency: string; quoteCurrency: string; rate: number; asOf: string; source: string; note: string | null; stale: boolean }
+type ExchangeRateResponse = { baseCurrency: string; quoteCurrency: string; rate: SavedExchangeRate | null; rates: SavedExchangeRate[] }
 type QuoteDraft = {
   customerId: string
   validUntil: string
@@ -107,6 +111,14 @@ type QuoteDraft = {
   paymentInstructions: string
   priceListId: string | null
   lines: QuoteLine[]
+  /** Currency the quote is priced in. Falls back to the business currency when absent. */
+  currency?: string | null
+  baseCurrency?: string | null
+  exchangeRate?: number | null
+  exchangeRateAsOf?: string | null
+  exchangeRateSource?: string | null
+  fxMarginPercent?: number | null
+  fxLine?: string | null
 }
 type PriceList = { id: string; name: string; currency: string; discountType: 'PERCENT' | 'FIXED'; discountValue: number; active: boolean }
 type AiDraftResponse = {
@@ -182,15 +194,30 @@ function quoteDraftFrom(quote: Quote): QuoteDraft {
     // Quotes saved before payment details lived on the quote fall back to the business settings.
     paymentInstructions: quote.paymentInstructions ?? '',
     priceListId: quote.priceListId ?? null,
-    lines: quote.lines.map((line) => ({ description: line.description, quantity: line.quantity, unit: line.unit, unitPrice: line.unitPrice, baseUnitPrice: line.baseUnitPrice ?? line.unitPrice, taxRate: line.taxRate })),
+    lines: quote.lines.map((line) => ({ description: line.description, quantity: line.quantity, unit: line.unit, unitPrice: line.unitPrice, baseUnitPrice: line.baseUnitPrice ?? null, fxSourceUnitPrice: line.fxSourceUnitPrice ?? null, taxRate: line.taxRate })),
+    currency: quote.currency ?? null,
+    baseCurrency: quote.baseCurrency ?? null,
+    exchangeRate: quote.exchangeRate ?? null,
+    exchangeRateAsOf: quote.exchangeRateAsOf ?? null,
+    exchangeRateSource: quote.exchangeRateSource ?? null,
+    fxMarginPercent: quote.fxMarginPercent ?? null,
+    fxLine: quote.fxLine ?? null,
   }
 }
 
 function documentFromDraft(draft: QuoteDraft, quoteNumber: string, business: Business, customer: Customer | undefined): QuoteDocumentData {
   const totals = quoteTotals(draft.lines)
+  const currency = draft.currency || business.currency
+  const fxLine = draft.fxLine || (draft.baseCurrency && draft.exchangeRate ? describeExchangeRate(draft.baseCurrency, currency, draft.exchangeRate, draft.exchangeRateAsOf ?? null) : '')
   return {
     documentNumber: quoteNumber,
-    currency: business.currency,
+    currency,
+    baseCurrency: draft.baseCurrency ?? null,
+    exchangeRate: draft.exchangeRate ?? null,
+    exchangeRateAsOf: draft.exchangeRateAsOf ?? null,
+    exchangeRateSource: draft.exchangeRateSource ?? null,
+    fxMarginPercent: draft.fxMarginPercent ?? null,
+    fxLine: fxLine || null,
     validUntil: draft.validUntil || null,
     notes: draft.notes,
     terms: draft.terms,
@@ -593,6 +620,16 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   // Opening a quote must never write. A sent quote is opened read-only; editing
   // one is an explicit "Revise" action that forks a new draft version.
   const [editorReadOnly, setEditorReadOnly] = useState(false)
+  // Multi-currency: the currency picker works on the saved draft via POST /api/quotes/:id/currency,
+  // which rewrites every line price. The quote is reloaded afterwards so the editor cannot save stale prices back.
+  const [currencies, setCurrencies] = useState<CurrencyOption[]>([])
+  const [fxCurrency, setFxCurrency] = useState('')
+  const [fxRateInput, setFxRateInput] = useState('')
+  const [fxMarginInput, setFxMarginInput] = useState('')
+  const [fxRateInfo, setFxRateInfo] = useState<ExchangeRateResponse | null>(null)
+  const [fxWorking, setFxWorking] = useState(false)
+  const [fxError, setFxError] = useState('')
+  const [fxNotice, setFxNotice] = useState('')
   const [saveState, setSaveState] = useState('')
   const [sharedUrl, setSharedUrl] = useState('')
   const [copied, setCopied] = useState(false)
@@ -1052,7 +1089,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       terms: draft.terms,
       paymentInstructions: draft.paymentInstructions,
       priceListId: draft.priceListId,
-      lines: draft.lines.map((line) => ({ ...line, quantity: Number(line.quantity), unitPrice: Number(line.unitPrice), taxRate: line.taxRate === null ? null : Number(line.taxRate) })),
+      lines: draft.lines.map((line) => ({ ...line, quantity: Number(line.quantity), unitPrice: Number(line.unitPrice), fxSourceUnitPrice: line.fxSourceUnitPrice ?? null, taxRate: line.taxRate === null ? null : Number(line.taxRate) })),
     }
     const offlineDraftKey = id ? null : offlineDraftKeyRef.current ?? crypto.randomUUID()
     if (!id && offlineDraftKey) offlineDraftKeyRef.current = offlineDraftKey
@@ -1252,6 +1289,42 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
   // Opening a quote is a read operation. Drafts open in the editor; anything
   // already sent opens read-only so simply looking at it cannot mint a version.
+  // Currency list for the quote-currency picker (static registry, new in multi-currency Phase A).
+  useEffect(() => {
+    if (!user) return
+    void apiRequest<{ currencies: CurrencyOption[] }>('/api/currencies')
+      .then((response) => setCurrencies(Array.isArray(response.currencies) ? response.currencies : []))
+      .catch(() => undefined)
+  }, [user])
+
+  // Quote currency state: the picker resets whenever a different quote (or a new draft) is loaded.
+  const editorCurrency = editor?.currency || business?.currency || 'KES'
+  const fxBaseCurrency = business?.currency || 'KES'
+  const fxAlreadyLoaded = Boolean(editorQuoteId && editor?.baseCurrency && editor?.exchangeRate && editorCurrency !== fxBaseCurrency)
+  useEffect(() => {
+    if (page !== 'editor') return
+    setFxError('')
+    setFxNotice('')
+    setFxCurrency(editorCurrency)
+    setFxRateInput(fxAlreadyLoaded && editor?.exchangeRate ? String(editor.exchangeRate) : '')
+    setFxMarginInput(fxAlreadyLoaded && editor?.fxMarginPercent != null ? String(editor.fxMarginPercent) : '0')
+    setFxRateInfo(null)
+    // Reset only when the quote being edited changes; typing in the picker must not wipe the inputs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, editorQuoteId, editorNumber])
+
+  useEffect(() => {
+    if (page !== 'editor' || editorQuoteId === undefined) return
+    if (fxRateInfo && fxRateInfo.quoteCurrency === fxCurrency) return
+    if (!fxCurrency || fxCurrency === fxBaseCurrency) { setFxRateInfo(null); return }
+    let cancelled = false
+    void apiRequest<ExchangeRateResponse>(`/api/exchange-rates?quoteCurrency=${encodeURIComponent(fxCurrency)}`)
+      .then((response) => { if (!cancelled) setFxRateInfo(response) })
+      .catch(() => { if (!cancelled) setFxRateInfo(null) })
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, editorQuoteId, fxCurrency, fxBaseCurrency])
+
   const openQuote = async (quote: Quote) => {
     setError('')
     setSaveState('Loading quote…')
@@ -1502,6 +1575,105 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       setError(requestError instanceof Error ? requestError.message : 'Unable to save this quote template.')
     }
   }
+  const canManageRates = user.teamRole === 'OWNER' || user.teamRole === 'ADMIN'
+  // A draft has at most one currency change in flight: the conversion reloads the editor afterwards.
+  const fxBusy = fxWorking
+
+  /** Save the rate in the rate field to the organisation's rate book (append-only), so future quotes can reuse it. */
+  const saveFxRate = async () => {
+    if (!editor || fxBusy) return
+    setFxError('')
+    setFxNotice('')
+    if (!fxCurrency || fxCurrency === fxBaseCurrency) { setFxError(`Quotes in ${fxBaseCurrency} need no exchange rate.`); return }
+    const rateValue = fxRateInput.trim() === '' ? NaN : Number(fxRateInput)
+    if (!Number.isFinite(rateValue) || rateValue <= 0) { setFxError('Enter an exchange rate greater than zero.'); return }
+    setFxWorking(true)
+    try {
+      await apiRequest<{ rate: SavedExchangeRate }>('/api/exchange-rates', {
+        method: 'PUT',
+        body: JSON.stringify({ quoteCurrency: fxCurrency, rate: rateValue, note: 'Saved from quote editor' }),
+      })
+      const refreshed = await apiRequest<ExchangeRateResponse>(`/api/exchange-rates?quoteCurrency=${encodeURIComponent(fxCurrency)}`)
+      setFxRateInfo(refreshed)
+      setFxNotice(`Saved: 1 ${fxCurrency} = ${rateValue} ${fxBaseCurrency}. New quotes in ${fxCurrency} will use this rate.`)
+    } catch (requestError) {
+      setFxError(requestError instanceof Error ? requestError.message : 'Unable to save the exchange rate.')
+    } finally {
+      setFxWorking(false)
+    }
+  }
+
+  /**
+   * Convert the open draft to the currency chosen in the picker. The API rewrites every line price, so the
+   * quote is reloaded afterwards: the editor must never hold stale prices that a debounced save would write back.
+   */
+  const applyQuoteCurrency = async () => {
+    if (!editor || fxBusy) return
+    setFxError('')
+    setFxNotice('')
+    if (!editorQuoteId) { setFxError('This draft has not been saved yet. Wait for the save to finish, then choose a currency.'); return }
+    const target = fxCurrency || fxBaseCurrency
+    if (target === fxBaseCurrency && !(editor.baseCurrency && editor.baseCurrency !== editorCurrency)) return
+    const body: { currency: string; rate?: number; marginPercent?: number } = { currency: target }
+    let rateValue: number | null = null
+    if (target !== fxBaseCurrency) {
+      const typed = fxRateInput.trim() !== '' ? Number(fxRateInput) : null
+      if (fxRateInput.trim() !== '' && (typed === null || !Number.isFinite(typed) || typed <= 0)) { setFxError('Enter an exchange rate greater than zero.'); return }
+      // A rate typed into the field wins for this conversion; the saved rate is the fallback.
+      if (typed !== null && typed !== (fxRateInfo?.rate?.rate ?? null)) { body.rate = typed; rateValue = typed }
+      else if (fxRateInfo?.rate) rateValue = fxRateInfo.rate.rate
+      const marginText = fxMarginInput.trim()
+      if (marginText !== '') {
+        const margin = Number(marginText)
+        if (!Number.isFinite(margin) || margin < 0) { setFxError('Margin must be zero or more.'); return }
+        body.marginPercent = margin
+      }
+    }
+    setFxWorking(true)
+    try {
+      await apiRequest<{ quote: Quote; rate: { rate: number; marginPercent: number; asOf: string | null; source: string | null; stale: boolean } | null; rateLine: string | null }>(`/api/quotes/${encodeURIComponent(editorQuoteId)}/currency`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      })
+      // Reload: the server is the source of truth for converted prices, totals and FX fields.
+      const response = await apiRequest<{ quote: Quote }>(`/api/quotes/${encodeURIComponent(editorQuoteId)}`)
+      const reloaded = response.quote
+      setEditor(quoteDraftFrom(reloaded))
+      setEditorQuoteId(reloaded.id)
+      setEditorNumber(reloaded.documentNumber)
+      setEditorRevisionSource(null)
+      setEditorDirty(false)
+      setEditorReadOnly(reloaded.status !== 'DRAFT')
+      setQuotes((current) => [reloaded, ...current.filter((item) => item.id !== reloaded.id)])
+      setFxCurrency(reloaded.currency || fxBaseCurrency)
+      setFxRateInput(reloaded.exchangeRate != null ? String(Number(reloaded.exchangeRate)) : fxRateInput)
+      setFxMarginInput(reloaded.fxMarginPercent != null ? String(Number(reloaded.fxMarginPercent)) : '0')
+      setFxNotice(target === fxBaseCurrency
+        ? `Quote is back in ${fxBaseCurrency}: every line price has been restored to its ${fxBaseCurrency} value.`
+        : `Quote converted to ${target}${rateValue ? ` at 1 ${target} = ${rateValue} ${fxBaseCurrency}` : ''}.${reloaded.fxLine ? ` ${reloaded.fxLine}` : ''}`)
+      setSaveState('Currency updated · prices reloaded')
+    } catch (requestError) {
+      // Reload even on failure so the editor matches the server exactly.
+      try {
+        const response = await apiRequest<{ quote: Quote }>(`/api/quotes/${encodeURIComponent(editorQuoteId)}`)
+        setEditor(quoteDraftFrom(response.quote))
+        setEditorDirty(false)
+      } catch { /* keep the error message below */ }
+      setFxError(requestError instanceof Error ? requestError.message : 'Unable to change the currency of this quote.')
+    } finally {
+      setFxWorking(false)
+    }
+  }
+
+  const liveFxPreview = (): string => {
+    if (!editor || fxCurrency === fxBaseCurrency) return ''
+    const rate = fxRateInput.trim() !== '' ? Number(fxRateInput) : fxRateInfo?.rate?.rate ?? null
+    const margin = fxMarginInput.trim() !== '' ? Number(fxMarginInput) : 0
+    if (!rate || !Number.isFinite(rate) || rate <= 0) return ''
+    const converted = quoteTotals(editor.lines).total / rate * (1 + margin / 100)
+    return `Approx. ${formatMoney(converted, fxCurrency)}${margin > 0 ? ` (incl. ${margin}% margin)` : ''} at 1 ${fxCurrency} = ${rate} ${fxBaseCurrency}`
+  }
+
   const updateLine = (index: number, field: keyof QuoteLine, value: string | number) => {
     if (!editor) return
     const strVal = String(value)
@@ -1509,7 +1681,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       ? {
           ...line,
           [field]: field === 'description' || field === 'unit' ? strVal : field === 'taxRate' && strVal === '' ? null : Number(value),
-          ...(field === 'unitPrice' ? { baseUnitPrice: Number(value) } : {}),
+          ...(field === 'unitPrice' ? { baseUnitPrice: Number(value), fxSourceUnitPrice: null } : {}),
         }
       : line)
     updateEditor({ lines })
@@ -2377,6 +2549,94 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                       onChange={(event) => updateEditor({ validUntil: event.target.value })}
                     />
                   </label>
+                  <div className="quote-currency-field">
+                    <label className="field-label" htmlFor="quote-currency-select">Quote currency</label>
+                    {editorReadOnly ? (
+                      <span className="readonly-value">{editorCurrency}</span>
+                    ) : (
+                      <select
+                        id="quote-currency-select"
+                        className="input-control"
+                        value={fxCurrency || editorCurrency}
+                        disabled={fxBusy || editorReadOnly}
+                        onChange={(event) => { setFxCurrency(event.target.value); setFxError(''); setFxNotice('') }}
+                      >
+                        {(currencies.length > 0 ? currencies : [{ code: editorCurrency, name: editorCurrency, symbol: editorCurrency, digits: 2 }]).map((item) => (
+                          <option key={item.code} value={item.code}>
+                            {item.code} · {item.name}{item.code === fxBaseCurrency ? ' (base)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    {!editorReadOnly && (fxCurrency || editorCurrency) !== fxBaseCurrency && (
+                      <div className="quote-fx-controls">
+                        <label className="field-label" htmlFor="quote-fx-rate">Rate (1 {(fxCurrency || editorCurrency)} = ? {fxBaseCurrency})</label>
+                        <div className="quote-fx-row">
+                          <input
+                            id="quote-fx-rate"
+                            className="input-control"
+                            type="number"
+                            inputMode="decimal"
+                            min="0"
+                            step="any"
+                            placeholder={fxRateInfo?.rate ? String(fxRateInfo.rate.rate) : 'e.g. 129.40'}
+                            value={fxRateInput}
+                            disabled={fxBusy}
+                            onChange={(event) => { setFxRateInput(event.target.value); setFxError(''); setFxNotice('') }}
+                          />
+                          <label className="field-label quote-fx-margin" htmlFor="quote-fx-margin">Margin %</label>
+                          <input
+                            id="quote-fx-margin"
+                            className="input-control quote-fx-margin-input"
+                            type="number"
+                            inputMode="decimal"
+                            min="0"
+                            max="50"
+                            step="0.01"
+                            value={fxMarginInput}
+                            disabled={fxBusy}
+                            onChange={(event) => { setFxMarginInput(event.target.value); setFxError(''); setFxNotice('') }}
+                          />
+                        </div>
+                        {fxRateInfo?.rate && (
+                          <p className="field-hint">
+                            Saved rate: 1 {fxCurrency} = {fxRateInfo.rate.rate} {fxBaseCurrency} · {new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(fxRateInfo.rate.asOf))}
+                            {fxRateInfo.rate.stale ? ' · older than 3 days: check before converting' : ''}
+                          </p>
+                        )}
+                        {editorQuoteId && !fxRateInfo?.rate && fxRateInput.trim() !== '' && (
+                          <p className="field-hint">This rate is used for this quote. {canManageRates ? 'Use “Save rate” to reuse it for future quotes.' : 'Ask an owner or admin to save it for future quotes.'}</p>
+                        )}
+                        {liveFxPreview() && <p className="field-hint">{liveFxPreview()}</p>}
+                      </div>
+                    )}
+                    {!editorReadOnly && (
+                      <div className="quote-fx-actions">
+                        <button
+                          type="button"
+                          className="button button-primary"
+                          disabled={fxBusy || !editorQuoteId || (fxCurrency === fxBaseCurrency && !(editor.baseCurrency && editor.baseCurrency !== editorCurrency))}
+                          onClick={() => void applyQuoteCurrency()}
+                        >
+                          {fxBusy ? 'Converting…' : fxCurrency === fxBaseCurrency ? 'Revert to ' + fxBaseCurrency : 'Convert to ' + fxCurrency}
+                        </button>
+                        {canManageRates && (fxCurrency || editorCurrency) !== fxBaseCurrency && (
+                          <button type="button" className="button button-secondary" disabled={fxBusy || fxRateInput.trim() === ''} onClick={() => void saveFxRate()}>
+                            Save rate
+                          </button>
+                        )}
+                        {!editorQuoteId && <span className="field-hint">Save this draft first, then change its currency.</span>}
+                      </div>
+                    )}
+                    {editorCurrency !== fxBaseCurrency && (editor.fxLine || (editor.baseCurrency && editor.exchangeRate) || editorQuoteId) && (
+                      <p className="field-hint quote-fx-current">
+                        {editor.fxLine || (editor.baseCurrency && editor.exchangeRate ? describeExchangeRate(editor.baseCurrency, editorCurrency, Number(editor.exchangeRate), editor.exchangeRateAsOf ?? null) : '')}
+                        {editor.fxMarginPercent ? ` · ${editor.fxMarginPercent}% margin` : ''}
+                      </p>
+                    )}
+                    {fxError && <p className="form-error" role="alert">{fxError}</p>}
+                    {fxNotice && <p className="field-hint" role="status">{fxNotice}</p>}
+                  </div>
                 </section>
 
                 <section className="workspace-panel editor-section">
@@ -2511,7 +2771,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                           />
                         </label>
                         <div className="line-amount">
-                          {formatMoney(line.quantity * line.unitPrice, business.currency)}
+                          {formatMoney(line.quantity * line.unitPrice, editorCurrency)}
                           <button
                             className="quiet-button danger-button"
                             type="button"
@@ -2533,15 +2793,15 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                   <div className="totals-summary">
                     <div>
                       <span>Subtotal</span>
-                      <strong>{formatMoney(quoteTotals(editor.lines).subtotal, business.currency)}</strong>
+                      <strong>{formatMoney(quoteTotals(editor.lines).subtotal, editorCurrency)}</strong>
                     </div>
                     <div>
                       <span>Tax</span>
-                      <strong>{formatMoney(quoteTotals(editor.lines).taxTotal, business.currency)}</strong>
+                      <strong>{formatMoney(quoteTotals(editor.lines).taxTotal, editorCurrency)}</strong>
                     </div>
                     <div className="summary-grand-total">
                       <span>Total</span>
-                      <strong>{formatMoney(quoteTotals(editor.lines).total, business.currency)}</strong>
+                      <strong>{formatMoney(quoteTotals(editor.lines).total, editorCurrency)}</strong>
                     </div>
                   </div>
                 </section>

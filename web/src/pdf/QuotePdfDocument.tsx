@@ -11,7 +11,7 @@ import { useState } from 'react'
 import type { QuoteDocumentData } from '../QuoteDocument'
 import type { Style } from '@react-pdf/stylesheet'
 import { assetUrl, downloadAuthenticatedFile, downloadPublicFile, downloadBlobFile, formatMoney } from '../api'
-import { amountInWords, cleanUrl, dateLabel, readableOn, safeAccent, tint } from './format'
+import { amountInWords, cleanUrl, dateLabel, describeExchangeRate, readableOn, safeAccent, taxLabelForCountry, tint } from './format'
 import { resolveTemplate, type TemplateKey, type TemplateTheme } from './themes'
 
 const ink = '#1c1c1e'
@@ -147,7 +147,10 @@ export function QuotePdfDocument({ quote, template }: { quote: QuoteDocumentData
   const lines = quote.lines.length ? quote.lines : null
   const contacts = [org.email, org.phone, org.country, cleanUrl(org.website)]
   const totalInWords = amountInWords(quote.total, quote.currency)
-  const taxIds = [org.kraPin && `KRA PIN: ${org.kraPin}`, org.vatNumber && `VAT No: ${org.vatNumber}`].filter(Boolean).join('   ')
+  // Kenya prints the KRA PIN; businesses elsewhere get their own country's label (TIN, VAT No, ...).
+  const taxIds = [org.kraPin && `${taxLabelForCountry(org.country)}: ${org.kraPin}`, org.vatNumber && `VAT No: ${org.vatNumber}`].filter(Boolean).join('   ')
+  // Converted quotes print the rate used so the customer can reproduce the figure; base-currency quotes print nothing.
+  const fxLine = quote.fxLine || describeExchangeRate(quote.baseCurrency ?? '', quote.currency, Number(quote.exchangeRate ?? 0), quote.exchangeRateAsOf)
   const isDraft = String(quote.status ?? '').toUpperCase() === 'DRAFT'
 
   const logoAspect = (org.logoWidth && org.logoHeight) ? org.logoWidth / org.logoHeight : 1
@@ -219,6 +222,7 @@ export function QuotePdfDocument({ quote, template }: { quote: QuoteDocumentData
           <View style={styles.grandTotal}><Text>Total</Text><Text style={styles.grandValue}>{formatMoney(quote.total, quote.currency)}</Text></View>
         </View>
 
+        {fxLine && <Text style={styles.amountWords}>Converted at {fxLine}</Text>}
         {totalInWords && <Text style={styles.amountWords}>{totalInWords}</Text>}
 
         {(quote.notes || quote.terms || paymentDetails) && (

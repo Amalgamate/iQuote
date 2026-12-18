@@ -2,13 +2,51 @@
 
 const smallNumbers = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen']
 const tensWords = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety']
-const currencyNames: Record<string, string> = {
-  KES: 'Kenya Shillings',
-  USD: 'US Dollars',
-  EUR: 'Euros',
-  GBP: 'Pounds Sterling',
-  UGX: 'Uganda Shillings',
-  TZS: 'Tanzania Shillings',
+
+// Currency names come from the platform's CLDR data, so every ISO 4217 code works without a hand-kept list.
+// Kept in one place so the PDF renderer and the on-screen preview print the same words.
+let currencyDisplayNames: Intl.DisplayNames | null | undefined
+const currencyNameCache = new Map<string, string>()
+
+export function currencyDisplayName(currency: string): string {
+  const code = currency.trim().toUpperCase()
+  const cached = currencyNameCache.get(code)
+  if (cached) return cached
+  if (currencyDisplayNames === undefined) {
+    try { currencyDisplayNames = new Intl.DisplayNames(['en'], { type: 'currency' }) } catch { currencyDisplayNames = null }
+  }
+  let name = code
+  try {
+    const resolved = currencyDisplayNames?.of(code)
+    // ICU echoes the code back for unknown codes; keep the code as the name in that case.
+    if (resolved && resolved.toUpperCase() !== code) name = resolved
+  } catch { /* keep the code */ }
+  currencyNameCache.set(code, name)
+  return name
+}
+
+/** Minor-unit digits for the currency: 2 for KES/ZAR/USD, 0 for UGX/JPY/RWF, 3 for KWD. */
+export function currencyMinorDigits(currency: string): number {
+  try {
+    return new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2
+  } catch {
+    return 2
+  }
+}
+
+/**
+ * Tax-identification label for the business's country: Kenya prints the KRA PIN, other
+ * countries get their own label (TIN, VAT No, ...). Kept in step with api/src/currencies.ts.
+ */
+export function taxLabelForCountry(country?: string | null): string {
+  const value = (country ?? '').trim().toLowerCase()
+  if (!value) return 'Tax PIN'
+  if (value === 'kenya' || value === 'ke' || value === 'ken') return 'KRA PIN'
+  if (['tanzania', 'tz', 'tza', 'uganda', 'ug', 'uga', 'rwanda', 'rw', 'rwa', 'nigeria', 'ng', 'nga', 'ghana', 'gh', 'gha'].includes(value)) return 'TIN'
+  if (value === 'south africa' || value === 'za' || value === 'zaf') return 'VAT No'
+  if (value === 'zambia' || value === 'zm' || value === 'zmb') return 'TPIN'
+  if (value === 'zimbabwe' || value === 'zw' || value === 'zwe') return 'BP No'
+  return 'Tax PIN'
 }
 
 function wordsUnder1000(n: number): string {
@@ -45,11 +83,27 @@ function integerToWords(n: number): string {
 
 export function amountInWords(amount: number, currency: string): string {
   if (!Number.isFinite(amount) || amount < 0 || amount >= 1e12) return ''
-  const cents = Math.round(amount * 100)
-  const major = Math.floor(cents / 100)
-  const minor = cents % 100
-  const name = currencyNames[currency] ?? currency
-  return `${name} ${integerToWords(major)}${minor ? ` and ${integerToWords(minor)} Cents` : ''} Only`
+  const minorDigits = Math.min(currencyMinorDigits(currency), 2)
+  const factor = 10 ** minorDigits
+  const scaled = Math.round(amount * factor)
+  const major = Math.floor(scaled / factor)
+  const minor = scaled % factor
+  const minorLabel = minorDigits >= 2 ? ' Cents' : ''
+  const name = currencyDisplayName(currency)
+  return `${name} ${integerToWords(major)}${minor ? ` and ${integerToWords(minor)}${minorLabel}` : ''} Only`
+}
+
+/**
+ * "1 ZAR = 7.12 KES, 18 Dec 2026" — the rate line printed on a converted quote so the figure can be
+ * reproduced. Mirrors describeRate() in api/src/fx.ts so the preview and server PDF agree.
+ */
+export function describeExchangeRate(base: string, target: string, rate: number, asOf: string | Date | null | undefined): string {
+  if (!base || !target || base === target || rate == null || !Number.isFinite(rate) || rate <= 0) return ''
+  const date = asOf ? new Date(asOf) : null
+  if (!date || Number.isNaN(date.getTime())) return ''
+  const formatted = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(date)
+  const shown = rate >= 100 ? rate.toFixed(2) : rate.toPrecision(5).replace(/\.?0+$/, '')
+  return `1 ${target} = ${shown} ${base}, ${formatted}`
 }
 
 export function dateLabel(value?: string | null) {

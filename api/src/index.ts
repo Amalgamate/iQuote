@@ -38,6 +38,8 @@ import { draftScopeQuote, type ScopeAiDraft } from './scope-ai.js'
 import { SCOPES, publicScopeSummary, resolveScopeForBusiness, scopeByRequestSlug, scopeBySlug } from './scope-forms.js'
 import { LEGACY_INDUSTRY_SLUGS, publicScopeCatalogue } from './scope-marketing.js'
 import { prepareSourcingRequest, NoUsableItemsError } from './marketplace-sourcing-ai.js'
+import { currencyDigits, currencyForCountry, isKnownCurrency, listCurrencies, normalizeCurrencyCode, taxLabelForCountry } from './currencies.js'
+import { convertQuote, describeRate, isStaleRate, validateMargin, validateRate, type PriorConversion } from './fx.js'
 import { normaliseCriteria, parseDeliveryDays, scoreProposals, type ScorableProposal } from './proposal-scoring.js'
 import { explainComparison } from './proposal-ai.js'
 import { ENQUIRY_CHANNEL, enquiryDraftExternalId, enquiryDraftMessage, enquiryExternalKey, enquiryRequestExternalId, enquiryRequestMessage, enquirySubject, parseEnquiryExternalKey, type EnquiryConversationRow, type EnquiryKind } from './enquiry-inbox.js'
@@ -1045,7 +1047,7 @@ async function listInvoiceAllocationHistory(db: any, invoiceId: string, organisa
 
 function normalizeQuoteLines(input: unknown, defaultTaxRate: number) {
   if (!Array.isArray(input)) return null
-  const lines: Array<{ description: string; quantity: number; unit: string; unitPrice: number; baseUnitPrice: number; taxRate: number | null; position: number }> = []
+  const lines: Array<{ description: string; quantity: number; unit: string; unitPrice: number; baseUnitPrice: number | null; fxSourceUnitPrice: number | null; taxRate: number | null; position: number }> = []
 
   for (const [position, value] of input.entries()) {
     if (!value || typeof value !== 'object') return null
@@ -1054,17 +1056,20 @@ function normalizeQuoteLines(input: unknown, defaultTaxRate: number) {
     if (!description) continue
     const quantity = Number(line.quantity)
     const unitPrice = Number(line.unitPrice)
-    const baseUnitPrice = line.baseUnitPrice === undefined || line.baseUnitPrice === null ? unitPrice : Number(line.baseUnitPrice)
+    const hasBaseUnitPrice = line.baseUnitPrice !== undefined && line.baseUnitPrice !== null
+    const baseUnitPrice = hasBaseUnitPrice ? Number(line.baseUnitPrice) : null
+    const fxSourceUnitPrice = line.fxSourceUnitPrice === undefined || line.fxSourceUnitPrice === null || line.fxSourceUnitPrice === '' ? null : Number(line.fxSourceUnitPrice)
     const rawTax = line.taxRate === '' || line.taxRate === undefined ? defaultTaxRate : line.taxRate
     const taxRate = rawTax === null ? null : Number(rawTax)
     const unit = String(line.unit ?? 'unit').trim() || 'unit'
 
-    if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(unitPrice) || unitPrice < 0 || !Number.isFinite(baseUnitPrice) || baseUnitPrice < 0) return null
+    if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(unitPrice) || unitPrice < 0 || (baseUnitPrice !== null && (!Number.isFinite(baseUnitPrice) || baseUnitPrice < 0))) return null
+    if (fxSourceUnitPrice !== null && (!Number.isFinite(fxSourceUnitPrice) || fxSourceUnitPrice < 0)) return null
     if (taxRate !== null && (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100)) return null
-    lines.push({ description, quantity, unit, unitPrice, baseUnitPrice, taxRate, position })
+    lines.push({ description, quantity, unit, unitPrice, baseUnitPrice, fxSourceUnitPrice, taxRate, position })
   }
 
-  const subtotal = roundMoney(lines.reduce((sum, line) => sum + line.quantity * line.baseUnitPrice, 0))
+  const subtotal = roundMoney(lines.reduce((sum, line) => sum + line.quantity * (line.baseUnitPrice ?? line.unitPrice), 0))
   const taxTotal = roundMoney(lines.reduce((sum, line) => sum + line.quantity * line.unitPrice * (line.taxRate ?? 0) / 100, 0))
   return { lines, subtotal, taxTotal, total: roundMoney(subtotal + taxTotal) }
 }
@@ -1074,13 +1079,16 @@ function priceQuoteAmounts(
   priceList: { discountType: string; discountValue: unknown } | null,
 ) {
   const lines = amounts.lines.map((line) => {
-    const baseUnitPrice = Number(line.baseUnitPrice)
+    const baseUnitPrice = Number(line.baseUnitPrice ?? line.unitPrice)
+    // A price list re-prices the line from its list figure (expressed in the quote currency), so the
+    // line is no longer a converted foreign-currency price and its FX source is dropped.
+    const priorFxSourceUnitPrice = line.fxSourceUnitPrice
     const unitPrice = priceList
       ? roundMoney(priceList.discountType === 'PERCENT'
         ? baseUnitPrice * (1 - Number(priceList.discountValue) / 100)
         : Math.max(0, baseUnitPrice - Number(priceList.discountValue)))
-      : baseUnitPrice
-    return { ...line, unitPrice, baseUnitPrice: priceList ? baseUnitPrice : null }
+      : (line.baseUnitPrice ?? line.unitPrice)
+    return { ...line, unitPrice, baseUnitPrice: priceList ? baseUnitPrice : null, fxSourceUnitPrice: priceList ? null : priorFxSourceUnitPrice }
   })
   const subtotal = roundMoney(lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0))
   const taxTotal = roundMoney(lines.reduce((sum, line) => sum + line.quantity * line.unitPrice * (line.taxRate ?? 0) / 100, 0))
@@ -1088,12 +1096,57 @@ function priceQuoteAmounts(
 }
 
 function serializeQuote<T extends { subtotal: unknown; taxTotal: unknown; total: unknown; lines?: Array<{ quantity: unknown; unitPrice: unknown; taxRate: unknown }> }>(quote: T) {
+  const record = quote as T & { exchangeRate?: unknown; fxMarginPercent?: unknown; fxLine?: unknown }
   return {
     ...quote,
     subtotal: Number(quote.subtotal),
     taxTotal: Number(quote.taxTotal),
     total: Number(quote.total),
-    lines: quote.lines?.map((line) => ({ ...line, quantity: Number(line.quantity), unitPrice: Number(line.unitPrice), taxRate: line.taxRate === null ? null : Number(line.taxRate) })),
+    exchangeRate: record.exchangeRate == null ? null : Number(record.exchangeRate),
+    fxMarginPercent: record.fxMarginPercent == null ? null : Number(record.fxMarginPercent),
+    lines: quote.lines?.map((line) => {
+      const amounts = line as typeof line & { baseUnitPrice?: unknown; fxSourceUnitPrice?: unknown }
+      return {
+        ...line,
+        quantity: Number(line.quantity),
+        unitPrice: Number(line.unitPrice),
+        // Prisma Decimal columns serialize as strings: the editor expects numbers for these two.
+        ...(amounts.baseUnitPrice === undefined ? {} : { baseUnitPrice: amounts.baseUnitPrice == null ? null : Number(amounts.baseUnitPrice) }),
+        ...(amounts.fxSourceUnitPrice === undefined ? {} : { fxSourceUnitPrice: amounts.fxSourceUnitPrice == null ? null : Number(amounts.fxSourceUnitPrice) }),
+        taxRate: line.taxRate === null ? null : Number(line.taxRate),
+      }
+    }),
+  }
+}
+
+// ---- Multi-currency quotes (Phase A) ----
+
+/** The organisation's base currency: the currency catalogue prices and drafts are held in. */
+function baseCurrencyOf(organisation: { currency?: string | null }) {
+  return normalizeCurrencyCode(organisation.currency) ?? 'KES'
+}
+
+/**
+ * The "1 ZAR = 7.12 KES, 18 Dec 2026" line for a converted quote, or null for a quote in the
+ * base currency. Both PDF renderers print it so the converted figure can be reproduced.
+ */
+function quoteFxLine(quote: { currency: string; baseCurrency?: string | null; exchangeRate?: unknown; exchangeRateAsOf?: Date | string | null }) {
+  if (!quote.baseCurrency || quote.baseCurrency === quote.currency || quote.exchangeRate == null || !quote.exchangeRateAsOf) return null
+  const rate = Number(quote.exchangeRate)
+  if (!Number.isFinite(rate) || rate <= 0) return null
+  return describeRate(quote.baseCurrency, quote.currency, rate, new Date(quote.exchangeRateAsOf))
+}
+
+function serializeExchangeRate(row: { id: string; baseCurrency: string; quoteCurrency: string; rate: unknown; asOf: Date; source: string; note: string | null; createdBy: string | null; createdAt: Date }) {
+  return {
+    id: row.id,
+    baseCurrency: row.baseCurrency,
+    quoteCurrency: row.quoteCurrency,
+    rate: Number(row.rate),
+    asOf: row.asOf.toISOString(),
+    source: row.source,
+    note: row.note,
+    stale: isStaleRate(row.asOf),
   }
 }
 
@@ -4486,7 +4539,7 @@ app.get('/api/customers', requireAuth, async (req, res) => {
       orderBy: { updatedAt: 'desc' },
       skip: offset,
       take: limit,
-      select: { id: true, name: true, phone: true, email: true, archivedAt: true },
+      select: { id: true, name: true, phone: true, email: true, country: true, preferredCurrency: true, archivedAt: true },
     }),
     prisma.customer.count({ where }),
   ])
@@ -4512,17 +4565,27 @@ app.post('/api/customers', requireAuth, async (req, res) => {
   if (email && !isValidEmail(email)) {
     return res.status(400).json({ message: 'Enter a valid email address.' })
   }
+  const country = String(req.body?.country ?? '').trim().slice(0, 80) || null
+  const requestedCurrency = req.body?.preferredCurrency === undefined || req.body?.preferredCurrency === null || req.body?.preferredCurrency === ''
+    ? null
+    : normalizeCurrencyCode(req.body.preferredCurrency)
+  if (req.body?.preferredCurrency && !requestedCurrency) return res.status(400).json({ message: 'That is not a currency we recognise.' })
+  if (requestedCurrency && !isKnownCurrency(requestedCurrency)) return res.status(400).json({ message: 'That is not a currency we recognise.' })
+  // The preferred currency defaults from the customer's country when one isn't chosen explicitly.
+  const preferredCurrency = requestedCurrency ?? currencyForCountry(country)
 
   const customer = await prisma.customer.create({
     data: {
       name,
       phone,
       email,
+      country,
+      preferredCurrency,
       organisation: { connect: { id: organisationId } },
       owner: { connect: { id: user.id } },
       contact: { create: { organisation: { connect: { id: organisationId } }, name, phone, email, source: 'CUSTOMER' } },
     },
-    select: { id: true, name: true, phone: true, email: true },
+    select: { id: true, name: true, phone: true, email: true, country: true, preferredCurrency: true },
   })
 
   res.status(201).json({ customer })
@@ -4556,10 +4619,32 @@ app.put('/api/customers/:id', requireAuth, async (req, res) => {
     return res.status(404).json({ message: 'Customer not found.' })
   }
 
+  const hasCountry = Object.prototype.hasOwnProperty.call(req.body ?? {}, 'country')
+  const hasPreferred = Object.prototype.hasOwnProperty.call(req.body ?? {}, 'preferredCurrency')
+  const country = hasCountry ? (String(req.body?.country ?? '').trim().slice(0, 80) || null) : existingCustomer.country
+  let preferredCurrency = existingCustomer.preferredCurrency
+  if (hasPreferred) {
+    if (req.body?.preferredCurrency === null || req.body?.preferredCurrency === '') preferredCurrency = null
+    else {
+      const code = normalizeCurrencyCode(req.body.preferredCurrency)
+      if (!code || !isKnownCurrency(code)) return res.status(400).json({ message: 'That is not a currency we recognise.' })
+      preferredCurrency = code
+    }
+  }
+  // Moving the customer to a new country re-derives their currency unless one was chosen explicitly.
+  if (hasCountry && country !== existingCustomer.country && !hasPreferred) preferredCurrency = currencyForCountry(country)
+
   const customer = await prisma.customer.update({
     where: { id: customerId },
-    data: { name, phone, email, contact: existingCustomer.contactId ? { update: { name, phone, email } } : { create: { organisationId, name, phone, email, source: 'CUSTOMER' } } },
-    select: { id: true, name: true, phone: true, email: true },
+    data: {
+      name,
+      phone,
+      email,
+      country,
+      preferredCurrency,
+      contact: existingCustomer.contactId ? { update: { name, phone, email } } : { create: { organisationId, name, phone, email, source: 'CUSTOMER' } },
+    },
+    select: { id: true, name: true, phone: true, email: true, country: true, preferredCurrency: true },
   })
 
   res.json({ customer })
@@ -6061,6 +6146,174 @@ app.post('/api/quotes/ai-draft', requireAuth, async (req, res) => {
   }
 })
 
+// ---- Multi-currency quotes (Phase A): currency list, exchange rates, convert a quote ----
+
+app.get('/api/currencies', requireAuth, (_req, res) => {
+  res.json({ currencies: listCurrencies() })
+})
+
+app.get('/api/exchange-rates', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  const organisation = organisationId ? await prisma.organisation.findUnique({ where: { id: organisationId }, select: { currency: true } }) : null
+  if (!organisation) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const baseCurrency = baseCurrencyOf(organisation)
+  const quoteCurrency = normalizeCurrencyCode(req.query.quoteCurrency)
+  if (!quoteCurrency) return res.status(400).json({ message: 'Choose a currency to look up a rate for.' })
+
+  const where = { organisationId: organisationId!, baseCurrency, quoteCurrency }
+  const [latest, rates] = await Promise.all([
+    prisma.exchangeRate.findFirst({ where, orderBy: [{ asOf: 'desc' }, { createdAt: 'desc' }] }),
+    prisma.exchangeRate.findMany({ where, orderBy: [{ asOf: 'desc' }, { createdAt: 'desc' }], take: 20 }),
+  ])
+  res.json({ baseCurrency, quoteCurrency, rate: latest ? serializeExchangeRate(latest) : null, rates: rates.map(serializeExchangeRate) })
+})
+
+app.put('/api/exchange-rates', requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  const organisation = organisationId ? await prisma.organisation.findUnique({ where: { id: organisationId }, select: { currency: true } }) : null
+  if (!organisation) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const baseCurrency = baseCurrencyOf(organisation)
+
+  const quoteCurrency = normalizeCurrencyCode(req.body?.quoteCurrency ?? req.body?.currency)
+  if (!quoteCurrency) return res.status(400).json({ message: 'Choose the currency this rate is for.' })
+  if (!isKnownCurrency(quoteCurrency)) return res.status(400).json({ message: 'That is not a currency we recognise.' })
+  if (quoteCurrency === baseCurrency) return res.status(400).json({ message: `Quotes in ${baseCurrency} need no exchange rate: it is your base currency.` })
+  const checkedRate = validateRate(req.body?.rate)
+  if (!checkedRate.ok) return res.status(400).json({ message: checkedRate.message })
+  let asOf = new Date()
+  if (req.body?.asOf !== undefined && req.body?.asOf !== null && req.body?.asOf !== '') {
+    asOf = new Date(String(req.body.asOf))
+    if (Number.isNaN(asOf.getTime())) return res.status(400).json({ message: 'Enter a valid date for this rate.' })
+  }
+  const note = String(req.body?.note ?? '').trim().slice(0, 200) || null
+  const effectiveAsOf = asOf.getTime() > Date.now() ? new Date() : asOf
+
+  // Append-only: a new rate is a new row; old rows are never edited so history is never rewritten.
+  const created = await prisma.exchangeRate.create({
+    data: {
+      organisationId: organisationId!,
+      baseCurrency,
+      quoteCurrency,
+      rate: checkedRate.value,
+      asOf: effectiveAsOf,
+      source: 'MANUAL',
+      note,
+      createdBy: user.id,
+    },
+  })
+  res.status(201).json({ rate: serializeExchangeRate(created) })
+})
+
+app.post('/api/quotes/:id/currency', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const quote = await prisma.quote.findFirst({
+    where: { id: String(req.params.id ?? ''), organisationId },
+    include: { lines: { orderBy: { position: 'asc' } } },
+  })
+  if (!quote) return res.status(404).json({ message: 'Quote not found.' })
+  if (quote.status !== 'DRAFT') return res.status(409).json({ message: 'Only draft quotes can change currency. Revise this quote to edit it.' })
+
+  const organisation = await prisma.organisation.findUnique({ where: { id: organisationId }, select: { currency: true } })
+  const baseCurrency = baseCurrencyOf(organisation ?? {})
+  const currency = normalizeCurrencyCode(req.body?.currency)
+  if (!currency) return res.status(400).json({ message: 'Choose a currency for this quote.' })
+  if (!isKnownCurrency(currency)) return res.status(400).json({ message: 'That is not a currency we recognise.' })
+
+  const prior: PriorConversion = quote.exchangeRate != null && quote.baseCurrency !== quote.currency
+    ? { rate: Number(quote.exchangeRate), marginPercent: Number(quote.fxMarginPercent ?? 0) }
+    : null
+
+  let rate: number | null = null
+  let marginPercent = 0
+  let rateAsOf: Date | null = null
+  let rateSource: string | null = null
+
+  if (currency !== baseCurrency) {
+    // A rate given with the request wins; otherwise fall back to the latest saved rate for the pair.
+    if (req.body?.rate !== undefined && req.body?.rate !== null && req.body?.rate !== '') {
+      const checkedRate = validateRate(req.body.rate)
+      if (!checkedRate.ok) return res.status(400).json({ message: checkedRate.message })
+      rate = checkedRate.value
+      rateAsOf = new Date()
+      rateSource = 'MANUAL'
+    } else {
+      const saved = await prisma.exchangeRate.findFirst({
+        where: { organisationId, baseCurrency, quoteCurrency: currency },
+        orderBy: [{ asOf: 'desc' }, { createdAt: 'desc' }],
+      })
+      if (!saved) return res.status(400).json({ message: `No exchange rate for ${currency} yet. Enter a rate to convert this quote.` })
+      rate = Number(saved.rate)
+      rateAsOf = saved.asOf
+      rateSource = saved.source
+    }
+    // Keep the existing margin when the quote is already in this currency; a caller may override it.
+    const previousMargin = quote.exchangeRate != null && quote.currency === currency ? Number(quote.fxMarginPercent ?? 0) : 0
+    const marginInput = req.body?.marginPercent !== undefined && req.body?.marginPercent !== null && req.body?.marginPercent !== ''
+      ? req.body.marginPercent
+      : previousMargin
+    const checkedMargin = validateMargin(marginInput)
+    if (!checkedMargin.ok) return res.status(400).json({ message: checkedMargin.message })
+    marginPercent = checkedMargin.value
+  }
+
+  const converted = convertQuote(
+    quote.lines.map((line) => ({
+      id: line.id,
+      quantity: Number(line.quantity),
+      unitPrice: Number(line.unitPrice),
+      fxSourceUnitPrice: line.fxSourceUnitPrice === null ? null : Number(line.fxSourceUnitPrice),
+      taxRate: line.taxRate === null ? null : Number(line.taxRate),
+    })),
+    {
+      rate,
+      marginPercent,
+      targetDigits: currencyDigits(currency),
+      baseDigits: currencyDigits(baseCurrency),
+      prior,
+    },
+  )
+
+  const included: { customer: { select: { id: true; name: true; phone: true; email: true } }; lines: { orderBy: { position: 'asc' } } } = {
+    customer: { select: { id: true, name: true, phone: true, email: true } },
+    lines: { orderBy: { position: 'asc' } },
+  }
+  try {
+    const updated = await prisma.$transaction(async (tx) => {
+      for (const line of converted.lines) {
+        await tx.quoteLine.update({
+          where: { id: line.id },
+          data: { unitPrice: line.unitPrice, fxSourceUnitPrice: line.fxSourceUnitPrice, baseUnitPrice: null },
+        })
+      }
+      return tx.quote.update({
+        where: { id: quote.id },
+        data: {
+          currency,
+          subtotal: converted.subtotal,
+          taxTotal: converted.taxTotal,
+          total: converted.total,
+          baseCurrency: currency === baseCurrency ? null : baseCurrency,
+          exchangeRate: rate,
+          exchangeRateAsOf: rateAsOf,
+          exchangeRateSource: rateSource,
+          fxMarginPercent: rate == null ? null : marginPercent,
+        },
+        include: included,
+      })
+    })
+    res.json({ quote: serializeQuote(updated), rate: rate == null ? null : { rate, marginPercent, asOf: rateAsOf?.toISOString() ?? null, source: rateSource, stale: rateAsOf ? isStaleRate(rateAsOf) : false }, rateLine: quoteFxLine(updated) })
+  } catch {
+    res.status(500).json({ message: 'Unable to change this quote’s currency.' })
+  }
+})
+
 app.post('/api/quotes', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
@@ -6196,6 +6449,11 @@ app.post('/api/quotes/:id/revisions', requireTeamRole('OWNER', 'ADMIN'), async (
         parentQuoteId: revisionBase.id,
         version: revisionBase.version + 1,
         currency: revisionBase.currency,
+        baseCurrency: revisionBase.baseCurrency,
+        exchangeRate: revisionBase.exchangeRate,
+        exchangeRateAsOf: revisionBase.exchangeRateAsOf,
+        exchangeRateSource: revisionBase.exchangeRateSource,
+        fxMarginPercent: revisionBase.fxMarginPercent,
         validUntil: revisionBase.validUntil,
         notes: revisionBase.notes,
         terms: revisionBase.terms,
@@ -6203,7 +6461,7 @@ app.post('/api/quotes/:id/revisions', requireTeamRole('OWNER', 'ADMIN'), async (
         subtotal: revisionBase.subtotal,
         taxTotal: revisionBase.taxTotal,
         total: revisionBase.total,
-        lines: { create: revisionBase.lines.map((line) => ({ description: line.description, quantity: line.quantity, unit: line.unit, unitPrice: line.unitPrice, taxRate: line.taxRate, position: line.position })) },
+        lines: { create: revisionBase.lines.map((line) => ({ description: line.description, quantity: line.quantity, unit: line.unit, unitPrice: line.unitPrice, taxRate: line.taxRate, position: line.position, baseUnitPrice: line.baseUnitPrice, fxSourceUnitPrice: line.fxSourceUnitPrice })) },
       },
       include: { customer: { select: { id: true, name: true, phone: true, email: true } }, lines: { orderBy: { position: 'asc' } } },
     })
@@ -6227,7 +6485,7 @@ app.get('/api/quotes/:id', requireAuth, async (req, res) => {
     include: { customer: { select: { id: true, name: true, phone: true, email: true } }, organisation: true, lines: { orderBy: { position: 'asc' } } },
   })
   if (!quote) return res.status(404).json({ message: 'Quote not found.' })
-  res.json({ quote: serializeQuote(quote) })
+  res.json({ quote: { ...serializeQuote(quote), fxLine: quoteFxLine(quote) } })
 })
 
 app.get('/api/quotes/:id/pdf', requireAuth, async (req, res) => {
@@ -6251,6 +6509,7 @@ app.get('/api/quotes/:id/pdf', requireAuth, async (req, res) => {
   const data: PdfData = {
     kind: 'quote', documentNumber: quote.documentNumber, createdAt: quote.createdAt.toISOString(), validUntil: quote.validUntil?.toISOString() ?? null,
     currency: quote.currency, subtotal: Number(quote.subtotal), taxTotal: Number(quote.taxTotal), total: Number(quote.total), notes: quote.notes, paymentInstructions: quote.paymentInstructions, terms: quote.terms, lines: quotePdfLineAmounts(quote.lines.map((line) => ({ description: line.description, quantity: Number(line.quantity), unit: line.unit, unitPrice: Number(line.unitPrice), taxRate: line.taxRate === null ? null : Number(line.taxRate) })), Number(quote.subtotal)),
+    fxLine: quoteFxLine(quote),
     customer: { name: quote.customer.name, email: quote.customer.email, phone: quote.customer.phone }, business,
     publicUrl: quote.publicToken ? `${(process.env.PLATFORM_URL ?? 'http://localhost:5174').replace(/\/$/, '')}/quote/${encodeURIComponent(quote.publicToken)}` : null,
   }
@@ -7250,6 +7509,7 @@ app.post('/api/quotes/:id/send', requireAuth, async (req, res) => {
   const attachment = await preparePdfEmailAttachment(attachPdfRequested, documentFlags().emailPdfAttach, {
     kind: 'quote', documentNumber: quote.documentNumber, createdAt: quote.createdAt.toISOString(), validUntil: quote.validUntil?.toISOString() ?? null,
     currency: quote.currency, subtotal: Number(quote.subtotal), taxTotal: Number(quote.taxTotal), total: Number(quote.total), notes: quote.notes, paymentInstructions: quote.paymentInstructions, terms: quote.terms, lines: quotePdfLineAmounts(quote.lines.map((line) => ({ description: line.description, quantity: Number(line.quantity), unit: line.unit, unitPrice: Number(line.unitPrice), taxRate: line.taxRate === null ? null : Number(line.taxRate) })), Number(quote.subtotal)),
+    fxLine: quoteFxLine(quote),
     customer: { name: quote.customer.name, email: quote.customer.email, phone: quote.customer.phone }, business: frozenPdf.business,
     publicUrl: quoteUrl,
   }, frozenPdf.design, frozenPdf.logoUrl, uploadsDir, pdfRenderClient())
@@ -7395,6 +7655,7 @@ app.post('/api/quotes/:id/resend', requireAuth, async (req, res) => {
   const attachment = await preparePdfEmailAttachment(attachPdfRequested, documentFlags().emailPdfAttach, {
     kind: 'quote', documentNumber: quote.documentNumber, createdAt: quote.createdAt.toISOString(), validUntil: quote.validUntil?.toISOString() ?? null,
     currency: quote.currency, subtotal: Number(quote.subtotal), taxTotal: Number(quote.taxTotal), total: Number(quote.total), notes: quote.notes, paymentInstructions: quote.paymentInstructions, terms: quote.terms, lines: quotePdfLineAmounts(quote.lines.map((line) => ({ description: line.description, quantity: Number(line.quantity), unit: line.unit, unitPrice: Number(line.unitPrice), taxRate: line.taxRate === null ? null : Number(line.taxRate) })), Number(quote.subtotal)),
+    fxLine: quoteFxLine(quote),
     customer: { name: quote.customer.name, email: quote.customer.email, phone: quote.customer.phone }, business: frozenPdf.business,
     publicUrl: quoteUrl,
   }, frozenPdf.design, frozenPdf.logoUrl, uploadsDir, pdfRenderClient())
@@ -7627,6 +7888,10 @@ app.get('/api/public/quotes/:token', publicRateLimit, async (req, res) => {
       updatedFrom: quote.parentQuoteId ? (await prisma.quote.findFirst({ where: { id: quote.parentQuoteId }, select: { documentNumber: true } }))?.documentNumber ?? null : null,
       status: quote.status,
       currency: quote.currency,
+      baseCurrency: quote.baseCurrency,
+      exchangeRate: quote.exchangeRate == null ? null : Number(quote.exchangeRate),
+      exchangeRateAsOf: quote.exchangeRateAsOf,
+      fxLine: quoteFxLine(quote),
       validUntil: quote.validUntil,
       notes: quote.notes,
       terms: quote.terms,
@@ -7676,6 +7941,7 @@ app.get('/api/public/quotes/:token/pdf', publicRateLimit, async (req, res) => {
     kind: 'quote', documentNumber: quote.documentNumber, createdAt: quote.createdAt.toISOString(), validUntil: quote.validUntil?.toISOString() ?? null,
     currency: quote.currency, subtotal: Number(quote.subtotal), taxTotal: Number(quote.taxTotal), total: Number(quote.total), notes: quote.notes, terms: quote.terms, paymentInstructions: quote.paymentInstructions,
     lines: quotePdfLineAmounts(quote.lines.map((line) => ({ description: line.description, quantity: Number(line.quantity), unit: line.unit, unitPrice: Number(line.unitPrice), taxRate: line.taxRate === null ? null : Number(line.taxRate) })), Number(quote.subtotal)),
+    fxLine: quoteFxLine(quote),
     customer: quote.customer, business: snapshot.business,
     publicUrl: `${(process.env.PLATFORM_URL ?? 'http://localhost:5174').replace(/\/$/, '')}/quote/${encodeURIComponent(publicToken)}`,
   }

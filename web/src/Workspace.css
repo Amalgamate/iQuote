@@ -1323,6 +1323,18 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
 .editor-section { overflow: visible; padding-bottom: 17px; }
 .editor-section > .field-label { margin: 16px 17px 0; }
 .editor-section .panel-heading { border-bottom: 0; }
+/* Multi-currency quote picker */
+.quote-currency-field { display: grid; gap: 8px; margin: 16px 17px 0; }
+.quote-currency-field .field-label { margin: 0; }
+.quote-fx-controls { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid #e7e5e4; border-radius: 8px; background: #fafaf9; }
+.quote-fx-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.quote-fx-row .input-control { flex: 1 1 120px; min-width: 0; }
+.quote-fx-margin { flex: 0 0 auto; white-space: nowrap; }
+.quote-fx-row .quote-fx-margin-input { flex: 0 0 80px; }
+.quote-fx-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.quote-fx-current { font-weight: 550; color: #1f6b4b; }
+.document-fx-rate { margin: 0; color: #4a5e54; font-size: 8px; text-align: right; }
+.document-business-tax { margin-top: 2px; }
 .quote-lines-editor { display: grid; gap: 8px; padding: 0 16px; }
 .quote-line-editor { display: grid; grid-template-columns: minmax(150px, 1.8fr) 70px 82px minmax(100px, 1fr) 70px 115px; align-items: end; gap: 8px; padding-bottom: 9px; border-bottom: 1px solid #f0eeeb; }
 .quote-line-editor label { display: grid; gap: 5px; color: #78716c; font-size: 10px; font-weight: 550; }

@@ -21,6 +21,27 @@ model PriceList {
   @@index([organisationId, active])
 }
 
+/// A manually entered exchange rate. Append-only: a new rate is a new row, the latest wins, and
+/// quotes record the rate they used, so history is never rewritten.
+model ExchangeRate {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  /// The currency catalogue prices are held in, e.g. 'KES'.
+  baseCurrency   String
+  /// The currency being quoted in, e.g. 'ZAR'.
+  quoteCurrency  String
+  /// Base units per 1 quote unit: 1 ZAR = 7.12 KES is stored as 7.12.
+  rate           Decimal      @db.Decimal(18, 6)
+  asOf           DateTime     @default(now())
+  source         String       @default("MANUAL")
+  note           String?
+  createdBy      String?
+  createdAt      DateTime     @default(now())
+
+  @@index([organisationId, baseCurrency, quoteCurrency, asOf], map: "ExchangeRate_org_pair_asOf_idx")
+}
+
 model ProductVariant {
   id            String      @id @default(cuid())
   serviceItemId String
@@ -240,6 +261,7 @@ model Organisation {
   contacts                Contact[]
   contactCategories       ContactCategory[]
   inboxConversations      InboxConversation[]
+  exchangeRates           ExchangeRate[]
 
   @@index([status, archivedAt])
 }
@@ -860,6 +882,9 @@ model Customer {
   updatedAt      DateTime     @updatedAt
   contactId      String?      @unique
   contact        Contact?     @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  /// Where the customer is, and the currency they should normally be quoted in (e.g. 'South Africa', 'ZAR').
+  country           String?
+  preferredCurrency String?
   quotes         Quote[]
   jobs           Job[]
   invoices       Invoice[]
@@ -920,6 +945,14 @@ model Quote {
   designSnapshot     Json?
   createdAt          DateTime        @default(now())
   updatedAt          DateTime        @updatedAt
+  /// Multi-currency (Phase A). baseCurrency is the currency catalogue prices were held in when
+  /// this quote was converted; null means the quote was never converted. exchangeRate is base
+  /// units per 1 quote-currency unit (1 ZAR = 7.12 KES -> 7.12), frozen when the quote is sent.
+  baseCurrency       String?
+  exchangeRate       Decimal?        @db.Decimal(18, 6)
+  exchangeRateAsOf   DateTime?
+  exchangeRateSource String?
+  fxMarginPercent    Decimal?        @db.Decimal(5, 2)
   lines              QuoteLine[]
   deliveries         QuoteDelivery[]
   whatsappDeliveries WhatsAppDelivery[]
@@ -945,6 +978,9 @@ model QuoteLine {
   unit        String   @default("unit")
   unitPrice   Decimal  @db.Decimal(14, 2)
   baseUnitPrice Decimal? @db.Decimal(14, 2)
+  /// Price in the quote's base currency before conversion. Lets the quote be re-converted or
+  /// reverted without compounding rounding. Null when the quote has not been converted.
+  fxSourceUnitPrice Decimal? @db.Decimal(14, 2)
   taxRate     Decimal? @db.Decimal(5, 2)
   position    Int      @default(0)
 
