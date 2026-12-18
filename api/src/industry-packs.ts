@@ -674,3 +674,126 @@ export async function getIndustryPack(businessType: string | null | undefined): 
   }
   return getFallbackIndustryPack(businessType)
 }
+
+export type CatalogueCategoryOption = {
+  name: string
+  kinds: Array<'SERVICE' | 'PRODUCT'>
+  /**
+   * A category that belongs to another industry pack but is still used by an item in
+   * this business (left over from a business-type change). It is offered only so that
+   * item still shows the category it is filed under — the server refuses a foreign pack
+   * category on every save, new or existing, so the form must make the user pick one of
+   * the business's own categories instead.
+   */
+  stale?: true
+}
+
+/**
+ * The catalogue categories that belong to a business's industry, in the order the pack
+ * defines them. A business may only file its services and products under these — that is
+ * what stops a bookshop's "Textbooks" or a cleaner's "Cleaning services" from appearing
+ * inside an unrelated business's catalogue.
+ */
+export function catalogueCategoriesForPack(pack: IndustryPack | null | undefined): CatalogueCategoryOption[] {
+  if (!pack) return []
+  const byName = new Map<string, Set<'SERVICE' | 'PRODUCT'>>()
+  for (const item of pack.services) {
+    const name = String(item?.category ?? '').trim()
+    if (!name) continue
+    const kind = item.kind === 'PRODUCT' ? 'PRODUCT' : 'SERVICE'
+    if (!byName.has(name)) byName.set(name, new Set())
+    byName.get(name)!.add(kind)
+  }
+  return [...byName.entries()].map(([name, kinds]) => ({ name, kinds: [...kinds] }))
+}
+
+export type CatalogueCategoryCheck =
+  | { ok: true; category: string }
+  | { ok: false; message: string }
+
+const catalogueCategoryKey = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ')
+
+/** The pack a business gets when it has no recognisable business type: the generic pack. */
+export function genericIndustryPack(): IndustryPack {
+  return generalPack
+}
+
+/**
+ * The categories a business may file items under, as the editor shows them: the
+ * categories of its industry pack (and the kind each accepts), plus any category its
+ * items already use so legacy records stay editable. A category that belongs to a
+ * different industry pack is flagged `stale` instead of being dropped: it stays visible
+ * so an item left under it can be recognised, and the form tells the user to pick one
+ * of the business's own categories (the save itself is refused either way).
+ */
+export function catalogueCategoryOptions(pack: IndustryPack | null | undefined, existingCategories: string[] = []): CatalogueCategoryOption[] {
+  const own = catalogueCategoriesForPack(pack)
+  const options: CatalogueCategoryOption[] = own.map((option) => ({ name: option.name, kinds: [...option.kinds] }))
+  for (const name of existingCategories) {
+    const label = String(name ?? '').trim()
+    if (!label || own.some((option) => catalogueCategoryKey(option.name) === catalogueCategoryKey(label))) continue
+    if (options.some((option) => catalogueCategoryKey(option.name) === catalogueCategoryKey(label))) continue
+    options.push({ name: label, kinds: ['SERVICE', 'PRODUCT'], ...(foreignPackCategory(label) ? { stale: true as const } : {}) })
+  }
+  return options
+}
+
+/**
+ * Check a catalogue category against the categories the pack allows. Matching is
+ * case- and whitespace-insensitive and returns the pack's own spelling, so "textbooks"
+ * is saved as "Textbooks". With `existingCategories` the category is also accepted when
+ * the business already has items filed under it — that keeps records created before the
+ * category rules (or before a business type change) editable and importable.
+ */
+export function checkCatalogueCategory(
+  pack: IndustryPack | null | undefined,
+  rawCategory: string | null | undefined,
+  options: { kind?: string | null; existingCategories?: string[]; businessTypeMissing?: boolean } = {},
+): CatalogueCategoryCheck {
+  const wanted = String(rawCategory ?? '').trim().replace(/\s+/g, ' ')
+  if (!wanted) return { ok: false, message: 'Choose a category for this item.' }
+  // A business that never chose a business type cannot have a catalogue category: say so
+  // instead of listing the generic categories or pretending the category is foreign.
+  if (options.businessTypeMissing) return { ok: false, message: 'Choose your business type in Settings first, so we know which catalogue categories to offer.' }
+  const packCategories = catalogueCategoriesForPack(pack)
+  const names = packCategories.map((option) => option.name)
+  const kind = options.kind === 'PRODUCT' ? 'PRODUCT' : options.kind === 'SERVICE' ? 'SERVICE' : null
+  const key = catalogueCategoryKey(wanted)
+  // Exact match first.
+  for (const name of names) {
+    if (catalogueCategoryKey(name) === key) {
+      const allowedKinds = packCategories.find((option) => option.name === name)?.kinds ?? []
+      if (kind && allowedKinds.length > 0 && !allowedKinds.includes(kind)) {
+        const other = kind === 'PRODUCT' ? 'services' : 'products'
+        return { ok: false, message: `“${name}” is a category for ${other}, not ${kind === 'PRODUCT' ? 'products' : 'services'}. Pick a category that fits this ${kind === 'PRODUCT' ? 'product' : 'service'}.` }
+      }
+      return { ok: true, category: name }
+    }
+  }
+  // A category that belongs to a *different* industry pack is always refused, even if
+  // the business happens to have items filed under it from before.
+  if (foreignPackCategory(wanted)) return { ok: false, message: notInPackMessage(packCategories) }
+  const existing = options.existingCategories ?? []
+  const kept = existing.find((name) => catalogueCategoryKey(name) === key)
+  if (kept) return { ok: true, category: kept }
+  return { ok: false, message: notInPackMessage(packCategories) }
+}
+
+/** The pack category names are all drawn from this fixed set; a name that exists only in
+ * other packs (and not in the business's own) is foreign. */
+function foreignPackCategory(wanted: string): boolean {
+  const key = catalogueCategoryKey(wanted)
+  for (const metadata of packMetadata) {
+    const pack = packs[metadata.slug]
+    if (!pack) continue
+    if (pack.services.some((item) => catalogueCategoryKey(item.category) === key)) return true
+  }
+  return generalPack.services.some((item) => catalogueCategoryKey(item.category) === key)
+}
+
+function notInPackMessage(packCategories: CatalogueCategoryOption[]): string {
+  const names = packCategories.map((option) => option.name)
+  return names.length
+    ? `That category does not belong to your business type. Use one of your catalogue categories: ${names.join(', ')}.`
+    : 'That category does not belong to your business type.'
+}

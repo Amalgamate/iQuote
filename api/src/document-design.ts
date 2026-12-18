@@ -35,6 +35,28 @@ export const TEXT_LIMITS = {
   terms: 2000,
 } as const
 
+export const PAYMENT_TEXT_LIMITS = {
+  bankName: 60,
+  accountName: 80,
+  accountNumber: 40,
+  tillName: 80,
+} as const
+
+/**
+ * How customers pay. Every field is optional because Paybills and Tills differ: some have no account
+ * number, and some businesses only use one of the two. `paybill` and `till` are 5 to 7 digit merchant
+ * numbers; `accountNumber` is free text because some Paybills take names or references, not digits.
+ * `tillName` is the name the customer sees on their phone when they pay the Till.
+ */
+export type PaymentDetails = {
+  bankName: string
+  accountName: string
+  paybill: string
+  accountNumber: string
+  till: string
+  tillName: string
+}
+
 export type DocumentDesign = {
   version: typeof DESIGN_VERSION
   template: DocumentTemplateKey
@@ -62,7 +84,7 @@ export type DocumentDesign = {
     footer: string
     terms: string
   }
-  payment: { paybill: string; till: string }
+  payment: PaymentDetails
   email: { attachPdf: boolean }
 }
 
@@ -105,7 +127,7 @@ export function defaultDesignFor(template: DocumentTemplateKey = DEFAULT_TEMPLAT
     logo: { scale: LOGO_SCALE_DEFAULT },
     show: { ...DEFAULT_SHOW },
     text: { ...DEFAULT_TEXT },
-    payment: { paybill: '', till: '' },
+    payment: { bankName: '', accountName: '', paybill: '', accountNumber: '', till: '', tillName: '' },
     email: { attachPdf: true },
   }
 }
@@ -186,6 +208,7 @@ function pickMerchantNumber(value: unknown, path: string, errors: string[]): str
 
 const TOP_KEYS = ['version', 'template', 'brandColor', 'typeface', 'header', 'table', 'total', 'spacing', 'logo', 'show', 'text', 'payment', 'email'] as const
 const SHOW_KEYS = ['tax', 'unit', 'totalInWords', 'kraPin', 'paymentBox', 'qr', 'terms', 'acceptance'] as const
+const PAYMENT_KEYS = ['bankName', 'accountName', 'paybill', 'accountNumber', 'till', 'tillName'] as const
 const TEXT_KEYS = ['quoteTitle', 'invoiceTitle', 'receiptTitle', 'footer', 'terms'] as const
 
 /**
@@ -242,7 +265,9 @@ export function validateDocumentDesign(input: unknown): DesignResult {
   }
 
   const paymentInput = section(input.payment, 'payment', errors)
-  rejectUnknown(paymentInput, ['paybill', 'till'], 'payment', errors)
+  rejectUnknown(paymentInput, PAYMENT_KEYS, 'payment', errors)
+  // An empty or null text field means "not used", so clearing a field never fails validation.
+  const paymentText = (key: keyof typeof PAYMENT_TEXT_LIMITS) => pickText(paymentInput[key] === null ? '' : paymentInput[key], '', PAYMENT_TEXT_LIMITS[key], false, `payment.${key}`, errors)
 
   const emailInput = section(input.email, 'email', errors)
   rejectUnknown(emailInput, ['attachPdf'], 'email', errors)
@@ -260,8 +285,12 @@ export function validateDocumentDesign(input: unknown): DesignResult {
     show,
     text,
     payment: {
+      bankName: paymentText('bankName'),
+      accountName: paymentText('accountName'),
       paybill: pickMerchantNumber(paymentInput.paybill, 'payment.paybill', errors),
+      accountNumber: paymentText('accountNumber'),
       till: pickMerchantNumber(paymentInput.till, 'payment.till', errors),
+      tillName: paymentText('tillName'),
     },
     email: { attachPdf: pickBool(emailInput.attachPdf, true, 'email.attachPdf', errors) },
   }

@@ -30,6 +30,7 @@ import { SCOPE_META, scopeMetaForBusiness } from './scopeMeta'
 import CatalogueQrPanel from './CatalogueQrPanel'
 import BooklistEnquiryQrPanel from './BooklistEnquiryQrPanel'
 import DataTransferPanel from './DataTransferPanel'
+import CategoryPicker from './CategoryPicker'
 import WorkspaceAssistant, { type DraftProposal } from './WorkspaceAssistant'
 import ContactsModule from './ContactsModule'
 import InboxModule from './InboxModule'
@@ -76,6 +77,8 @@ type Business = {
 }
 type Customer = { id: string; name: string; phone: string | null; email: string | null; archivedAt: string | null }
 type ServiceItem = { id: string; name: string; category: string; kind: 'SERVICE' | 'PRODUCT'; description: string | null; unit: string; defaultPrice: number; defaultTaxRate: number | null; isStarter: boolean; sku: string | null; isbn: string | null; publisher: string | null; subcategory: string | null; supplierName: string | null; supplierSku: string | null; costPrice: number | null; imageUrl: string | null; gradeLevel: string | null; variant: string | null; barcode: string | null; trackStock: boolean; stockQty: number | null; reorderLevel: number | null }
+/** `stale` marks a category from another industry pack that an old item still uses: the server refuses it on every save. */
+type CatalogueCategory = { name: string; kinds: Array<'SERVICE' | 'PRODUCT'>; stale?: true }
 type ProductVariant = { id: string; name: string; sku: string | null; defaultPrice: number; attributes: Record<string, unknown> }
 type QuoteTemplate = { id: string; name: string; description: string; workflow: string; lineItems: Array<{ description: string; unit: string }>; defaultNotes: string | null; defaultTerms: string | null; isStarter: boolean }
 type ServiceForm = { id: string; name: string; category: string; kind: 'SERVICE' | 'PRODUCT'; description: string; unit: string; defaultPrice: string; defaultTaxRate: string; sku: string; isbn: string; publisher: string; subcategory: string; supplierName: string; supplierSku: string; costPrice: string; imageUrl: string; gradeLevel: string; variant: string; barcode: string; trackStock: boolean; stockQty: string; reorderLevel: string }
@@ -100,6 +103,8 @@ type QuoteDraft = {
   validUntil: string
   notes: string
   terms: string
+  /** Payment details for this quote. Prefilled from Settings on a new quote; editable here. */
+  paymentInstructions: string
   priceListId: string | null
   lines: QuoteLine[]
 }
@@ -174,6 +179,8 @@ function quoteDraftFrom(quote: Quote): QuoteDraft {
     validUntil: quote.validUntil ? quote.validUntil.slice(0, 10) : '',
     notes: quote.notes ?? '',
     terms: quote.terms ?? '',
+    // Quotes saved before payment details lived on the quote fall back to the business settings.
+    paymentInstructions: quote.paymentInstructions ?? '',
     priceListId: quote.priceListId ?? null,
     lines: quote.lines.map((line) => ({ description: line.description, quantity: line.quantity, unit: line.unit, unitPrice: line.unitPrice, baseUnitPrice: line.baseUnitPrice ?? line.unitPrice, taxRate: line.taxRate })),
   }
@@ -187,6 +194,7 @@ function documentFromDraft(draft: QuoteDraft, quoteNumber: string, business: Bus
     validUntil: draft.validUntil || null,
     notes: draft.notes,
     terms: draft.terms,
+    paymentInstructions: draft.paymentInstructions,
     ...totals,
     lines: draft.lines,
     customer: customer ?? { name: '' },
@@ -566,6 +574,8 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const [serviceModal, setServiceModal] = useState(false)
   const [serviceForm, setServiceForm] = useState<ServiceForm>(blankService)
   const [serviceError, setServiceError] = useState('')
+  const [categoryError, setCategoryError] = useState('')
+  const [catalogueCategories, setCatalogueCategories] = useState<CatalogueCategory[]>([])
   const [productVariants, setProductVariants] = useState<ProductVariant[]>([])
   const [variantForm, setVariantForm] = useState<ProductVariantForm>(blankProductVariant)
   const [variantError, setVariantError] = useState('')
@@ -710,7 +720,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const loadWorkspace = async () => {
     const [businessResponse, serviceResponse, templateResponse] = await Promise.all([
       apiRequest<{ organisation: Business | null; documentDesign?: { design?: { email?: { attachPdf?: boolean } } } | null; institutionType?: string | null; modules?: string[] }>('/api/business/me'),
-      apiRequest<{ items: ServiceItem[] }>('/api/service-items'),
+      apiRequest<{ items: ServiceItem[]; categories?: CatalogueCategory[] }>('/api/service-items'),
       apiRequest<{ templates: QuoteTemplate[] }>('/api/quote-templates'),
     ])
     if (!businessResponse.organisation) throw new Error('Your business profile is missing. Sign out and complete setup again.')
@@ -718,6 +728,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     setBusiness(loadedBusiness)
     setBusinessForm({ ...emptyBusiness, ...loadedBusiness })
     setServiceItems(serviceResponse.items)
+    if (Array.isArray(serviceResponse.categories) && serviceResponse.categories.length > 0) setCatalogueCategories(serviceResponse.categories)
     try {
       const priceListResponse = await apiRequest<{ priceLists: PriceList[] }>('/api/price-lists')
       setPriceLists(priceListResponse.priceLists.filter((item) => item.active && item.currency === loadedBusiness.currency))
@@ -804,6 +815,37 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     return serviceItems.filter((item) => (catalogueKindFilter === 'ALL' || item.kind === catalogueKindFilter) && (!query || [item.name, item.category, item.description ?? '', item.kind, item.subcategory ?? '', item.sku ?? '', item.isbn ?? '', item.variant ?? '', item.barcode ?? '', item.supplierName ?? ''].some((value) => value.toLowerCase().includes(query))))
   }, [serviceItems, search, catalogueKindFilter])
   const catalogueKindCount = catalogueKindFilter === 'ALL' ? serviceItems.length : serviceItems.filter((item) => item.kind === catalogueKindFilter).length
+
+  // Only categories that belong to this business type (and to the item's
+  // kind) are offered. The server sends own-pack categories plus the ones
+  // the business already uses on legacy items. A stale category (one that
+  // belongs to another industry pack) is listed only so the item being
+  // edited still shows the category it is filed under: the server refuses it
+  // on every save, so it is never pre-filled and picking it is not offered
+  // as a valid choice — the form asks for one of the business's own
+  // categories instead.
+  const categoriesForKind = (kind: ServiceForm['kind']) => catalogueCategories.filter((category) => category.kinds.includes(kind) && !category.stale).map((category) => category.name)
+  const isStaleCategory = (name: string) => catalogueCategories.some((category) => category.stale && category.name.toLowerCase() === name.trim().toLowerCase())
+  const categoryOptions = (kind: ServiceForm['kind'], include?: string) => {
+    // A stale category is never offered as a choice, not even the current one: the item
+    // keeps showing it as its value, but the list only holds categories a save accepts.
+    const names = categoriesForKind(kind)
+    const extra = (include ?? '').trim()
+    if (!extra || isStaleCategory(extra) || names.some((name) => name.toLowerCase() === extra.toLowerCase())) return names
+    return [...names, extra]
+  }
+  const firstCategoryFor = (kind: ServiceForm['kind']) => categoriesForKind(kind)[0] ?? ''
+  const serviceCategoryChoices = categoryOptions(serviceForm.kind, serviceForm.category)
+  const serviceCategoryIsStale = isStaleCategory(serviceForm.category)
+  // Shown under the field while the item still sits on a refused category (an old item
+  // left behind by a business-type change): until a proper one is picked the save fails.
+  const staleCategoryHint = serviceCategoryIsStale ? `“${serviceForm.category}” is not one of your business type's categories. Pick one of yours to save this item.` : ''
+  // The picker lists only categories a save accepts; the stale one stays as a flag on the field.
+  const offeredCategoryChoices = serviceCategoryIsStale ? categoriesForKind(serviceForm.kind) : serviceCategoryChoices
+  // True when the business has never chosen a business type. The API refuses every
+  // new catalogue item for such a workspace with "Choose your business type…", so the
+  // form asks for that first instead of letting the user pick from a list it will refuse.
+  const needsBusinessType = !((business?.businessType ?? '').trim())
 
   const chartData = useMemo(() => {
     const now = new Date()
@@ -1008,6 +1050,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       validUntil: draft.validUntil || null,
       notes: draft.notes,
       terms: draft.terms,
+      paymentInstructions: draft.paymentInstructions,
       priceListId: draft.priceListId,
       lines: draft.lines.map((line) => ({ ...line, quantity: Number(line.quantity), unitPrice: Number(line.unitPrice), taxRate: line.taxRate === null ? null : Number(line.taxRate) })),
     }
@@ -1063,7 +1106,9 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       setError('Add a customer in Contacts first, then create a quote.')
       return
     }
-    setEditor({ customerId: customers[0].id, validUntil: '', notes: '', terms: business?.terms ?? '', priceListId: null, lines: [{ description: '', quantity: 1, unit: 'unit', unitPrice: 0, taxRate: Number(business?.defaultTaxRate ?? 0) }] })
+    // New quotes start with the business's payment details and terms from Settings; both fields
+    // are pre-filled, editable per quote, and saved with the draft.
+    setEditor({ customerId: customers[0].id, validUntil: '', notes: '', terms: business?.terms ?? '', paymentInstructions: business?.paymentInstructions ?? '', priceListId: null, lines: [{ description: '', quantity: 1, unit: 'unit', unitPrice: 0, taxRate: Number(business?.defaultTaxRate ?? 0) }] })
     offlineDraftKeyRef.current = crypto.randomUUID()
     setEditorQuoteId(null)
     setEditorRevisionSource(null)
@@ -1094,6 +1139,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       validUntil,
       notes: proposal.notes ?? '',
       terms: business.terms ?? '',
+      paymentInstructions: business.paymentInstructions ?? '',
       priceListId: null,
       lines: proposal.lines.map(({ description, quantity, unit, unitPrice, taxRate }) => ({ id: crypto.randomUUID(), description, quantity, unit, unitPrice, taxRate })),
     })
@@ -1130,7 +1176,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       const lines = draftLines.length > 0
         ? draftLines.map(({ description, quantity, unit, unitPrice, taxRate }) => ({ id: crypto.randomUUID(), description, quantity, unit, unitPrice, taxRate }))
         : [{ description: '', quantity: 1, unit: 'unit', unitPrice: 0, taxRate: Number(business.defaultTaxRate ?? 0) }]
-      setEditor({ customerId: customer.id, validUntil: '', notes: draftLines.length > 0 && enquiry.aiDraft?.notes ? `${notes}\n\n${enquiry.aiDraft.notes}` : notes, terms: business.terms ?? '', priceListId: null, lines })
+      setEditor({ customerId: customer.id, validUntil: '', notes: draftLines.length > 0 && enquiry.aiDraft?.notes ? `${notes}\n\n${enquiry.aiDraft.notes}` : notes, terms: business.terms ?? '', paymentInstructions: business.paymentInstructions ?? '', priceListId: null, lines })
       offlineDraftKeyRef.current = crypto.randomUUID()
       setEditorQuoteId(null)
       setEditorRevisionSource(null)
@@ -1180,6 +1226,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
         validUntil: '',
         notes: draftLines.length > 0 && enquiry.aiDraft?.notes ? `${notes}\n\n${enquiry.aiDraft.notes}` : notes,
         terms: business.terms ?? '',
+        paymentInstructions: business.paymentInstructions ?? '',
         priceListId: null,
         lines,
       })
@@ -1320,10 +1367,11 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
   const openServiceForm = (item?: ServiceItem, newItemKind: ServiceItem['kind'] = 'SERVICE') => {
     setServiceError('')
+    setCategoryError('')
     setVariantError('')
     setProductVariants([])
     setVariantForm(blankProductVariant)
-    setServiceForm(item ? { id: item.id, name: item.name, category: item.category, kind: item.kind, description: item.description ?? '', unit: item.unit, defaultPrice: String(item.defaultPrice), defaultTaxRate: item.defaultTaxRate === null ? '' : String(item.defaultTaxRate), sku: item.sku ?? '', isbn: item.isbn ?? '', publisher: item.publisher ?? '', subcategory: item.subcategory ?? '', supplierName: item.supplierName ?? '', supplierSku: item.supplierSku ?? '', costPrice: item.costPrice === null ? '' : String(item.costPrice), imageUrl: item.imageUrl ?? '', gradeLevel: item.gradeLevel ?? '', variant: item.variant ?? '', barcode: item.barcode ?? '', trackStock: item.trackStock, stockQty: item.stockQty === null ? '' : String(item.stockQty), reorderLevel: item.reorderLevel === null ? '' : String(item.reorderLevel) } : { ...blankService, kind: newItemKind })
+    setServiceForm(item ? { id: item.id, name: item.name, category: item.category, kind: item.kind, description: item.description ?? '', unit: item.unit, defaultPrice: String(item.defaultPrice), defaultTaxRate: item.defaultTaxRate === null ? '' : String(item.defaultTaxRate), sku: item.sku ?? '', isbn: item.isbn ?? '', publisher: item.publisher ?? '', subcategory: item.subcategory ?? '', supplierName: item.supplierName ?? '', supplierSku: item.supplierSku ?? '', costPrice: item.costPrice === null ? '' : String(item.costPrice), imageUrl: item.imageUrl ?? '', gradeLevel: item.gradeLevel ?? '', variant: item.variant ?? '', barcode: item.barcode ?? '', trackStock: item.trackStock, stockQty: item.stockQty === null ? '' : String(item.stockQty), reorderLevel: item.reorderLevel === null ? '' : String(item.reorderLevel) } : { ...blankService, kind: newItemKind, category: firstCategoryFor(newItemKind), unit: newItemKind === 'PRODUCT' ? 'item' : 'job' })
     setServiceModal(true)
     if (item?.kind === 'PRODUCT') {
       setVariantsLoading(true)
@@ -1339,6 +1387,15 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const saveServiceItem = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setServiceError('')
+    setCategoryError('')
+    if (!serviceForm.category.trim()) {
+      setCategoryError(needsBusinessType ? 'Choose your business type in Settings first.' : 'Choose a category for this item.')
+      return
+    }
+    if (serviceCategoryIsStale) {
+      setCategoryError(staleCategoryHint)
+      return
+    }
     const isUpdate = Boolean(serviceForm.id)
     const payload = { name: serviceForm.name, category: serviceForm.category, kind: serviceForm.kind, description: serviceForm.description, unit: serviceForm.unit, defaultPrice: Number(serviceForm.defaultPrice), defaultTaxRate: serviceForm.defaultTaxRate === '' ? null : Number(serviceForm.defaultTaxRate), sku: serviceForm.sku.trim() || null, isbn: serviceForm.isbn.trim() || null, publisher: serviceForm.publisher.trim() || null, subcategory: serviceForm.subcategory.trim() || null, supplierName: serviceForm.supplierName.trim() || null, supplierSku: serviceForm.supplierSku.trim() || null, costPrice: serviceForm.costPrice === '' ? null : Number(serviceForm.costPrice), imageUrl: serviceForm.imageUrl.trim() || null, gradeLevel: serviceForm.gradeLevel.trim() || null, variant: serviceForm.variant.trim() || null, barcode: serviceForm.barcode.trim() || null, trackStock: serviceForm.trackStock, stockQty: serviceForm.stockQty === '' ? null : Number(serviceForm.stockQty), reorderLevel: serviceForm.reorderLevel === '' ? null : Number(serviceForm.reorderLevel) }
     try {
@@ -1352,7 +1409,10 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       setServiceModal(false)
       setServiceForm(blankService)
     } catch (requestError) {
-      setServiceError(requestError instanceof Error ? requestError.message : 'Unable to save this service or product.')
+      const message = requestError instanceof Error ? requestError.message : 'Unable to save this service or product.'
+      // Category refusals belong next to the category field, not in the form-wide alert.
+      if (/categor|business type/i.test(message)) setCategoryError(message)
+      else setServiceError(message)
     }
   }
 
@@ -1499,12 +1559,17 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   }
 
   const saveLineToCatalog = async (line: QuoteLine) => {
+    const category = firstCategoryFor('SERVICE') || firstCategoryFor('PRODUCT')
+    if (!category) {
+      setError('Set up your business type first, so we know which catalogue category this item belongs to.')
+      return
+    }
     try {
       const response = await apiRequest<{ item: ServiceItem }>('/api/service-items', {
         method: 'POST',
         body: JSON.stringify({
           name: line.description.trim(),
-          category: 'General',
+          category,
           unit: line.unit.trim() || 'item',
           defaultPrice: Number(line.unitPrice) || 0,
           defaultTaxRate: line.taxRate ?? null,
@@ -1521,14 +1586,15 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     setBusinessSaving(true)
     setError('')
     try {
-      const response = await apiRequest<{ organisation: Business }>('/api/business/setup', { method: 'POST', body: JSON.stringify(businessForm) })
+      const response = await apiRequest<{ organisation: Business }>('/api/business/setup', { method: 'POST', body: JSON.stringify({ ...businessForm, terms: undefined }) })
       setBusiness((current) => ({ ...response.organisation, documentDesign: current?.documentDesign }))
       setBusinessForm({ ...emptyBusiness, ...response.organisation })
       const [serviceResponse, templateResponse] = await Promise.all([
-        apiRequest<{ items: ServiceItem[] }>('/api/service-items'),
+        apiRequest<{ items: ServiceItem[]; categories?: CatalogueCategory[] }>('/api/service-items'),
         apiRequest<{ templates: QuoteTemplate[] }>('/api/quote-templates'),
       ])
       setServiceItems(serviceResponse.items)
+      if (serviceResponse.categories) setCatalogueCategories(serviceResponse.categories)
       setQuoteTemplates(templateResponse.templates)
       setSaveState('Business profile saved')
     } catch (requestError) {
@@ -2145,7 +2211,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                 ] as const).filter(([key]) => (key !== 'payments' || user.teamRole === 'OWNER') && (key !== 'data' || user.teamRole !== 'MEMBER') && (key !== 'documents' || user.teamRole === 'OWNER' || user.teamRole === 'ADMIN')).map(([key, label, description]) => <button type="button" key={key} className={settingsGroup === key ? 'active' : ''} aria-current={settingsGroup === key ? 'page' : undefined} onClick={() => { if (settingsGroup === 'documents' && documentDesignDirty && !window.confirm('You have unsaved document design changes. Leave this section and discard them?')) return; setSettingsGroup(key) }}><strong>{label}</strong><small>{description}</small></button>)}
               </nav>
               <div className="settings-panels">
-            {settingsGroup === 'documents' && (user.teamRole === 'OWNER' || user.teamRole === 'ADMIN') && <DocumentDesignSettings logoUrl={business?.logoUrl ?? null} name={business?.name ?? 'Business'} onDirtyChange={setDocumentDesignDirty} />}
+            {settingsGroup === 'documents' && (user.teamRole === 'OWNER' || user.teamRole === 'ADMIN') && <DocumentDesignSettings logoUrl={business?.logoUrl ?? null} name={business?.name ?? 'Business'} onDirtyChange={setDocumentDesignDirty} fallbackTerms={business?.terms ?? ''} onTermsSaved={(terms) => { setBusiness((current) => current ? { ...current, terms: terms || null } : current); setBusinessForm((current) => ({ ...current, terms })) }} />}
             {settingsGroup === 'plan' && <>
             <section className="workspace-panel settings-form subscription-settings-card"><div className="settings-section"><h3>Subscription &amp; packages</h3><p>Review your current plan, trial allowance, and monthly package prices.</p><div className="subscription-settings-summary"><strong>{trialUsage?.plan ?? 'Loading plan…'}</strong><span>{trialUsage?.status === 'TRIALING' && trialUsage.trialEndsAt ? `Trial ends ${new Date(trialUsage.trialEndsAt).toLocaleDateString('en-KE', { dateStyle: 'medium' })}` : trialUsage?.status ?? 'Subscription details unavailable'}</span>{trialUsage?.trialUsage && trialUsage.trialLimits && <small>Trial usage: {trialUsage.trialUsage.quotes}/{trialUsage.trialLimits.quotes} quotes · {trialUsage.trialUsage.invoices}/{trialUsage.trialLimits.invoices} invoices</small>}<button type="button" className="button button-primary" onClick={() => onOpenBilling('manage')}>View packages &amp; pay</button></div></div></section>
             </>}
@@ -2180,7 +2246,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                   }}
                 />
               </div>
-              <div className="settings-section"><h3>Quote details</h3><p>Shown on customer facing documents</p><div className="settings-grid"><label className="span-two">Payment instructions<textarea className="input-control" rows={3} value={businessForm.paymentInstructions ?? ''} onChange={(event) => setBusinessForm((current) => ({ ...current, paymentInstructions: event.target.value }))} placeholder="Bank, account, or payment details" /></label><label className="span-two">Default terms<textarea className="input-control" rows={4} value={businessForm.terms ?? ''} onChange={(event) => setBusinessForm((current) => ({ ...current, terms: event.target.value }))} placeholder="Payment timing, quote validity, delivery conditions" /></label></div></div>
+              <div className="settings-section"><h3>Quote details</h3><p>Shown on customer facing documents</p><div className="settings-grid"><label className="span-two">Payment instructions<textarea className="input-control" rows={3} value={businessForm.paymentInstructions ?? ''} onChange={(event) => setBusinessForm((current) => ({ ...current, paymentInstructions: event.target.value }))} placeholder="Bank, account, or payment details" /></label><p className="field-hint span-two">Default terms and conditions are now edited in <button className="link-button" type="button" onClick={() => setSettingsGroup('documents')}>Documents</button>. New quotations start from them.</p></div></div>
               <div className="settings-footer"><span className="save-feedback">{saveState}</span><button className="button button-primary" type="submit" disabled={businessSaving}>{businessSaving ? 'Saving…' : 'Save settings'}</button></div>
             </form>
             </>}
@@ -2480,7 +2546,13 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                   </div>
                 </section>
 
-                <section className="workspace-panel editor-section notes-section"><label className="field-label">Notes<textarea className="input-control" rows={3} value={editor.notes} readOnly={editorReadOnly} disabled={editorReadOnly} onChange={(event) => updateEditor({ notes: event.target.value })} placeholder="Anything the customer should know" /></label><label className="field-label">Terms<textarea className="input-control" rows={3} value={editor.terms} readOnly={editorReadOnly} disabled={editorReadOnly} onChange={(event) => updateEditor({ terms: event.target.value })} placeholder="Payment, delivery, and validity terms" /></label></section>
+                <section className="workspace-panel editor-section notes-section">
+                  <label className="field-label">Notes<textarea className="input-control" rows={3} value={editor.notes} readOnly={editorReadOnly} disabled={editorReadOnly} onChange={(event) => updateEditor({ notes: event.target.value })} placeholder="Anything the customer should know" /></label>
+                  <label className="field-label note-terms-field">Terms and conditions<textarea className="input-control" rows={4} value={editor.terms} readOnly={editorReadOnly} disabled={editorReadOnly} onChange={(event) => updateEditor({ terms: event.target.value })} placeholder="Payment, delivery, and validity terms" /></label>
+                  <label className="field-label note-payment-field">Payment details<textarea className="input-control" rows={3} value={editor.paymentInstructions} onChange={(event) => updateEditor({ paymentInstructions: event.target.value })} placeholder="Bank, M-Pesa Paybill/Till, or account details the customer should pay into" /></label>
+                  {/* Terms and payment text are always editable on a draft, whatever the quote status line says. */}
+                  {!editorReadOnly && <p className="field-hint notes-helper">Terms and conditions and payment details start from your <button className="link-button" type="button" onClick={() => changePage('settings')}>Settings</button>. They are carried onto this quotation as editable text: change them here for this quote without touching your defaults. {(business?.terms ?? '') !== editor.terms && <button className="link-button" type="button" onClick={() => updateEditor({ terms: business?.terms ?? '' })}>Reset terms to your default</button>}</p>}
+                </section>
               </div>
               {showMobilePreview && <div className="document-preview preview-open"><div className="preview-label"><span>Approximate document preview · final PDF may paginate differently</span><span>A4</span><button className="mobile-preview-close" type="button" onClick={() => setShowMobilePreview(false)} aria-label="Close preview">×</button></div><QuoteDocument quote={documentFromDraft(editor, editorNumber, business, customers.find((customer) => customer.id === editor.customerId))} /></div>}
             </div>
@@ -2519,7 +2591,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       )}
       {marketplaceSetupOpen && <MarketplaceSetup profile={marketplaceProfile} country={business?.country} onClose={() => setMarketplaceSetupOpen(false)} onSaved={setMarketplaceProfile} />}
       {customerModal && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setCustomerModal(false) }}><form className="customer-modal" onSubmit={(event) => void submitCustomer(event)}><div className="modal-heading"><div><p className="workspace-eyebrow">Address book</p><h2>{customerForm.id ? 'Edit customer' : 'Add a customer'}</h2></div><button className="quiet-button" type="button" onClick={() => setCustomerModal(false)} aria-label="Close">×</button></div><label className="field-label">Customer name<input className="input-control" required value={customerForm.name} onChange={(event) => setCustomerForm((current) => ({ ...current, name: event.target.value }))} /></label><label className="field-label">Phone<input className="input-control" type="tel" value={customerForm.phone} onChange={(event) => setCustomerForm((current) => ({ ...current, phone: event.target.value }))} /></label><label className="field-label">Email<input className="input-control" type="email" value={customerForm.email} onChange={(event) => setCustomerForm((current) => ({ ...current, email: event.target.value }))} /></label><p className="field-hint">Add a phone number or an email address.</p>{customerError && <p className="form-error" role="alert">{customerError}</p>}<div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setCustomerModal(false)}>Cancel</button><button type="submit" className="button button-primary">{customerForm.id ? 'Save changes' : 'Add customer'}</button></div></form></div>}
-      {serviceModal && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setServiceModal(false) }}><form className="customer-modal service-modal" onSubmit={(event) => void saveServiceItem(event)}><div className="modal-heading"><div><p className="workspace-eyebrow">Your price book</p><h2>{serviceForm.id ? 'Edit item' : 'Add a service or product'}</h2></div><button className="quiet-button" type="button" onClick={() => setServiceModal(false)} aria-label="Close">×</button></div><div className="settings-section"><h3>Product identity</h3><div className="settings-grid"><label>Name<input className="input-control" required maxLength={100} value={serviceForm.name} onChange={(event) => setServiceForm((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Tap replacement" /></label><label>Category<input className="input-control" required maxLength={60} value={serviceForm.category} onChange={(event) => setServiceForm((current) => ({ ...current, category: event.target.value }))} placeholder="e.g. Plumbing repairs" /></label><label>Subcategory<input className="input-control" maxLength={60} value={serviceForm.subcategory} onChange={(event) => setServiceForm((current) => ({ ...current, subcategory: event.target.value }))} placeholder="e.g. Exercise Books" /></label><label>Type<select className="input-control" value={serviceForm.kind} onChange={(event) => setServiceForm((current) => ({ ...current, kind: event.target.value as ServiceForm['kind'] }))}><option value="SERVICE">Service</option><option value="PRODUCT">Product</option></select></label><label>Unit<input className="input-control" required maxLength={24} value={serviceForm.unit} onChange={(event) => setServiceForm((current) => ({ ...current, unit: event.target.value }))} placeholder="job, hour, visit, item" /></label><label>Variant<input className="input-control" maxLength={60} value={serviceForm.variant} onChange={(event) => setServiceForm((current) => ({ ...current, variant: event.target.value }))} placeholder="e.g. A4, Blue, 500ml" /></label><label>SKU<input className="input-control" maxLength={60} value={serviceForm.sku} onChange={(event) => setServiceForm((current) => ({ ...current, sku: event.target.value }))} placeholder="Internal stock code" /></label><label>ISBN<input className="input-control" maxLength={20} value={serviceForm.isbn} onChange={(event) => setServiceForm((current) => ({ ...current, isbn: event.target.value }))} placeholder="978-…" /></label><label>Barcode<input className="input-control" maxLength={60} value={serviceForm.barcode} onChange={(event) => setServiceForm((current) => ({ ...current, barcode: event.target.value }))} placeholder="EAN-13 or QR value" /></label><label>Grade level<input className="input-control" maxLength={40} value={serviceForm.gradeLevel} onChange={(event) => setServiceForm((current) => ({ ...current, gradeLevel: event.target.value }))} placeholder="e.g. Grade 7, Form 2" /></label><label className="span-two">Customer-facing description<textarea className="input-control" rows={3} maxLength={500} value={serviceForm.description} onChange={(event) => setServiceForm((current) => ({ ...current, description: event.target.value }))} /></label></div></div><div className="settings-section"><h3>Pricing</h3><div className="settings-grid"><label>Default price<input className="input-control" type="number" min="0" step="0.01" required value={serviceForm.defaultPrice} onChange={(event) => setServiceForm((current) => ({ ...current, defaultPrice: event.target.value }))} /></label><label>Tax rate (%)<input className="input-control" type="number" min="0" max="100" step="0.01" value={serviceForm.defaultTaxRate} onChange={(event) => setServiceForm((current) => ({ ...current, defaultTaxRate: event.target.value }))} placeholder={`Business default (${business?.defaultTaxRate ?? 0}%)`} /></label></div></div>{(user.teamRole === 'OWNER' || user.teamRole === 'ADMIN') && <div className="settings-section"><h3>Supplier &amp; cost</h3><div className="settings-grid"><label>Publisher<input className="input-control" maxLength={100} value={serviceForm.publisher} onChange={(event) => setServiceForm((current) => ({ ...current, publisher: event.target.value }))} placeholder="Publisher name" /></label><label>Supplier name<input className="input-control" maxLength={100} value={serviceForm.supplierName} onChange={(event) => setServiceForm((current) => ({ ...current, supplierName: event.target.value }))} /></label><label>Supplier SKU<input className="input-control" maxLength={60} value={serviceForm.supplierSku} onChange={(event) => setServiceForm((current) => ({ ...current, supplierSku: event.target.value }))} /></label><label>Cost price<input className="input-control" type="number" min="0" step="0.01" value={serviceForm.costPrice} onChange={(event) => setServiceForm((current) => ({ ...current, costPrice: event.target.value }))} placeholder="Your cost / buying price" /></label></div></div>}<div className="settings-section"><h3>Image</h3><div className="settings-grid"><label className="span-two">Image URL<input className="input-control" type="url" maxLength={500} value={serviceForm.imageUrl} onChange={(event) => setServiceForm((current) => ({ ...current, imageUrl: event.target.value }))} placeholder="https://…" /><small className="field-hint">Direct link to a product image. Shown as thumbnail in the catalogue list.</small></label></div>{serviceForm.imageUrl && <img src={serviceForm.imageUrl} alt="Preview" className="catalogue-thumb" style={{ marginTop: 8 }} />}</div><div className="settings-section"><h3>Stock</h3><div className="settings-grid"><label className="span-two checkbox-field-label"><input type="checkbox" checked={serviceForm.trackStock} onChange={(event) => setServiceForm((current) => ({ ...current, trackStock: event.target.checked }))} /> Track stock quantity for this item</label><label>Stock quantity<input className="input-control" type="number" min="0" step="1" disabled={!serviceForm.trackStock} value={serviceForm.stockQty} onChange={(event) => setServiceForm((current) => ({ ...current, stockQty: event.target.value }))} placeholder="Current on-hand qty" /></label><label>Reorder level<input className="input-control" type="number" min="0" step="1" disabled={!serviceForm.trackStock} value={serviceForm.reorderLevel} onChange={(event) => setServiceForm((current) => ({ ...current, reorderLevel: event.target.value }))} placeholder="Alert threshold" /></label></div><p className="field-hint">Stock quantity and reorder level are managed by stock transactions. Enable tracking to record movements.</p></div>{serviceForm.kind === 'PRODUCT' && <section className="settings-section product-variants-section" aria-labelledby="product-variants-title"><div className="variant-section-heading"><div><h3 id="product-variants-title">Product variants</h3><p>Set distinct prices and specifications for sizes, colours, or packs.</p></div><span className="status-badge">{productVariants.length}</span></div>{!serviceForm.id ? <p className="field-hint">Save this product to start adding variants.</p> : variantsLoading ? <p className="field-hint" role="status">Loading variants…</p> : productVariants.length === 0 ? <p className="field-hint">No variants yet. Add the first option below.</p> : <div className="table-scroll"><table className="data-table"><thead><tr><th>Variant</th><th>SKU</th><th>Price</th><th /></tr></thead><tbody>{productVariants.map((variant) => <tr key={variant.id}><td><strong>{variant.name}</strong><small>{Object.keys(variant.attributes).length ? JSON.stringify(variant.attributes) : 'No specifications'}</small></td><td>{variant.sku || '—'}</td><td>{formatMoney(variant.defaultPrice, business?.currency ?? 'KES')}</td><td><div className="table-action-group"><button className="quiet-button" type="button" onClick={() => editProductVariant(variant)}>Edit</button><button className="quiet-button danger-button" type="button" onClick={() => void deleteProductVariant(variant)}>Remove</button></div></td></tr>)}</tbody></table></div>}<div className="variant-editor"><h4>{variantForm.id ? 'Edit variant' : 'Add a variant'}</h4><div className="settings-grid"><label>Variant name<input className="input-control" required maxLength={100} value={variantForm.name} onChange={(event) => setVariantForm((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Blue / A4 / 500 ml" /></label><label>SKU<input className="input-control" maxLength={100} value={variantForm.sku} onChange={(event) => setVariantForm((current) => ({ ...current, sku: event.target.value }))} /></label><label>Price<input className="input-control" type="number" min="0" step="0.01" required value={variantForm.defaultPrice} onChange={(event) => setVariantForm((current) => ({ ...current, defaultPrice: event.target.value }))} /></label><label className="span-two">Specifications (JSON)<textarea className="input-control" rows={3} value={variantForm.attributes} onChange={(event) => setVariantForm((current) => ({ ...current, attributes: event.target.value }))} /></label></div>{variantError && <p className="form-error" role="alert">{variantError}</p>}<div className="variant-actions"><button className="button button-primary" type="button" disabled={!serviceForm.id || variantsLoading} onClick={() => void saveProductVariant()}>{variantForm.id ? 'Save variant' : 'Add variant'}</button>{variantForm.id && <button className="button button-secondary" type="button" onClick={() => { setVariantForm(blankProductVariant); setVariantError('') }}>Cancel edit</button>}</div></div></section>}{serviceError && <p className="form-error" role="alert">{serviceError}</p>}<div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setServiceModal(false)}>{serviceForm.id ? 'Done' : 'Cancel'}</button><button type="submit" className="button button-primary">{serviceForm.id ? 'Save item' : 'Add item'}</button></div></form></div>}
+      {serviceModal && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setServiceModal(false) }}><form className="customer-modal service-modal" onSubmit={(event) => void saveServiceItem(event)}><div className="modal-heading"><div><p className="workspace-eyebrow">Your price book</p><h2>{serviceForm.id ? 'Edit item' : 'Add a service or product'}</h2></div><button className="quiet-button" type="button" onClick={() => setServiceModal(false)} aria-label="Close">×</button></div><div className="settings-section"><h3>Product identity</h3><div className="settings-grid"><label>Name<input className="input-control" required maxLength={100} value={serviceForm.name} onChange={(event) => setServiceForm((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Tap replacement" /></label><label>Category<CategoryPicker options={offeredCategoryChoices} value={serviceForm.category} onChange={(value) => { setCategoryError(''); setServiceForm((current) => ({ ...current, category: value })) }} placeholder={needsBusinessType ? 'Choose your business type first' : 'Select a category'} emptyLabel={needsBusinessType ? 'Choose your business type in Settings first, so we know which catalogue categories to offer.' : 'No categories available for this business type yet.'} error={categoryError} flagged={serviceCategoryIsStale ? [serviceForm.category] : undefined} hint={serviceCategoryIsStale ? staleCategoryHint : undefined} required />{needsBusinessType && <small className="field-hint">Your business type tells iQuote which catalogue categories to offer. <button className="link-button" type="button" onClick={() => { setServiceModal(false); changePage('settings') }}>Choose it in Settings</button></small>}</label><label>Subcategory<input className="input-control" maxLength={60} value={serviceForm.subcategory} onChange={(event) => setServiceForm((current) => ({ ...current, subcategory: event.target.value }))} placeholder="e.g. Exercise Books" /></label><label>Type<select className="input-control" value={serviceForm.kind} onChange={(event) => { const kind = event.target.value as ServiceForm['kind']; setCategoryError(''); setServiceForm((current) => ({ ...current, kind, category: catalogueCategories.some((category) => category.name === current.category && category.kinds.includes(kind) && !category.stale) ? current.category : firstCategoryFor(kind) })) }}><option value="SERVICE">Service</option><option value="PRODUCT">Product</option></select></label><label>Unit<input className="input-control" required maxLength={24} value={serviceForm.unit} onChange={(event) => setServiceForm((current) => ({ ...current, unit: event.target.value }))} placeholder="job, hour, visit, item" /></label><label>Variant<input className="input-control" maxLength={60} value={serviceForm.variant} onChange={(event) => setServiceForm((current) => ({ ...current, variant: event.target.value }))} placeholder="e.g. A4, Blue, 500ml" /></label><label>SKU<input className="input-control" maxLength={60} value={serviceForm.sku} onChange={(event) => setServiceForm((current) => ({ ...current, sku: event.target.value }))} placeholder="Internal stock code" /></label><label>ISBN<input className="input-control" maxLength={20} value={serviceForm.isbn} onChange={(event) => setServiceForm((current) => ({ ...current, isbn: event.target.value }))} placeholder="978-…" /></label><label>Barcode<input className="input-control" maxLength={60} value={serviceForm.barcode} onChange={(event) => setServiceForm((current) => ({ ...current, barcode: event.target.value }))} placeholder="EAN-13 or QR value" /></label><label>Grade level<input className="input-control" maxLength={40} value={serviceForm.gradeLevel} onChange={(event) => setServiceForm((current) => ({ ...current, gradeLevel: event.target.value }))} placeholder="e.g. Grade 7, Form 2" /></label><label className="span-two">Customer-facing description<textarea className="input-control" rows={3} maxLength={500} value={serviceForm.description} onChange={(event) => setServiceForm((current) => ({ ...current, description: event.target.value }))} /></label></div></div><div className="settings-section"><h3>Pricing</h3><div className="settings-grid"><label>Default price<input className="input-control" type="number" min="0" step="0.01" required value={serviceForm.defaultPrice} onChange={(event) => setServiceForm((current) => ({ ...current, defaultPrice: event.target.value }))} /></label><label>Tax rate (%)<input className="input-control" type="number" min="0" max="100" step="0.01" value={serviceForm.defaultTaxRate} onChange={(event) => setServiceForm((current) => ({ ...current, defaultTaxRate: event.target.value }))} placeholder={`Business default (${business?.defaultTaxRate ?? 0}%)`} /></label></div></div>{(user.teamRole === 'OWNER' || user.teamRole === 'ADMIN') && <div className="settings-section"><h3>Supplier &amp; cost</h3><div className="settings-grid"><label>Publisher<input className="input-control" maxLength={100} value={serviceForm.publisher} onChange={(event) => setServiceForm((current) => ({ ...current, publisher: event.target.value }))} placeholder="Publisher name" /></label><label>Supplier name<input className="input-control" maxLength={100} value={serviceForm.supplierName} onChange={(event) => setServiceForm((current) => ({ ...current, supplierName: event.target.value }))} /></label><label>Supplier SKU<input className="input-control" maxLength={60} value={serviceForm.supplierSku} onChange={(event) => setServiceForm((current) => ({ ...current, supplierSku: event.target.value }))} /></label><label>Cost price<input className="input-control" type="number" min="0" step="0.01" value={serviceForm.costPrice} onChange={(event) => setServiceForm((current) => ({ ...current, costPrice: event.target.value }))} placeholder="Your cost / buying price" /></label></div></div>}<div className="settings-section"><h3>Image</h3><div className="settings-grid"><label className="span-two">Image URL<input className="input-control" type="url" maxLength={500} value={serviceForm.imageUrl} onChange={(event) => setServiceForm((current) => ({ ...current, imageUrl: event.target.value }))} placeholder="https://…" /><small className="field-hint">Direct link to a product image. Shown as thumbnail in the catalogue list.</small></label></div>{serviceForm.imageUrl && <img src={serviceForm.imageUrl} alt="Preview" className="catalogue-thumb" style={{ marginTop: 8 }} />}</div><div className="settings-section"><h3>Stock</h3><div className="settings-grid"><label className="span-two checkbox-field-label"><input type="checkbox" checked={serviceForm.trackStock} onChange={(event) => setServiceForm((current) => ({ ...current, trackStock: event.target.checked }))} /> Track stock quantity for this item</label><label>Stock quantity<input className="input-control" type="number" min="0" step="1" disabled={!serviceForm.trackStock} value={serviceForm.stockQty} onChange={(event) => setServiceForm((current) => ({ ...current, stockQty: event.target.value }))} placeholder="Current on-hand qty" /></label><label>Reorder level<input className="input-control" type="number" min="0" step="1" disabled={!serviceForm.trackStock} value={serviceForm.reorderLevel} onChange={(event) => setServiceForm((current) => ({ ...current, reorderLevel: event.target.value }))} placeholder="Alert threshold" /></label></div><p className="field-hint">Stock quantity and reorder level are managed by stock transactions. Enable tracking to record movements.</p></div>{serviceForm.kind === 'PRODUCT' && <section className="settings-section product-variants-section" aria-labelledby="product-variants-title"><div className="variant-section-heading"><div><h3 id="product-variants-title">Product variants</h3><p>Set distinct prices and specifications for sizes, colours, or packs.</p></div><span className="status-badge">{productVariants.length}</span></div>{!serviceForm.id ? <p className="field-hint">Save this product to start adding variants.</p> : variantsLoading ? <p className="field-hint" role="status">Loading variants…</p> : productVariants.length === 0 ? <p className="field-hint">No variants yet. Add the first option below.</p> : <div className="table-scroll"><table className="data-table"><thead><tr><th>Variant</th><th>SKU</th><th>Price</th><th /></tr></thead><tbody>{productVariants.map((variant) => <tr key={variant.id}><td><strong>{variant.name}</strong><small>{Object.keys(variant.attributes).length ? JSON.stringify(variant.attributes) : 'No specifications'}</small></td><td>{variant.sku || '—'}</td><td>{formatMoney(variant.defaultPrice, business?.currency ?? 'KES')}</td><td><div className="table-action-group"><button className="quiet-button" type="button" onClick={() => editProductVariant(variant)}>Edit</button><button className="quiet-button danger-button" type="button" onClick={() => void deleteProductVariant(variant)}>Remove</button></div></td></tr>)}</tbody></table></div>}<div className="variant-editor"><h4>{variantForm.id ? 'Edit variant' : 'Add a variant'}</h4><div className="settings-grid"><label>Variant name<input className="input-control" required maxLength={100} value={variantForm.name} onChange={(event) => setVariantForm((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Blue / A4 / 500 ml" /></label><label>SKU<input className="input-control" maxLength={100} value={variantForm.sku} onChange={(event) => setVariantForm((current) => ({ ...current, sku: event.target.value }))} /></label><label>Price<input className="input-control" type="number" min="0" step="0.01" required value={variantForm.defaultPrice} onChange={(event) => setVariantForm((current) => ({ ...current, defaultPrice: event.target.value }))} /></label><label className="span-two">Specifications (JSON)<textarea className="input-control" rows={3} value={variantForm.attributes} onChange={(event) => setVariantForm((current) => ({ ...current, attributes: event.target.value }))} /></label></div>{variantError && <p className="form-error" role="alert">{variantError}</p>}<div className="variant-actions"><button className="button button-primary" type="button" disabled={!serviceForm.id || variantsLoading} onClick={() => void saveProductVariant()}>{variantForm.id ? 'Save variant' : 'Add variant'}</button>{variantForm.id && <button className="button button-secondary" type="button" onClick={() => { setVariantForm(blankProductVariant); setVariantError('') }}>Cancel edit</button>}</div></div></section>}{serviceError && <p className="form-error" role="alert">{serviceError}</p>}<div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setServiceModal(false)}>{serviceForm.id ? 'Done' : 'Cancel'}</button><button type="submit" className="button button-primary">{serviceForm.id ? 'Save item' : 'Add item'}</button></div></form></div>}
       {templateModal && editor && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setTemplateModal(false) }}><form className="customer-modal" onSubmit={(event) => void saveQuoteTemplate(event)}><div className="modal-heading"><div><p className="workspace-eyebrow">Reusable workflow</p><h2>Save this quote as a template</h2></div><button className="quiet-button" type="button" onClick={() => setTemplateModal(false)} aria-label="Close">×</button></div><label className="field-label">Template name<input className="input-control" required maxLength={100} value={templateName} onChange={(event) => setTemplateName(event.target.value)} placeholder="e.g. Bathroom leak repair" /></label><label className="field-label">When do you use it?<textarea className="input-control" rows={3} maxLength={300} value={templateDescription} onChange={(event) => setTemplateDescription(event.target.value)} placeholder="Briefly describe the job flow" /></label><p className="field-hint">This saves the current quote lines, notes, and terms as a starter for your next quote.</p><div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setTemplateModal(false)}>Cancel</button><button type="submit" className="button button-primary">Save template</button></div></form></div>}
       {showSendModal && (
         <div

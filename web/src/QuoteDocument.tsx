@@ -18,6 +18,8 @@ export type QuoteDocumentData = {
   validUntil?: string | null
   notes?: string | null
   terms?: string | null
+  /** Payment details for this quote (copied from Settings when drafted, editable per quote). */
+  paymentInstructions?: string | null
   subtotal: number
   taxTotal: number
   total: number
@@ -53,7 +55,9 @@ function cleanUrl(url?: string | null) {
 }
 
 export default function QuoteDocument({ quote }: { quote: QuoteDocumentData }) {
-  const hasFooterDetails = quote.organisation.email || quote.organisation.phone || quote.organisation.country || quote.organisation.website || quote.organisation.paymentInstructions
+  // Older quotes carry no payment details of their own: show the business's Settings value.
+  const paymentDetails = quote.paymentInstructions ?? quote.organisation.paymentInstructions
+  const hasFooterDetails = quote.organisation.email || quote.organisation.phone || quote.organisation.country || quote.organisation.website || paymentDetails
 
   // Detect logo aspect ratio
   const logoAspect = (quote.organisation.logoWidth && quote.organisation.logoHeight) 
@@ -118,11 +122,11 @@ export default function QuoteDocument({ quote }: { quote: QuoteDocumentData }) {
         <div className="document-total"><span>Total</span><strong>{formatMoney(quote.total, quote.currency)}</strong></div>
       </div>
 
-      {(quote.notes || quote.terms || quote.organisation.paymentInstructions) && (
+      {(quote.notes || quote.terms || paymentDetails) && (
         <section className="document-notes">
           {quote.notes && <div className="document-note"><strong>Notes</strong><p>{quote.notes}</p></div>}
-          {quote.terms && <div className="document-note"><strong>Terms</strong><p>{quote.terms}</p></div>}
-          {quote.organisation.paymentInstructions && <div className="document-note"><strong>Payment instructions</strong><p>{quote.organisation.paymentInstructions}</p></div>}
+          {quote.terms && <div className="document-note"><strong>Terms and conditions</strong><p>{quote.terms}</p></div>}
+          {paymentDetails && <div className="document-note document-note-payment"><strong>Payment details</strong><p>{paymentDetails}</p></div>}
         </section>
       )}
 
@@ -138,10 +142,10 @@ export default function QuoteDocument({ quote }: { quote: QuoteDocumentData }) {
             </div>
           )}
         </div>
-        {quote.organisation.paymentInstructions && (
+        {paymentDetails && (
           <div className="document-footer-payment">
             <strong>Payment details</strong>
-            <p>{quote.organisation.paymentInstructions}</p>
+            <p>{paymentDetails}</p>
           </div>
         )}
       </footer>

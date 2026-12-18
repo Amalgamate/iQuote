@@ -2583,3 +2583,42 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
   .bookshop-enquiry-card .bookshop-enquiry-meta{grid-column:1/-1;padding-left:38px;gap:4px}
   .bookshop-enquiry-card .bookshop-enquiry-actions{grid-column:1/-1;padding-left:38px}
 }
+
+/* Catalogue category picker (item form). A listbox drawn in the page instead of a native
+   <select>, reusing the combobox dropdown rules above and the .input-control field look. */
+.category-picker { width: 100%; }
+.category-picker .input-control { text-align: left; }
+.category-picker-button { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; }
+.category-picker-button.is-placeholder .category-picker-value { color: #78716c; }
+.category-picker-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.category-picker-caret { flex: 0 0 auto; color: #78716c; font-size: 11px; line-height: 1; }
+.category-picker-input { cursor: text; }
+.category-picker [aria-invalid="true"] { border-color: #b42318; }
+/* Current value is a category the server refuses (from another business type): shown, never selectable. */
+.category-picker-button.is-flagged { border-color: #b45309; background: #fffaf0; }
+.category-picker-flag { flex: 0 0 auto; margin-left: auto; padding: 1px 7px; border-radius: 999px; background: #fef0c7; color: #92400e; font-size: 11px; font-weight: 600; line-height: 1.6; white-space: nowrap; }
+.category-picker-flagged-item { display: grid; gap: 1px; padding: 8px 11px; border-bottom: 1px solid #f1e4c9; background: #fffaf0; cursor: not-allowed; }
+.category-picker-flagged-item .combobox-item-title { color: #92400e; text-decoration: line-through; }
+.category-picker-flagged-item .muted-text { color: #92400e; font-size: 11px; }
+.category-picker-hint { display: block; margin: 4px 0 0; color: #92400e; font-weight: 500; }
+.category-picker .combobox-dropdown { max-height: 240px; }
+.category-picker .combobox-item.is-keyboard-active { background: #F4F8FD; box-shadow: inset 2px 0 0 #0f766e; }
+.category-picker .combobox-item.active .combobox-item-title { color: #0f766e; }
+.category-picker .combobox-item.muted-text { color: #78716c; font-size: 12px; cursor: default; }
+.category-picker .workspace-field-error { margin: 4px 0 0; font-weight: 500; }
+
+/* Terms & conditions and payment details on the quotation: full-width editable boxes below the
+   line items, filled from the business settings when a quote is drafted. */
+.quote-composer-sheet > .notes-section { align-items: start; }
+.quote-composer-sheet > .notes-section .note-terms-field,
+.quote-composer-sheet > .notes-section .note-payment-field,
+.quote-composer-sheet > .notes-section .notes-helper { grid-column: 1 / -1; }
+.quote-composer-sheet > .notes-section .note-terms-field .input-control,
+.quote-composer-sheet > .notes-section .note-payment-field .input-control { min-height: 92px; resize: vertical; }
+.quote-composer-sheet > .notes-section .notes-helper { margin: 0; color: #6b7a70; font-size: 10px; line-height: 1.55; }
+.quote-composer-sheet > .notes-section .notes-helper .link-button { font-size: inherit; }
+@media (max-width: 620px) {
+  .quote-composer-sheet > .notes-section .note-terms-field,
+  .quote-composer-sheet > .notes-section .note-payment-field,
+  .quote-composer-sheet > .notes-section .notes-helper { grid-column: auto; }
+}

@@ -169,7 +169,7 @@ describe('Document design settings API', { skip: !TEST_DB && 'No DATABASE_URL â€
         logo: { scale: 120 },
         show: { qr: false },
         text: { quoteTitle: 'Quotation', footer: 'Asante sana.' },
-        payment: { paybill: '123456', till: '' },
+        payment: { bankName: 'NCBA BANK', accountName: 'AMALGAMATE IMAGES', paybill: '123456', accountNumber: '8494260027', till: '', tillName: '' },
       }
       const put = await request(app).put('/api/settings/document-design').set('Cookie', starter.ownerCookie).set('Origin', ORIGIN).send({ design })
       expect(put.status).toBe(200)
@@ -179,6 +179,7 @@ describe('Document design settings API', { skip: !TEST_DB && 'No DATABASE_URL â€
       expect(put.body.design.show.qr).toBe(false)
       expect(put.body.design.text.footer).toBe('Asante sana.')
       expect(put.body.design.payment.paybill).toBe('123456')
+      expect(put.body.design.payment).toMatchObject({ bankName: 'NCBA BANK', accountName: 'AMALGAMATE IMAGES', accountNumber: '8494260027' })
       // Classic's preset wins for keys the request did not name.
       expect(put.body.design.typeface).toBe('serif')
       expect(put.body.design.table).toBe('boxed')

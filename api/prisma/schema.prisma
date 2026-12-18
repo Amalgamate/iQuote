@@ -876,10 +876,16 @@ enum QuoteStatus {
   APPROVED
   DECLINED
   EXPIRED
+  SUPERSEDED
 }
 
 model Quote {
   id                 String          @id @default(cuid())
+  // QL-1.1: set when a newer version of the same quote is sent to the customer.
+  supersededAt       DateTime?
+  supersededByQuoteId String?
+  supersededByQuote  Quote?          @relation("QuoteSupersededBy", fields: [supersededByQuoteId], references: [id], onDelete: SetNull)
+  supersededQuotes   Quote[]         @relation("QuoteSupersededBy")
   organisationId     String
   organisation       Organisation    @relation(fields: [organisationId], references: [id], onDelete: Cascade)
   ownerId            String
@@ -893,6 +899,9 @@ model Quote {
   validUntil         DateTime?
   notes              String?
   terms              String?
+  /// The business's payment details copied onto this quote when it was drafted (from Settings,
+  /// editable per quote). Null on quotes created before this field existed.
+  paymentInstructions String?
   priceListId        String?
   priceList          PriceList?      @relation(fields: [priceListId], references: [id], onDelete: SetNull)
   subtotal           Decimal         @default(0) @db.Decimal(14, 2)

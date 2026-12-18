@@ -137,6 +137,9 @@ function Dots({ items, textStyle, dotStyle, rowStyle }: {
 
 export function QuotePdfDocument({ quote, template }: { quote: QuoteDocumentData; template?: TemplateKey | string | null }) {
   const org = quote.organisation
+  // The quote's own payment details (copied from Settings when drafted, editable per quote);
+  // older quotes that predate the field fall back to the business setting.
+  const paymentDetails = quote.paymentInstructions ?? org.paymentInstructions
   const theme = resolveTemplate(template ?? org.documentTemplate)
   const accent = safeAccent(org.brandColor, brandGreen)
   const { styles, stripe } = buildStyles(theme, accent)
@@ -218,11 +221,11 @@ export function QuotePdfDocument({ quote, template }: { quote: QuoteDocumentData
 
         {totalInWords && <Text style={styles.amountWords}>{totalInWords}</Text>}
 
-        {(quote.notes || quote.terms || org.paymentInstructions) && (
+        {(quote.notes || quote.terms || paymentDetails) && (
           <View style={styles.notesBlock} wrap={false}>
             {quote.notes && <View style={styles.note}><Text style={styles.noteHeading}>NOTES</Text><Text style={styles.noteText}>{quote.notes}</Text></View>}
-            {quote.terms && <View style={styles.note}><Text style={styles.noteHeading}>TERMS</Text><Text style={styles.noteText}>{quote.terms}</Text></View>}
-            {org.paymentInstructions && <View style={styles.note}><Text style={styles.noteHeading}>PAYMENT INSTRUCTIONS</Text><Text style={styles.noteText}>{org.paymentInstructions}</Text></View>}
+            {quote.terms && <View style={styles.note}><Text style={styles.noteHeading}>TERMS AND CONDITIONS</Text><Text style={styles.noteText}>{quote.terms}</Text></View>}
+            {paymentDetails && <View style={styles.note}><Text style={styles.noteHeading}>PAYMENT DETAILS</Text><Text style={styles.noteText}>{paymentDetails}</Text></View>}
           </View>
         )}
 

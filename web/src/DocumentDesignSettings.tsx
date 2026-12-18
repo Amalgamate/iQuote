@@ -9,12 +9,12 @@ type DocumentDesign = {
   logo: { scale: number }
   show: { tax: boolean; unit: boolean; totalInWords: boolean; kraPin: boolean; paymentBox: boolean; qr: boolean; terms: boolean; acceptance: boolean }
   text: { quoteTitle: string; invoiceTitle: string; receiptTitle: string; footer: string; terms: string }
-  payment: { paybill: string; till: string }; email: { attachPdf: boolean }
+  payment: { bankName: string; accountName: string; paybill: string; accountNumber: string; till: string; tillName: string }; email: { attachPdf: boolean }
 }
 type Identity = { kraPin: string; vatNumber: string; address: string }
 type TemplateOption = { key: TemplateKey; allowed: boolean }
 type SettingsResponse = { design: DocumentDesign; saved: DocumentDesign; templateLocked: boolean; templates: TemplateOption[]; identity: Identity }
-type Props = { logoUrl: string | null; name: string; onDirtyChange: (dirty: boolean) => void }
+type Props = { logoUrl: string | null; name: string; onDirtyChange: (dirty: boolean) => void; fallbackTerms?: string | null; onTermsSaved?: (terms: string) => void }
 
 const templateNames: Record<TemplateKey, string> = { modern: 'Modern', classic: 'Classic', minimal: 'Minimal', compact: 'Compact', bold: 'Bold' }
 const unlockPlan: Record<TemplateKey, string> = { modern: 'Starter', classic: 'Starter', minimal: 'Growth', compact: 'Growth', bold: 'Team' }
@@ -39,7 +39,7 @@ function readableContrast(color: string) {
   return 1.05 / (luminance + 0.05) >= 3
 }
 
-export default function DocumentDesignSettings({ logoUrl, name, onDirtyChange }: Props) {
+export default function DocumentDesignSettings({ logoUrl, name, onDirtyChange, fallbackTerms, onTermsSaved }: Props) {
   const [settings, setSettings] = useState<SettingsResponse | null>(null)
   const [draft, setDraft] = useState<DocumentDesign | null>(null)
   const [identity, setIdentity] = useState<Identity>({ kraPin: '', vatNumber: '', address: '' })
@@ -60,7 +60,7 @@ export default function DocumentDesignSettings({ logoUrl, name, onDirtyChange }:
   async function load() {
     try {
       const response = await apiRequest<SettingsResponse>('/api/settings/document-design')
-      setSettings(response); setDraft(response.design); setIdentity(response.identity); setSavedIdentity(response.identity); setAvailable(true)
+      const withTerms = (design: DocumentDesign): DocumentDesign => design.text.terms || !fallbackTerms ? design : { ...design, text: { ...design.text, terms: fallbackTerms.slice(0, 2000) } }; setSettings({ ...response, design: withTerms(response.design), saved: withTerms(response.saved) }); setDraft(withTerms(response.design)); setIdentity(response.identity); setSavedIdentity(response.identity); setAvailable(true)
     } catch (cause) {
       const text = cause instanceof Error ? cause.message : 'Document design settings could not be loaded.'
       if (text.includes('not available on this deployment')) setAvailable(false)
@@ -120,7 +120,7 @@ export default function DocumentDesignSettings({ logoUrl, name, onDirtyChange }:
     setSaving(true); setMessage(''); setError('')
     try {
       const response = await apiRequest<SettingsResponse>('/api/settings/document-design', { method: 'PUT', body: JSON.stringify({ design: draft, identity }) })
-      setSettings(response); setDraft(response.design); setIdentity(response.identity); setSavedIdentity(response.identity); setMessage('Document design saved.')
+      setSettings(response); setDraft(response.design); setIdentity(response.identity); setSavedIdentity(response.identity); setMessage('Document design saved.'); onTermsSaved?.(response.design.text.terms)
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not save document design.') }
     finally { setSaving(false) }
   }
@@ -131,11 +131,11 @@ export default function DocumentDesignSettings({ logoUrl, name, onDirtyChange }:
   }
 
   async function reset() {
-    if (!draft || !window.confirm(`Reset the ${templateNames[draft.template]} template and all document options to its defaults?`)) return
+    if (!draft || !window.confirm(`Reset the ${templateNames[draft.template]} template and all document options to its defaults? Your terms and conditions are kept.`)) return
     setSaving(true); setError(''); setMessage('')
     try {
       const response = await apiRequest<SettingsResponse>('/api/settings/document-design/reset', { method: 'POST', body: JSON.stringify({ template: draft.template }) })
-      setSettings(response); setDraft(response.design); setIdentity(response.identity); setSavedIdentity(response.identity); setMessage('Template defaults restored.')
+      setSettings(response); setDraft(response.design); setIdentity(response.identity); setSavedIdentity(response.identity); setMessage('Template defaults restored.'); onTermsSaved?.(response.design.text.terms)
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not reset the template.') }
     finally { setSaving(false) }
   }
@@ -185,9 +185,14 @@ export default function DocumentDesignSettings({ logoUrl, name, onDirtyChange }:
           <label>Invoice title<input className="input-control" maxLength={40} value={draft.text.invoiceTitle} onChange={(event) => update('text', { ...draft.text, invoiceTitle: event.target.value })} /></label>
           <label>Receipt title<input className="input-control" maxLength={40} value={draft.text.receiptTitle} onChange={(event) => update('text', { ...draft.text, receiptTitle: event.target.value })} /></label>
           <label>Footer message<input className="input-control" maxLength={200} value={draft.text.footer} onChange={(event) => update('text', { ...draft.text, footer: event.target.value })} /></label>
-          <label className="document-full-field">Default terms<textarea className="input-control" rows={3} maxLength={2000} value={draft.text.terms} onChange={(event) => update('text', { ...draft.text, terms: event.target.value })} /></label>
+          <label className="document-full-field">Terms and conditions<textarea className="input-control" rows={6} maxLength={2000} value={draft.text.terms} placeholder="Payment timing, quote validity, delivery conditions" onChange={(event) => update('text', { ...draft.text, terms: event.target.value })} /><small className="document-design-hint">New quotations start with these terms, and you can still edit them on each quotation. Quotations that are already sent are never changed.</small></label>
+          <label>Bank name<input className="input-control" maxLength={60} value={draft.payment.bankName ?? ''} placeholder="e.g. NCBA Bank" onChange={(event) => update('payment', { ...draft.payment, bankName: event.target.value })} /></label>
+          <label>Account name<input className="input-control" maxLength={80} value={draft.payment.accountName ?? ''} placeholder="Company name on the account" onChange={(event) => update('payment', { ...draft.payment, accountName: event.target.value })} /></label>
           <label>Paybill number<input className="input-control" inputMode="numeric" maxLength={7} value={draft.payment.paybill} onChange={(event) => update('payment', { ...draft.payment, paybill: event.target.value.replace(/\D/g, '') })} /></label>
+          <label>Account number<input className="input-control" maxLength={40} value={draft.payment.accountNumber ?? ''} placeholder="Optional" onChange={(event) => update('payment', { ...draft.payment, accountNumber: event.target.value })} /></label>
           <label>Till number<input className="input-control" inputMode="numeric" maxLength={7} value={draft.payment.till} onChange={(event) => update('payment', { ...draft.payment, till: event.target.value.replace(/\D/g, '') })} /></label>
+          <label>Till name<input className="input-control" maxLength={80} value={draft.payment.tillName ?? ''} placeholder="Name the customer sees when paying" onChange={(event) => update('payment', { ...draft.payment, tillName: event.target.value })} /></label>
+          <small className="document-design-hint document-full-field">Every payment field is optional. Fill in only what your customers need; empty fields are left off your documents.</small>
         </div><label className="document-attach-option"><input type="checkbox" checked={draft.email.attachPdf} onChange={(event) => update('email', { attachPdf: event.target.checked })} />Default to attaching the PDF when emailing documents <span>You can override this for each quote or receipt email. Attachments may be omitted if the PDF cannot be generated or is too large.</span></label></section>
       </div>
 

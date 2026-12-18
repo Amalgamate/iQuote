@@ -4,9 +4,9 @@ import type { DocumentDesign } from './document-design.js'
 import { TEMPLATE_PRESETS } from './document-design.js'
 
 export type PdfLine = { description: string; quantity: number; unit: string; unitPrice: number; taxRate: number | null; amount: number }
-export type PdfBusiness = { name: string; email?: string | null; phone?: string | null; country?: string | null; website?: string | null; address?: string | null; kraPin?: string | null; vatNumber?: string | null; logoData?: string | null }
+export type PdfBusiness = { name: string; email?: string | null; phone?: string | null; country?: string | null; website?: string | null; address?: string | null; kraPin?: string | null; vatNumber?: string | null; logoData?: string | null; paymentInstructions?: string | null }
 export type PdfCustomer = { name: string; email?: string | null; phone?: string | null; address?: string | null }
-export type PdfQuote = { kind: 'quote'; documentNumber: string; createdAt: string; validUntil?: string | null; currency: string; subtotal: number; taxTotal: number; total: number; notes?: string | null; terms?: string | null; lines: PdfLine[]; customer: PdfCustomer; business: PdfBusiness; publicUrl?: string | null }
+export type PdfQuote = { kind: 'quote'; documentNumber: string; createdAt: string; validUntil?: string | null; currency: string; subtotal: number; taxTotal: number; total: number; notes?: string | null; terms?: string | null; paymentInstructions?: string | null; lines: PdfLine[]; customer: PdfCustomer; business: PdfBusiness; publicUrl?: string | null }
 export type PdfInvoice = { kind: 'invoice'; documentNumber: string; quoteNumber?: string | null; issueDate: string; dueDate?: string | null; currency: string; subtotal: number; taxTotal: number; total: number; amountPaid: number; balanceDue: number; depositRequired?: number | null; notes?: string | null; lines: PdfLine[]; customer: PdfCustomer; business: PdfBusiness; publicUrl?: string | null }
 export type PdfReceipt = { kind: 'receipt'; documentNumber: string; invoiceNumber: string; paymentDate: string; currency: string; amount: number; balanceDue: number; method: string; reference?: string | null; customer: PdfCustomer; business: PdfBusiness }
 export type PdfData = PdfQuote | PdfInvoice | PdfReceipt
@@ -171,6 +171,21 @@ function Totals({ data, design, styles }: { data: PdfQuote | PdfInvoice; design:
   </View>
 }
 
+function paymentLines(payment: DocumentDesign['payment']) {
+  return [
+    payment.bankName && `Bank: ${payment.bankName}`,
+    payment.accountName && `Account name: ${payment.accountName}`,
+    payment.paybill && `M-Pesa Paybill: ${payment.paybill}`,
+    payment.accountNumber && `Account number: ${payment.accountNumber}`,
+    payment.till && `M-Pesa Till: ${payment.till}`,
+    payment.tillName && `Till name: ${payment.tillName}`,
+  ].filter((line): line is string => Boolean(line))
+}
+
+function PaymentLines({ payment, styles }: { payment: DocumentDesign['payment']; styles: Record<string, Style> }) {
+  return <>{paymentLines(payment).map((line) => <Text key={line} style={styles.body}>{line}</Text>)}</>
+}
+
 function Footer({ styles, design }: { styles: Record<string, Style>; design: DocumentDesign }) {
   return <View style={styles.footer} fixed><Text style={styles.footerText}>{design.text.footer || 'Thank you for your business.'}</Text><Text style={styles.footerText} render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}`} /></View>
 }
@@ -184,11 +199,12 @@ function QuoteDocument({ data, design, qr }: { data: PdfQuote; design: DocumentD
       <Recipient data={data} styles={styles} label="Prepared for" />
       <LineTable data={data} design={design} styles={styles} />
       <Totals data={data} design={design} styles={styles} />
-      {(data.notes || data.terms || (design.show.terms && design.text.terms)) && <View style={styles.contentBlock} wrap>
+      {(data.notes || data.terms || data.paymentInstructions || (design.show.terms && design.text.terms)) && <View style={styles.contentBlock} wrap>
         {data.notes && <View style={{ marginBottom: 10 }}><Text style={styles.eyebrow}>Notes</Text><Text style={styles.body}>{data.notes}</Text></View>}
         {design.show.terms && (data.terms || design.text.terms) && <View><Text style={styles.eyebrow}>Terms</Text><Text style={styles.body}>{data.terms || design.text.terms}</Text></View>}
+        {data.paymentInstructions && <View style={{ marginTop: 10 }}><Text style={styles.eyebrow}>Payment details</Text><Text style={styles.body}>{data.paymentInstructions}</Text></View>}
       </View>}
-      {design.show.paymentBox && (design.payment.paybill || design.payment.till || qr) && <View style={styles.paymentBox} wrap={false}><View><Text style={styles.eyebrow}>Payment details</Text>{design.payment.paybill && <Text style={styles.body}>M-Pesa Paybill: {design.payment.paybill}</Text>}{design.payment.till && <Text style={styles.body}>M-Pesa Till: {design.payment.till}</Text>}</View>{design.show.qr && qr && <Image src={qr} style={styles.qr} />}</View>}
+      {design.show.paymentBox && (paymentLines(design.payment).length > 0 || qr) && <View style={styles.paymentBox} wrap={false}><View><Text style={styles.eyebrow}>Payment details</Text><PaymentLines payment={design.payment} styles={styles} /></View>{design.show.qr && qr && <Image src={qr} style={styles.qr} />}</View>}
       {design.show.acceptance && <View style={styles.acceptance} wrap={false} minPresenceAhead={90}><Text style={styles.eyebrow}>Acceptance</Text><Text style={styles.body}>To accept this quotation, sign below or approve it online.</Text><View style={styles.signatureRow}>{['Name', 'Signature', 'Date'].map((label) => <View key={label} style={styles.signatureField}><View style={styles.signatureLine} /><Text style={styles.mutedText}>{label}</Text></View>)}</View></View>}
       <Footer styles={styles} design={design} />
     </Page>
@@ -206,7 +222,7 @@ function InvoiceDocument({ data, design, qr }: { data: PdfInvoice; design: Docum
       <Totals data={data} design={design} styles={styles} />
       {data.depositRequired !== null && data.depositRequired !== undefined && <View style={[styles.totalRow, { alignSelf: 'flex-end', width: 240, marginTop: 7 }]}><Text>Deposit required</Text><Text style={styles.totalValue}>{formatMoney(data.depositRequired, data.currency)}</Text></View>}
       {data.notes && <View style={styles.contentBlock} wrap><Text style={styles.eyebrow}>Notes and terms</Text><Text style={styles.body}>{data.notes}</Text></View>}
-      {design.show.paymentBox && (design.payment.paybill || design.payment.till || qr) && <View style={styles.paymentBox} wrap={false}><View><Text style={styles.eyebrow}>How to pay</Text>{design.payment.paybill && <Text style={styles.body}>M-Pesa Paybill: {design.payment.paybill}</Text>}{design.payment.till && <Text style={styles.body}>M-Pesa Till: {design.payment.till}</Text>}{data.balanceDue > 0 && <Text style={styles.body}>Please pay {formatMoney(data.balanceDue, data.currency)} by {dateLabel(data.dueDate)}.</Text>}</View>{design.show.qr && qr && <Image src={qr} style={styles.qr} />}</View>}
+      {design.show.paymentBox && (paymentLines(design.payment).length > 0 || qr) && <View style={styles.paymentBox} wrap={false}><View><Text style={styles.eyebrow}>How to pay</Text><PaymentLines payment={design.payment} styles={styles} />{data.balanceDue > 0 && <Text style={styles.body}>Please pay {formatMoney(data.balanceDue, data.currency)} by {dateLabel(data.dueDate)}.</Text>}</View>{design.show.qr && qr && <Image src={qr} style={styles.qr} />}</View>}
       <Footer styles={styles} design={design} />
     </Page>
   </Document>

@@ -14,7 +14,7 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { basename, join, extname, resolve, sep } from 'node:path'
 import sizeOf from 'image-size'
-import { getIndustryPack, setIndustryPackResolver } from './industry-packs.js'
+import { catalogueCategoryOptions, checkCatalogueCategory, genericIndustryPack, getIndustryPack, setIndustryPackResolver } from './industry-packs.js'
 import { matchIndustryPack, suggestIndustryPacks } from './industry-match.js'
 import { initiateNcbaStkPush, ncbaPlanPrice, ncbaStkConfigured, normalizeKenyanPhone, queryNcbaStkPush, setPlatformNcbaConfig } from './ncba-client.js'
 import { initiateMerchantStkPush, NcbaMerchantRequestError, normalizeCustomerPhone, normalizeMerchantCode, queryMerchantStkPush, verifyNotificationHash } from './customer-mpesa.js'
@@ -919,6 +919,32 @@ async function ensureIndustryDefaults(organisationId: string) {
     data: pack.templates.map((template) => ({ organisationId, ...template, isStarter: true })),
     skipDuplicates: true,
   })
+}
+
+/**
+ * The catalogue (services and products) a business may file items under. Driven by the
+ * industry pack for the business type, so a bookshop only ever offers bookshop categories
+ * and a cleaner only cleaning categories. Categories the business already uses are kept
+ * on the list so older items stay editable after a business-type change.
+ */
+async function catalogueCategoryContext(organisationId: string) {
+  const organisation = await prisma.organisation.findUnique({ where: { id: organisationId }, select: { businessType: true } })
+  const businessType = (organisation?.businessType ?? '').trim()
+  const pack = await getIndustryPack(organisation?.businessType)
+  const existing = await existingCatalogueCategories(organisationId)
+  return {
+    pack,
+    // True when the business never chose a business type (the generic pack is only a stand-in).
+    businessTypeMissing: !businessType,
+    // The one list every endpoint returns: own-pack categories plus the ones already in use.
+    categories: catalogueCategoryOptions(pack, existing),
+    existing,
+  }
+}
+
+async function existingCatalogueCategories(organisationId: string): Promise<string[]> {
+  const rows = await prisma.serviceItem.findMany({ where: { organisationId, active: true }, distinct: ['category'], select: { category: true } })
+  return rows.map((row) => row.category)
 }
 
 function roundMoney(value: number) {
@@ -2243,13 +2269,13 @@ async function currentDocumentDesign(organisationId: string) {
   return resolveEffectiveDesign(organisation?.documentDesign, subscription?.plan, subscription?.status)
 }
 
-function pdfBusiness(organisation: { name?: string | null; email?: string | null; phone?: string | null; country?: string | null; website?: string | null; logoUrl?: string | null; address?: string | null; kraPin?: string | null; vatNumber?: string | null }): PdfBusiness {
-  return { name: organisation.name || 'Business', email: organisation.email, phone: organisation.phone, country: organisation.country, website: organisation.website, logoData: null, address: organisation.address, kraPin: organisation.kraPin, vatNumber: organisation.vatNumber }
+function pdfBusiness(organisation: { name?: string | null; email?: string | null; phone?: string | null; country?: string | null; website?: string | null; logoUrl?: string | null; address?: string | null; kraPin?: string | null; vatNumber?: string | null; paymentInstructions?: string | null }): PdfBusiness {
+  return { name: organisation.name || 'Business', email: organisation.email, phone: organisation.phone, country: organisation.country, website: organisation.website, logoData: null, address: organisation.address, kraPin: organisation.kraPin, vatNumber: organisation.vatNumber, paymentInstructions: organisation.paymentInstructions ?? null }
 }
 
 async function currentDocumentSnapshot(organisationId: string) {
   const [organisation, subscription] = await Promise.all([
-    prisma.organisation.findUnique({ where: { id: organisationId }, select: { documentDesign: true, name: true, email: true, phone: true, country: true, website: true, logoUrl: true, address: true, kraPin: true, vatNumber: true } }),
+    prisma.organisation.findUnique({ where: { id: organisationId }, select: { documentDesign: true, name: true, email: true, phone: true, country: true, website: true, logoUrl: true, address: true, kraPin: true, vatNumber: true, paymentInstructions: true } }),
     prisma.subscription.findUnique({ where: { organisationId }, select: { plan: true, status: true } }),
   ])
   if (!organisation) throw new Error('Business workspace not found.')
@@ -2261,6 +2287,16 @@ async function normalizedDocumentSnapshot(organisationId: string, sourceSnapshot
   const current = await currentDocumentSnapshot(organisationId)
   const resolved = resolvePdfSnapshot(sourceSnapshot ?? current, current.business, current.business.logoUrl)
   return freezePdfSnapshot(resolved.design, resolved.business, resolved.logoUrl)
+}
+
+/**
+ * A quote's own payment details and terms. Both are copied from the business settings when
+ * a quote is drafted, then stay editable on the quote (the settings can change later without
+ * rewriting a quote that was already prepared). Undefined means "leave as stored" so callers
+ * that never send these fields keep the current values.
+ */
+function quoteTemplateDetails(raw: unknown): string | null | undefined {
+  return raw === undefined ? undefined : String(raw ?? '').trim().slice(0, 10000) || null
 }
 
 function emailDeliveryHistory(snapshot: unknown): Array<Record<string, unknown>> {
@@ -2370,7 +2406,7 @@ app.post('/api/settings/document-design/preview', requireTeamRole('OWNER', 'ADMI
   if (!templateAllowed(entitlements, parsed.design.template)) return res.status(403).json({ message: templateUpgradeMessage(parsed.design.template), code: PLAN_FEATURE_CODE, template: parsed.design.template })
   const kind = String(req.body?.kind ?? 'quote').toLowerCase()
   if (!['quote', 'invoice', 'receipt'].includes(kind)) return res.status(400).json({ message: 'Choose a quote, invoice, or receipt preview.' })
-  const organisation = await prisma.organisation.findUnique({ where: { id: organisationId }, select: { name: true, email: true, phone: true, country: true, website: true, logoUrl: true, address: true, kraPin: true, vatNumber: true, currency: true } })
+  const organisation = await prisma.organisation.findUnique({ where: { id: organisationId }, select: { name: true, email: true, phone: true, country: true, website: true, logoUrl: true, address: true, kraPin: true, vatNumber: true, currency: true, paymentInstructions: true } })
   if (!organisation) return res.status(404).json({ message: 'Business workspace not found.' })
   const identityResult = req.body?.identity === undefined ? null : validateDocumentIdentity(req.body.identity)
   if (identityResult && !identityResult.ok) return res.status(400).json({ message: identityResult.errors[0], errors: identityResult.errors })
@@ -2382,7 +2418,7 @@ app.post('/api/settings/document-design/preview', requireTeamRole('OWNER', 'ADMI
     ? { kind: 'invoice', documentNumber: 'INV-PREVIEW-001', quoteNumber: 'QT-PREVIEW-001', issueDate: now.toISOString(), dueDate: null, currency: organisation.currency, subtotal: 12500, taxTotal: 2000, total: 14500, amountPaid: 3000, balanceDue: 11500, depositRequired: 3000, notes: parsed.design.text.terms, lines: [{ description: 'Professional service', quantity: 1, unit: 'job', unitPrice: 12500, taxRate: 16, amount: 12500 }], customer: recipient, business }
     : kind === 'receipt'
       ? { kind: 'receipt', documentNumber: 'RCP-PREVIEW-001', invoiceNumber: 'INV-PREVIEW-001', paymentDate: now.toISOString(), currency: organisation.currency, amount: 3000, balanceDue: 11500, method: 'MOBILE_MONEY', reference: 'PREVIEW123', customer: recipient, business }
-      : { kind: 'quote', documentNumber: 'QT-PREVIEW-001', createdAt: now.toISOString(), validUntil: null, currency: organisation.currency, subtotal: 12500, taxTotal: 2000, total: 14500, notes: null, terms: parsed.design.text.terms, lines: [{ description: 'Professional service', quantity: 1, unit: 'job', unitPrice: 12500, taxRate: 16, amount: 12500 }], customer: recipient, business, publicUrl: `${(process.env.PLATFORM_URL ?? 'http://localhost:5174').replace(/\/$/, '')}/quote/preview` }
+      : { kind: 'quote', documentNumber: 'QT-PREVIEW-001', createdAt: now.toISOString(), validUntil: null, currency: organisation.currency, subtotal: 12500, taxTotal: 2000, total: 14500, notes: null, terms: parsed.design.text.terms, paymentInstructions: organisation.paymentInstructions || null, lines: [{ description: 'Professional service', quantity: 1, unit: 'job', unitPrice: 12500, taxRate: 16, amount: 12500 }], customer: recipient, business, publicUrl: `${(process.env.PLATFORM_URL ?? 'http://localhost:5174').replace(/\/$/, '')}/quote/preview` }
   try {
     const logo = await loadPdfLogo(organisation.logoUrl, uploadsDir)
     const result = await pdfRenderClient().render(withLogo(data, logo), parsed.design)
@@ -2428,7 +2464,7 @@ app.put('/api/settings/document-design', requireTeamRole('OWNER', 'ADMIN'), asyn
   const design = designToSave as unknown as PrismaTypes.InputJsonValue
   const updated = await prisma.organisation.update({
     where: { id: organisationId },
-    data: { documentDesign: design, ...(identity?.ok ? identity.values : {}) },
+    data: { documentDesign: design, terms: designToSave.text.terms || null, ...(identity?.ok ? identity.values : {}) },
     select: { documentDesign: true, kraPin: true, vatNumber: true, address: true },
   })
   return res.json({
@@ -2460,7 +2496,7 @@ app.post('/api/settings/document-design/reset', requireTeamRole('OWNER', 'ADMIN'
 
   const updated = await prisma.organisation.update({
     where: { id: organisationId },
-    data: { documentDesign: defaultDesignFor(result.design.template) as unknown as PrismaTypes.InputJsonValue },
+    data: { documentDesign: { ...defaultDesignFor(result.design.template), text: { ...defaultDesignFor(result.design.template).text, terms: (await prisma.organisation.findUnique({ where: { id: organisationId }, select: { terms: true } }))?.terms?.slice(0, 2000) ?? '' } } as unknown as PrismaTypes.InputJsonValue },
     select: { documentDesign: true, kraPin: true, vatNumber: true, address: true },
   })
   return res.json({
@@ -4882,7 +4918,14 @@ app.get('/api/service-items', requireAuth, async (req, res) => {
   if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
   await ensureIndustryDefaults(organisationId)
   const items = await prisma.serviceItem.findMany({ where: { organisationId, active: true }, orderBy: [{ category: 'asc' }, { name: 'asc' }] })
-  res.json({ items: items.map((item) => ({ ...item, defaultPrice: Number(item.defaultPrice), defaultTaxRate: item.defaultTaxRate === null ? null : Number(item.defaultTaxRate), costPrice: item.costPrice === null ? null : Number(item.costPrice) })) })
+  // Allowed categories travel with the list so the editor can offer them as a choice.
+  // The context already includes categories the business uses but its pack does not
+  // (legacy items), and never includes a category that belongs to another pack.
+  const { categories } = await catalogueCategoryContext(organisationId)
+  res.json({
+    items: items.map((item) => ({ ...item, defaultPrice: Number(item.defaultPrice), defaultTaxRate: item.defaultTaxRate === null ? null : Number(item.defaultTaxRate), costPrice: item.costPrice === null ? null : Number(item.costPrice) })),
+    categories,
+  })
 })
 
 app.post('/api/service-items', requireAuth, async (req, res) => {
@@ -4891,7 +4934,7 @@ app.post('/api/service-items', requireAuth, async (req, res) => {
   const organisationId = await getOrganisationId(user.id)
   if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
   const name = String(req.body?.name ?? '').trim()
-  const category = String(req.body?.category ?? '').trim() || 'General'
+  const rawCategory = String(req.body?.category ?? '').trim()
   const kind = String(req.body?.kind ?? 'SERVICE').toUpperCase()
   const description = String(req.body?.description ?? '').trim() || null
   const unit = String(req.body?.unit ?? 'job').trim() || 'job'
@@ -4913,6 +4956,11 @@ app.post('/api/service-items', requireAuth, async (req, res) => {
   const stockQty = req.body?.stockQty !== undefined && req.body.stockQty !== null && req.body.stockQty !== '' ? Number(req.body.stockQty) : null
   const reorderLevel = req.body?.reorderLevel !== undefined && req.body.reorderLevel !== null && req.body.reorderLevel !== '' ? Number(req.body.reorderLevel) : null
   if (!name || !['SERVICE', 'PRODUCT'].includes(kind)) return res.status(400).json({ message: 'Enter a valid name and service or product type.' })
+  // A new item may only go into a category that belongs to this business's industry.
+  const categoryContext = await catalogueCategoryContext(organisationId)
+  const categoryCheck = checkCatalogueCategory(categoryContext.pack, rawCategory, { kind, businessTypeMissing: categoryContext.businessTypeMissing })
+  if (!categoryCheck.ok) return res.status(400).json({ message: categoryCheck.message })
+  const category = categoryCheck.category
   if (!Number.isFinite(defaultPrice) || defaultPrice < 0) return res.status(400).json({ message: 'Enter a valid non-negative price.' })
   if (defaultTaxRate !== null && (!Number.isFinite(defaultTaxRate) || defaultTaxRate < 0 || defaultTaxRate > 100)) return res.status(400).json({ message: 'Tax rate must be between 0 and 100.' })
   if (costPrice !== null && (!Number.isFinite(costPrice) || costPrice < 0)) return res.status(400).json({ message: 'Cost price must be a valid non-negative number.' })
@@ -4957,13 +5005,17 @@ app.put('/api/service-items/:id', requireAuth, async (req, res) => {
   const stockQty = req.body?.stockQty !== undefined && req.body.stockQty !== null && req.body.stockQty !== '' ? Number(req.body.stockQty) : null
   const reorderLevel = req.body?.reorderLevel !== undefined && req.body.reorderLevel !== null && req.body.reorderLevel !== '' ? Number(req.body.reorderLevel) : null
   if (!name || !category || !['SERVICE', 'PRODUCT'].includes(kind)) return res.status(400).json({ message: 'Enter a name, category, and valid service or product type.' })
+  // The category must belong to this business's industry, or be one the business already uses.
+  const categoryContext = await catalogueCategoryContext(organisationId)
+  const categoryCheck = checkCatalogueCategory(categoryContext.pack, category, { kind, existingCategories: categoryContext.existing, businessTypeMissing: categoryContext.businessTypeMissing })
+  if (!categoryCheck.ok) return res.status(400).json({ message: categoryCheck.message })
   if (!Number.isFinite(defaultPrice) || defaultPrice < 0) return res.status(400).json({ message: 'Enter a valid non-negative price.' })
   if (defaultTaxRate !== null && (!Number.isFinite(defaultTaxRate) || defaultTaxRate < 0 || defaultTaxRate > 100)) return res.status(400).json({ message: 'Tax rate must be between 0 and 100.' })
   if (costPrice !== null && (!Number.isFinite(costPrice) || costPrice < 0)) return res.status(400).json({ message: 'Cost price must be a valid non-negative number.' })
   if (stockQty !== null && (!Number.isFinite(stockQty) || stockQty < 0 || !Number.isInteger(stockQty))) return res.status(400).json({ message: 'Stock quantity must be a valid non-negative integer.' })
   if (reorderLevel !== null && (!Number.isFinite(reorderLevel) || reorderLevel < 0 || !Number.isInteger(reorderLevel))) return res.status(400).json({ message: 'Reorder level must be a valid non-negative integer.' })
   try {
-    const item = await prisma.serviceItem.update({ where: { id: itemId }, data: { name, category, kind, description, unit, defaultPrice, defaultTaxRate, sku, isbn, publisher, subcategory, supplierName, supplierSku, costPrice, imageUrl, gradeLevel, variant, barcode, trackStock, stockQty, reorderLevel, isStarter: existing.isStarter } })
+    const item = await prisma.serviceItem.update({ where: { id: itemId }, data: { name, category: categoryCheck.category, kind, description, unit, defaultPrice, defaultTaxRate, sku, isbn, publisher, subcategory, supplierName, supplierSku, costPrice, imageUrl, gradeLevel, variant, barcode, trackStock, stockQty, reorderLevel, isStarter: existing.isStarter } })
     res.json({ item: { ...item, defaultPrice: Number(item.defaultPrice), defaultTaxRate: item.defaultTaxRate === null ? null : Number(item.defaultTaxRate), costPrice: item.costPrice === null ? null : Number(item.costPrice) } })
   } catch {
     res.status(409).json({ message: 'A service or product with that name already exists in this category.' })
@@ -5075,7 +5127,10 @@ const transferNumber = (row: TransferRecord, key: string) => {
 }
 const transferEmail = (row: TransferRecord) => transferOptional(row, 'email')?.toLowerCase() ?? null
 const transferKey = (value: string | null | undefined) => (value ?? '').trim().toLocaleLowerCase()
-function transferRows(kind: TransferKind, records: TransferRecord[], existing: Array<Record<string, any>>): TransferRow[] {
+// The allowed categories travel with the catalogue rows so the importer validates rows the
+// same way the item form does. `businessTypeMissing` asks the business for its type first.
+type CatalogueCategoryRules = { pack: ReturnType<typeof genericIndustryPack>; existing: string[]; businessTypeMissing: boolean }
+function transferRows(kind: TransferKind, records: TransferRecord[], existing: Array<Record<string, any>>, catalogueRules: CatalogueCategoryRules | null): TransferRow[] {
   const seen = new Set<string>()
   return records.map((row, index) => {
     const errors: string[] = []
@@ -5097,11 +5152,20 @@ function transferRows(kind: TransferKind, records: TransferRecord[], existing: A
       key = `name:${transferKey(name)}`; match = existing.find((item) => transferKey(item.name) === transferKey(name))
     } else {
       const itemKind = (transferText(row, 'kind') || 'PRODUCT').toUpperCase()
-      const category = transferText(row, 'category')
+      // May be replaced below by the pack's own spelling of the category.
+      let category = transferText(row, 'category')
       const price = transferNumber(row, 'default_price'), tax = transferNumber(row, 'tax_rate'), cost = transferNumber(row, 'cost_price'), reorder = transferNumber(row, 'reorder_level')
       if (!category) errors.push('Category is required.')
       if (category.length > 100) errors.push('Category must be 100 characters or fewer.')
       if (!['PRODUCT', 'SERVICE'].includes(itemKind)) errors.push('Kind must be PRODUCT or SERVICE.')
+      // The category has to belong to this business's industry (or be one it already uses).
+      // When it does, the pack's own spelling is saved, so "textbooks" lands on "Textbooks"
+      // and a re-imported file matches the rows it originally came from.
+      if (category && category.length <= 100 && kind === 'catalogue') {
+        const categoryCheck = checkCatalogueCategory(catalogueRules?.pack, category, { kind: itemKind, existingCategories: catalogueRules?.existing ?? [], businessTypeMissing: catalogueRules?.businessTypeMissing })
+        if (categoryCheck.ok) category = categoryCheck.category
+        else errors.push(categoryCheck.message)
+      }
       if (price === null || Number.isNaN(price) || price < 0) errors.push('Default price must be a non-negative number.')
       if (tax !== null && (Number.isNaN(tax) || tax < 0 || tax > 100)) errors.push('Tax rate must be between 0 and 100.')
       if (cost !== null && (Number.isNaN(cost) || cost < 0)) errors.push('Cost price must be a non-negative number.')
@@ -5152,14 +5216,20 @@ async function prepareTransfer(req: Request, res: Response, kind: TransferKind) 
   if (missing.length) { res.status(400).json({ message: `CSV is missing required columns: ${missing.join(', ')}.` }); return null }
   const catalogueMatchWhere: PrismaTypes.ServiceItemWhereInput[] = records.map((row) => {
     const sku = transferOptional(row, 'sku')
-    return sku ? { sku } : { name: transferText(row, 'name'), category: transferText(row, 'category') }
+    return sku ? { sku } : { name: { equals: transferText(row, 'name'), mode: 'insensitive' as const }, category: { equals: transferText(row, 'category'), mode: 'insensitive' as const } }
   })
   const existing = kind === 'customers'
     ? await prisma.customer.findMany({ where: { organisationId, OR: records.flatMap((row) => [transferEmail(row) ? { email: { equals: transferEmail(row), mode: 'insensitive' as const } } : null, transferOptional(row, 'phone') ? { phone: transferOptional(row, 'phone')! } : null].filter((item): item is NonNullable<typeof item> => item !== null)) } })
     : kind === 'suppliers'
       ? await prisma.supplier.findMany({ where: { organisationId, OR: records.map((row) => ({ name: { equals: transferText(row, 'name'), mode: 'insensitive' as const } })) } })
       : await prisma.serviceItem.findMany({ where: { organisationId, OR: catalogueMatchWhere } })
-  return { user, organisationId, rows: transferRows(kind, records, existing) }
+  let catalogueRules: CatalogueCategoryRules | null = null
+  if (kind === 'catalogue') {
+    const context = await catalogueCategoryContext(organisationId)
+    // Rows already filed under a category this business uses stay importable, so an exported file can be re-imported unchanged.
+    catalogueRules = { pack: context.pack, existing: context.existing, businessTypeMissing: context.businessTypeMissing }
+  }
+  return { user, organisationId, rows: transferRows(kind, records, existing, catalogueRules) }
 }
 app.get('/api/data-transfer/history', requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
   const user = getRequestUser(req)
@@ -6045,7 +6115,10 @@ app.post('/api/quotes', requireAuth, async (req, res) => {
           priceListId: priceList?.id ?? null,
           validUntil,
           notes: String(req.body?.notes ?? '').trim() || null,
+          // A new quote starts with the business's payment details and terms from Settings; the
+          // client sends them already prefilled and editable, so only fall back to the settings.
           terms: String(req.body?.terms ?? organisation.terms ?? '').trim() || null,
+          paymentInstructions: String(req.body?.paymentInstructions ?? organisation.paymentInstructions ?? '').trim() || null,
           subtotal: amounts.subtotal,
           taxTotal: amounts.taxTotal,
           total: amounts.total,
@@ -6126,6 +6199,7 @@ app.post('/api/quotes/:id/revisions', requireTeamRole('OWNER', 'ADMIN'), async (
         validUntil: revisionBase.validUntil,
         notes: revisionBase.notes,
         terms: revisionBase.terms,
+        paymentInstructions: revisionBase.paymentInstructions,
         subtotal: revisionBase.subtotal,
         taxTotal: revisionBase.taxTotal,
         total: revisionBase.total,
@@ -6166,7 +6240,7 @@ app.get('/api/quotes/:id/pdf', requireAuth, async (req, res) => {
     where: { id: String(req.params.id ?? ''), organisationId },
     include: {
       customer: true,
-      organisation: { select: { name: true, email: true, phone: true, country: true, website: true, logoUrl: true, address: true, kraPin: true, vatNumber: true } },
+      organisation: { select: { name: true, email: true, phone: true, country: true, website: true, logoUrl: true, address: true, kraPin: true, vatNumber: true, paymentInstructions: true } },
       lines: { orderBy: { position: 'asc' } },
     },
   })
@@ -6176,8 +6250,7 @@ app.get('/api/quotes/:id/pdf', requireAuth, async (req, res) => {
   const business = snapshot.business
   const data: PdfData = {
     kind: 'quote', documentNumber: quote.documentNumber, createdAt: quote.createdAt.toISOString(), validUntil: quote.validUntil?.toISOString() ?? null,
-    currency: quote.currency, subtotal: Number(quote.subtotal), taxTotal: Number(quote.taxTotal), total: Number(quote.total), notes: quote.notes,
-    terms: quote.terms, lines: quotePdfLineAmounts(quote.lines.map((line) => ({ description: line.description, quantity: Number(line.quantity), unit: line.unit, unitPrice: Number(line.unitPrice), taxRate: line.taxRate === null ? null : Number(line.taxRate) })), Number(quote.subtotal)),
+    currency: quote.currency, subtotal: Number(quote.subtotal), taxTotal: Number(quote.taxTotal), total: Number(quote.total), notes: quote.notes, paymentInstructions: quote.paymentInstructions, terms: quote.terms, lines: quotePdfLineAmounts(quote.lines.map((line) => ({ description: line.description, quantity: Number(line.quantity), unit: line.unit, unitPrice: Number(line.unitPrice), taxRate: line.taxRate === null ? null : Number(line.taxRate) })), Number(quote.subtotal)),
     customer: { name: quote.customer.name, email: quote.customer.email, phone: quote.customer.phone }, business,
     publicUrl: quote.publicToken ? `${(process.env.PLATFORM_URL ?? 'http://localhost:5174').replace(/\/$/, '')}/quote/${encodeURIComponent(quote.publicToken)}` : null,
   }
@@ -6962,6 +7035,7 @@ app.put('/api/quotes/:id', requireAuth, async (req, res) => {
           validUntil,
           notes: String(req.body?.notes ?? '').trim() || null,
           terms: String(req.body?.terms ?? '').trim() || null,
+          paymentInstructions: quoteTemplateDetails(req.body?.paymentInstructions),
           subtotal: amounts.subtotal,
           taxTotal: amounts.taxTotal,
           total: amounts.total,
@@ -7175,8 +7249,7 @@ app.post('/api/quotes/:id/send', requireAuth, async (req, res) => {
 
   const attachment = await preparePdfEmailAttachment(attachPdfRequested, documentFlags().emailPdfAttach, {
     kind: 'quote', documentNumber: quote.documentNumber, createdAt: quote.createdAt.toISOString(), validUntil: quote.validUntil?.toISOString() ?? null,
-    currency: quote.currency, subtotal: Number(quote.subtotal), taxTotal: Number(quote.taxTotal), total: Number(quote.total), notes: quote.notes,
-    terms: quote.terms, lines: quotePdfLineAmounts(quote.lines.map((line) => ({ description: line.description, quantity: Number(line.quantity), unit: line.unit, unitPrice: Number(line.unitPrice), taxRate: line.taxRate === null ? null : Number(line.taxRate) })), Number(quote.subtotal)),
+    currency: quote.currency, subtotal: Number(quote.subtotal), taxTotal: Number(quote.taxTotal), total: Number(quote.total), notes: quote.notes, paymentInstructions: quote.paymentInstructions, terms: quote.terms, lines: quotePdfLineAmounts(quote.lines.map((line) => ({ description: line.description, quantity: Number(line.quantity), unit: line.unit, unitPrice: Number(line.unitPrice), taxRate: line.taxRate === null ? null : Number(line.taxRate) })), Number(quote.subtotal)),
     customer: { name: quote.customer.name, email: quote.customer.email, phone: quote.customer.phone }, business: frozenPdf.business,
     publicUrl: quoteUrl,
   }, frozenPdf.design, frozenPdf.logoUrl, uploadsDir, pdfRenderClient())
@@ -7321,8 +7394,7 @@ app.post('/api/quotes/:id/resend', requireAuth, async (req, res) => {
 
   const attachment = await preparePdfEmailAttachment(attachPdfRequested, documentFlags().emailPdfAttach, {
     kind: 'quote', documentNumber: quote.documentNumber, createdAt: quote.createdAt.toISOString(), validUntil: quote.validUntil?.toISOString() ?? null,
-    currency: quote.currency, subtotal: Number(quote.subtotal), taxTotal: Number(quote.taxTotal), total: Number(quote.total), notes: quote.notes,
-    terms: quote.terms, lines: quotePdfLineAmounts(quote.lines.map((line) => ({ description: line.description, quantity: Number(line.quantity), unit: line.unit, unitPrice: Number(line.unitPrice), taxRate: line.taxRate === null ? null : Number(line.taxRate) })), Number(quote.subtotal)),
+    currency: quote.currency, subtotal: Number(quote.subtotal), taxTotal: Number(quote.taxTotal), total: Number(quote.total), notes: quote.notes, paymentInstructions: quote.paymentInstructions, terms: quote.terms, lines: quotePdfLineAmounts(quote.lines.map((line) => ({ description: line.description, quantity: Number(line.quantity), unit: line.unit, unitPrice: Number(line.unitPrice), taxRate: line.taxRate === null ? null : Number(line.taxRate) })), Number(quote.subtotal)),
     customer: { name: quote.customer.name, email: quote.customer.email, phone: quote.customer.phone }, business: frozenPdf.business,
     publicUrl: quoteUrl,
   }, frozenPdf.design, frozenPdf.logoUrl, uploadsDir, pdfRenderClient())
@@ -7558,6 +7630,7 @@ app.get('/api/public/quotes/:token', publicRateLimit, async (req, res) => {
       validUntil: quote.validUntil,
       notes: quote.notes,
       terms: quote.terms,
+      paymentInstructions: quote.paymentInstructions,
       subtotal: Number(quote.subtotal),
       taxTotal: Number(quote.taxTotal),
       total: Number(quote.total),
@@ -7592,7 +7665,7 @@ app.get('/api/public/quotes/:token/pdf', publicRateLimit, async (req, res) => {
     where: { id: root.publishedVersionId ?? rootId, organisationId: tokenQuote.organisationId, status: { not: 'DRAFT' } },
     include: {
       customer: { select: { name: true, email: true, phone: true } },
-      organisation: { select: { name: true, email: true, phone: true, country: true, website: true, logoUrl: true, address: true, kraPin: true, vatNumber: true } },
+      organisation: { select: { name: true, email: true, phone: true, country: true, website: true, logoUrl: true, address: true, kraPin: true, vatNumber: true, paymentInstructions: true } },
       lines: { orderBy: { position: 'asc' } },
     },
   })
@@ -7601,7 +7674,7 @@ app.get('/api/public/quotes/:token/pdf', publicRateLimit, async (req, res) => {
   const design = quote.designSnapshot ? snapshot.design : await currentDocumentDesign(quote.organisationId)
   const data: PdfData = {
     kind: 'quote', documentNumber: quote.documentNumber, createdAt: quote.createdAt.toISOString(), validUntil: quote.validUntil?.toISOString() ?? null,
-    currency: quote.currency, subtotal: Number(quote.subtotal), taxTotal: Number(quote.taxTotal), total: Number(quote.total), notes: quote.notes, terms: quote.terms,
+    currency: quote.currency, subtotal: Number(quote.subtotal), taxTotal: Number(quote.taxTotal), total: Number(quote.total), notes: quote.notes, terms: quote.terms, paymentInstructions: quote.paymentInstructions,
     lines: quotePdfLineAmounts(quote.lines.map((line) => ({ description: line.description, quantity: Number(line.quantity), unit: line.unit, unitPrice: Number(line.unitPrice), taxRate: line.taxRate === null ? null : Number(line.taxRate) })), Number(quote.subtotal)),
     customer: quote.customer, business: snapshot.business,
     publicUrl: `${(process.env.PLATFORM_URL ?? 'http://localhost:5174').replace(/\/$/, '')}/quote/${encodeURIComponent(publicToken)}`,
@@ -7844,7 +7917,10 @@ app.get('/api/business/me', requireAuth, async (req, res) => {
     ? documentDesignPayload(organisation.documentDesign, entitlementsFor(organisation.subscription?.plan, organisation.subscription?.status))
     : null
 
-  res.json({ organisation, documentDesign, institutionType, modules: modulesForInstitutionType(institutionType ?? canonicalInstitutionType(organisation?.businessType)) })
+  // The same list GET /api/service-items returns: own-pack categories plus ones already in use.
+  // `businessTypeMissing` asks the business for its type first.
+  const catalogueCategories = organisation ? catalogueCategoryOptions(await getIndustryPack(organisation.businessType), await existingCatalogueCategories(organisation.id)) : []
+  res.json({ organisation, documentDesign, institutionType, modules: modulesForInstitutionType(institutionType ?? canonicalInstitutionType(organisation?.businessType)), catalogueCategories })
 })
 
 app.post('/api/business/setup', requireAuth, async (req, res) => {
@@ -7861,7 +7937,8 @@ app.post('/api/business/setup', requireAuth, async (req, res) => {
   const currency = String(req.body?.currency ?? 'KES').trim().toUpperCase().slice(0, 3) || 'KES'
   const quotePrefix = String(req.body?.quotePrefix ?? 'QT').trim().toUpperCase().slice(0, 8).replace(/[^A-Z0-9]/g, '') || 'QT'
   const paymentInstructions = String(req.body?.paymentInstructions ?? '').trim().slice(0, 5000) || null
-  const terms = String(req.body?.terms ?? '').trim().slice(0, 10000) || null
+  // Default terms are edited in Settings > Documents. Only change them here when the request sends them.
+  const terms = req.body?.terms === undefined ? undefined : String(req.body.terms ?? '').trim().slice(0, 10000) || null
 
   // logoUrl is now only set via the file upload endpoint — reject arbitrary URLs from the form
   // undefined = leave the stored logo untouched; null = explicitly remove it.

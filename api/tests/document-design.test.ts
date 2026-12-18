@@ -189,10 +189,10 @@ describe('wording', () => {
 
 describe('payment numbers', () => {
   it('accepts 5 to 7 digits, and empty or missing', () => {
-    expect(ok({ payment: { paybill: '880100', till: '1234567' } }).payment).toEqual({ paybill: '880100', till: '1234567' })
-    expect(ok({ payment: { paybill: '' } }).payment).toEqual({ paybill: '', till: '' })
+    expect(ok({ payment: { paybill: '880100', till: '1234567' } }).payment).toMatchObject({ paybill: '880100', till: '1234567' })
+    expect(ok({ payment: { paybill: '' } }).payment).toMatchObject({ paybill: '', till: '' })
     expect(ok({ payment: { paybill: null } }).payment.paybill).toBe('')
-    expect(ok({}).payment).toEqual({ paybill: '', till: '' })
+    expect(ok({}).payment).toEqual({ bankName: '', accountName: '', paybill: '', accountNumber: '', till: '', tillName: '' })
   })
 
   it('rejects anything else', () => {
@@ -200,6 +200,37 @@ describe('payment numbers', () => {
       expect(errorsOf({ payment: { paybill: value } })[0]).toContain('payment.paybill')
     }
     expect(errorsOf({ payment: { till: 'x' } })[0]).toContain('payment.till')
+  })
+})
+
+describe('payment details', () => {
+  it('keeps every field optional', () => {
+    expect(ok({ payment: { paybill: '880100' } }).payment).toEqual({ bankName: '', accountName: '', paybill: '880100', accountNumber: '', till: '', tillName: '' })
+    expect(ok({ payment: { till: '123456' } }).payment).toMatchObject({ till: '123456', tillName: '', paybill: '' })
+  })
+
+  it('accepts a bank, account name, paybill and account number together', () => {
+    expect(ok({ payment: { bankName: '  NCBA BANK ', accountName: 'AMALGAMATE IMAGES', paybill: '880100', accountNumber: '8494260027' } }).payment).toEqual({
+      bankName: 'NCBA BANK', accountName: 'AMALGAMATE IMAGES', paybill: '880100', accountNumber: '8494260027', till: '', tillName: '',
+    })
+  })
+
+  it('accepts a till name and treats null text fields as empty', () => {
+    expect(ok({ payment: { till: '123456', tillName: 'AMALGAMATE IMAGES LTD' } }).payment).toMatchObject({ till: '123456', tillName: 'AMALGAMATE IMAGES LTD' })
+    expect(ok({ payment: { bankName: null, accountName: null, accountNumber: null, tillName: null } }).payment).toEqual(defaultDesignFor().payment)
+  })
+
+  it('allows account numbers that are not digits only', () => {
+    expect(ok({ payment: { accountNumber: 'INV-2026 / Acme' } }).payment.accountNumber).toBe('INV-2026 / Acme')
+  })
+
+  it('rejects text over its limit, non-text, and line breaks', () => {
+    expect(errorsOf({ payment: { bankName: 'x'.repeat(61) } })).toContain('payment.bankName must be at most 60 characters.')
+    expect(errorsOf({ payment: { accountName: 'x'.repeat(81) } })).toContain('payment.accountName must be at most 80 characters.')
+    expect(errorsOf({ payment: { accountNumber: 'x'.repeat(41) } })).toContain('payment.accountNumber must be at most 40 characters.')
+    expect(errorsOf({ payment: { tillName: 'x'.repeat(81) } })).toContain('payment.tillName must be at most 80 characters.')
+    expect(errorsOf({ payment: { tillName: 5 } })).toContain('payment.tillName must be text.')
+    expect(errorsOf({ payment: { accountName: 'a\nb' } })[0]).toContain('payment.accountName')
   })
 })
 
