@@ -14,7 +14,7 @@ import featTracking from './assets/feat-tracking.jpg'
 declare global {
   interface Window {
     google?: { accounts: { id: {
-      initialize(options: { client_id: string; callback: (response: { credential: string }) => void }): void
+      initialize(options: { client_id: string; use_fedcm_for_prompt?: boolean; callback: (response: { credential: string }) => void }): void
       renderButton(parent: HTMLElement, options: Record<string, unknown>): void
     } } }
   }
@@ -433,6 +433,7 @@ export default function MarketingSite({ initialScreen }: { initialScreen?: 'logi
       if (!window.google || !buttonRef.current) return
       window.google.accounts.id.initialize({
         client_id: googleClientId,
+        use_fedcm_for_prompt: true,
         callback: (response) => {
           if (!response.credential) return
           if (signupMode) void completeGoogleSignup(response.credential)
