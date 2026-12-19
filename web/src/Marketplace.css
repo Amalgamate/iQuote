@@ -4998,3 +4998,571 @@ body:has(.gate-page) .iq-chatbot-root,
 body:has(.gate-page) .pwa-controls--floating {
   display: none !important;
 }
+
+/* ═══════════════════════════════════════════════════════════════════════
+   "My requests" — the customer's own list of what they sent to shops
+   ───────────────────────────────────────────────────────────────────────
+   Reached by phone number + WhatsApp code, no account. It wears the
+   shop-form chrome, so it borrows `.enquiry-page--shop`, `.shop-bar` and
+   `.shop-actionbar`; the rules below only add the card, the code input
+   and the request list. The floating chat and PWA row are left off this
+   route in `App.tsx`, so nothing here has to lift them clear of the bar.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+.myreq-page {
+  /* `.enquiry-page` centres its form with side padding through
+     `.enquiry-form`; the page owns that gutter itself now because the card
+     is not always a form (the list is a section). */
+  padding-inline: clamp(14px, 4vw, 28px);
+}
+
+.myreq-card {
+  width: 100%;
+  max-width: 600px;
+  margin: 0 auto;
+}
+
+.myreq-card--list {
+  padding: clamp(20px, 4vw, 30px) clamp(16px, 4vw, 30px) 8px;
+  border: 1px solid #dce9e1;
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgb(18 48 34 / 4%), 0 18px 44px -18px rgb(18 48 34 / 18%);
+}
+
+.myreq-loading {
+  margin: 0;
+  padding: 46px 20px;
+  text-align: center;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  color: #6f8378;
+}
+
+/* `.enquiry-form-quick h1` paints the title with a gradient clipped to the
+   text. The list heading uses the same treatment explicitly (it is not a
+   direct `<h1>` of `.enquiry-form-quick`), in a solid colour that works as
+   plain text on the white card. */
+.myreq-title {
+  margin: 0 0 6px;
+  font-family: var(--font-display);
+  font-size: clamp(1.5rem, 4.4vw, 2rem);
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+  color: #124a34;
+}
+
+.enquiry-form-quick .myreq-title {
+  font-size: clamp(1.5rem, 4.4vw, 2rem);
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+  margin-bottom: 8px;
+}
+
+.myreq-lead {
+  margin: 0 0 18px;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.6;
+  color: #4d6260;
+}
+
+.myreq-lead strong {
+  color: #16302a;
+  font-weight: 700;
+}
+
+.myreq-note {
+  margin: 0 0 14px;
+  padding: 11px 14px;
+  border: 1px solid #cfe3f7;
+  border-radius: 11px;
+  background: #f1f7fd;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #2a5a8a;
+}
+
+/* The six-digit code is the one field a parent is squinting at. Give it
+   tabular digits, a little letter-spacing and a larger size than a phone
+   number so the digits are easy to compare with the WhatsApp message. */
+.form-field .myreq-code-input {
+  font-family: var(--font-display);
+  font-size: 1.7rem;
+  font-weight: 750;
+  letter-spacing: 0.32em;
+  font-variant-numeric: tabular-nums;
+  color: #12261c;
+}
+
+.form-field .myreq-code-input::placeholder {
+  letter-spacing: 0.32em;
+  font-weight: 600;
+  color: #c3d3cb;
+}
+
+.myreq-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 18px;
+  margin: 4px 0 0;
+}
+
+.myreq-links--end {
+  justify-content: flex-start;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid #e8f0eb;
+}
+
+.myreq-link {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 10px 0;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1c6e4c;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: #b9d9c8;
+  min-height: 44px;
+}
+
+.myreq-link:hover:not(:disabled) {
+  color: #0d5c3f;
+  text-decoration-color: currentColor;
+}
+
+.myreq-link:disabled {
+  color: #8a9c92;
+  cursor: default;
+  text-decoration: none;
+}
+
+/* ─── The list ─────────────────────────────────────────────────── */
+
+.myreq-list-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.myreq-list-head > div {
+  min-width: 0;
+}
+
+.myreq-list-head .myreq-lead {
+  margin-bottom: 12px;
+}
+
+.myreq-refresh {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid #d5e5dc;
+  border-radius: 10px;
+  background: #f6faf8;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 650;
+  color: #1c6e4c;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.myreq-refresh:hover:not(:disabled) {
+  background: #e9f5ee;
+  border-color: #b5d9c5;
+}
+
+.myreq-refresh:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.myreq-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 34px 18px 26px;
+  text-align: center;
+}
+
+.myreq-empty-icon {
+  display: grid;
+  width: 46px;
+  height: 46px;
+  margin-bottom: 6px;
+  place-items: center;
+  border-radius: 14px;
+  background: #eaf5ef;
+  color: #2a8a61;
+}
+
+.myreq-empty strong {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 750;
+  letter-spacing: -0.015em;
+  color: #16302a;
+}
+
+.myreq-empty p {
+  margin: 0;
+  max-width: 320px;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #6f8378;
+}
+
+.myreq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.myreq-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 14px 15px;
+  border: 1px solid #e1ece6;
+  border-radius: 14px;
+  background: #fbfdfc;
+}
+
+.myreq-item .shop-tile {
+  border-radius: 11px;
+}
+
+.myreq-item .shop-tile--letter {
+  font-size: 17px;
+}
+
+.myreq-item-body {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.myreq-item-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.myreq-shop {
+  min-width: 0;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 750;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+  color: #16302a;
+  overflow-wrap: anywhere;
+}
+
+.myreq-status {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.myreq-status--received {
+  border-color: #cfe0f4;
+  background: #edf4fc;
+  color: #2a5c8f;
+}
+
+.myreq-status--preparing {
+  border-color: #f3dfb3;
+  background: #fdf6e6;
+  color: #8a5d0d;
+}
+
+.myreq-status--quoted {
+  border-color: #b9e2cc;
+  background: #e6f6ee;
+  color: #14724c;
+}
+
+.myreq-status--closed {
+  border-color: #dbe3df;
+  background: #f1f5f3;
+  color: #5f7268;
+}
+
+.myreq-kind {
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #7c9088;
+}
+
+.myreq-summary {
+  margin: 4px 0 2px;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.5;
+  color: #34504a;
+  overflow-wrap: anywhere;
+}
+
+.myreq-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  color: #7c9088;
+}
+
+.myreq-ref {
+  font-weight: 650;
+  color: #5d756b;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.myreq-quote-link {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border: 1px solid #b9e2cc;
+  border-radius: 9px;
+  background: #eef9f3;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #14724c;
+  text-decoration: none;
+}
+
+.myreq-quote-link:hover {
+  background: #e0f4e9;
+  border-color: #8fd0ae;
+}
+
+/* ─── Confirmation screen: the "My requests" hint ──────────────── */
+
+.enquiry-confirm-hint {
+  margin: 16px auto 0;
+  max-width: 360px;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #6f8378;
+}
+
+.enquiry-confirm-hint a {
+  color: #14724c;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+@media (max-width: 420px) {
+  .myreq-list-head {
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .myreq-refresh {
+    align-self: flex-start;
+  }
+}
+
+/* ─── Open requests for quotation (/marketplace/rfqs) ───────────────
+   Sits on the same shell as the supplier directory so the two lists read
+   as one marketplace: same sidebar filters, same page width, same pager. */
+.rfq-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+}
+
+.rfq-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px;
+  background: #ffffff;
+  border: 1px solid var(--mh-border);
+  border-radius: 11px;
+  min-width: 0;
+}
+
+.rfq-card--skeleton { gap: 10px; min-height: 168px; }
+
+.rfq-skeleton-title { height: 16px; width: 70%; border-radius: 6px; }
+.rfq-skeleton-line { height: 11px; width: 100%; border-radius: 6px; }
+.rfq-skeleton-line--short { width: 55%; }
+
+.rfq-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rfq-card-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.rfq-status {
+  padding: 3px 9px;
+  border-radius: 100px;
+  background: var(--mh-green-bg);
+  color: var(--mh-green);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.rfq-category {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--mh-text-body);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 190px;
+}
+
+.rfq-deadline {
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--mh-text-muted);
+  white-space: nowrap;
+}
+
+.rfq-deadline--soon { color: #b45309; }
+
+.rfq-card-title {
+  margin: 2px 0 0;
+  font-size: 15.5px;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  color: var(--mh-text-dark);
+  overflow-wrap: anywhere;
+}
+
+.rfq-card-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--mh-text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.rfq-card-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 4px 0 0;
+  padding: 10px 0 0;
+  border-top: 1px solid #f1f3f5;
+}
+
+.rfq-card-facts div { min-width: 0; }
+.rfq-card-facts dt {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--mh-text-muted);
+}
+.rfq-card-facts dd {
+  margin: 2px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mh-text-dark);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rfq-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid #f1f3f5;
+}
+
+.rfq-buyer {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--mh-text-body);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rfq-respond {
+  flex: none;
+  padding: 7px 12px;
+  border: 1px solid var(--mh-green-border);
+  border-radius: 8px;
+  background: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--mh-green);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.rfq-respond:hover { background: var(--mh-green-bg); }
+
+@media (max-width: 480px) {
+  .rfq-grid { grid-template-columns: minmax(0, 1fr); }
+  .rfq-card-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rfq-category { max-width: 140px; }
+}

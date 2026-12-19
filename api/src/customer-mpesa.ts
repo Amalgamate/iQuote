@@ -10,6 +10,12 @@ export function normalizeCustomerPhone(input: unknown) {
   return /^254[17]\d{8}$/.test(phone) ? phone : null
 }
 
+/**
+ * Same check, named for what it is: Kenyan mobile numbers only, because M-Pesa only works on Safaricom.
+ * Anything that goes out over WhatsApp, which has no such limit, uses normalizeWhatsAppNumber in phone.ts instead.
+ */
+export const normalizeKenyanMobile = normalizeCustomerPhone
+
 export function normalizeMerchantCode(input: unknown) {
   const value = String(input ?? '').trim().toUpperCase()
   return /^[A-Z0-9]{5,12}$/.test(value) ? value : null

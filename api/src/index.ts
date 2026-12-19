@@ -17,7 +17,8 @@ import sizeOf from 'image-size'
 import { catalogueCategoryOptions, checkCatalogueCategory, genericIndustryPack, getIndustryPack, setIndustryPackResolver } from './industry-packs.js'
 import { matchIndustryPack, suggestIndustryPacks } from './industry-match.js'
 import { initiateNcbaStkPush, ncbaPlanPrice, ncbaStkConfigured, normalizeKenyanPhone, queryNcbaStkPush, setPlatformNcbaConfig } from './ncba-client.js'
-import { initiateMerchantStkPush, NcbaMerchantRequestError, normalizeCustomerPhone, normalizeMerchantCode, queryMerchantStkPush, verifyNotificationHash } from './customer-mpesa.js'
+import { initiateMerchantStkPush, NcbaMerchantRequestError, normalizeCustomerPhone, normalizeKenyanMobile, normalizeMerchantCode, queryMerchantStkPush, verifyNotificationHash } from './customer-mpesa.js'
+import { normalizeWhatsAppNumber } from './phone.js'
 import { verificationEmailHtml, passwordResetEmailHtml, welcomeEmailHtml, quoteDecisionEmailHtml, quoteDeliveryEmailHtml, invoiceDeliveryEmailHtml, receiptDeliveryEmailHtml, trialLimitEmailHtml, trialEndedEmailHtml, emailSubjects } from './email-templates.js'
 import { entitlementsFor, featureAllowed, featureUnavailableMessage, limitReachedMessage, quotaState, startOfMonthEAT, supplierEntitlementsFor, SUPPLIER_PLAN_PRICES_KES, SUPPLIER_PLAN_NAMES, templateAllowed, trialLimitReachedMessage, PLAN_ENTITLEMENTS, PLAN_FEATURE_CODE, PLAN_LIMIT_CODE, TRIAL_LIMITS, type DocumentTemplateKey, type SupplierPlanName } from './plans.js'
 import { canonicalInstitutionType, INSTITUTION_TYPES, modulesForInstitutionType } from './institution-types.js'
@@ -249,7 +250,7 @@ function decryptEmailSecret(value: string) {
 }
 
 const whatsapp = createWhatsAppService(prisma as never, { encrypt: encryptWhatsAppSession, decrypt: decryptWhatsAppSession }, async (organisationId, inbound, history) => {
-  const phone = normalizeCustomerPhone(inbound.phone)
+  const phone = normalizeKenyanMobile(inbound.phone)
   if (!phone) return 'Thanks for contacting the shop. Please send a Kenyan mobile number so the team can follow up.'
   const organisation = await prisma.organisation.findUnique({ where: { id: organisationId }, select: { id: true, ownerId: true, name: true, businessType: true, currency: true, defaultTaxRate: true, quotePrefix: true } })
   if (!organisation) return null
@@ -356,13 +357,13 @@ let platformOtpQueue: Promise<unknown> = Promise.resolve()
 let platformOtpLastSentAt = 0
 const platformOtpPendingPhones = new Set<string>()
 
-function queuePlatformOtp(phone: string, code: string, persist: () => Promise<unknown>) {
+function queuePlatformOtp(phone: string, code: string, persist: () => Promise<unknown>, message?: string) {
   if (platformOtpPendingPhones.has(phone)) throw new Error('A verification code is already being sent to this number. Please wait.')
   platformOtpPendingPhones.add(phone)
   const task = platformOtpQueue.then(async () => {
     const waitMs = Math.max(0, 2000 - (Date.now() - platformOtpLastSentAt))
     if (waitMs) await new Promise((resolve) => setTimeout(resolve, waitMs))
-    await platformWhatsApp.send('platform', phone, `Your iQuote sign-up verification code is ${code}. It expires in 10 minutes. If you did not request this code, ignore this message.`)
+    await platformWhatsApp.send('platform', phone, message ?? `Your iQuote sign-up verification code is ${code}. It expires in 10 minutes. If you did not request this code, ignore this message.`)
     platformOtpLastSentAt = Date.now()
     await persist()
   }).finally(() => { platformOtpPendingPhones.delete(phone) })
@@ -1998,6 +1999,200 @@ app.post('/api/auth/phone-verification/verify', publicRateLimit, async (req, res
   return res.json({ verified: true })
 })
 
+// ---- "My requests": a customer finds the booklists and requests they sent, by phone ----
+//
+// No account is involved: the customer enters the same phone number they used
+// on the shop's form, gets a one-time code on WhatsApp (the same platform
+// sender that delivers sign-up codes), and the verified number unlocks the
+// request list for that number only. This is the one thing that survives an
+// iOS home-screen install, where the installed app does not share cookies or
+// local storage with the browser tab that sent the request.
+
+const REQUEST_LOOKUP_TTL_MS = 10 * 60 * 1000
+const REQUEST_LOOKUP_TOKEN_TTL_MS = 12 * 60 * 60 * 1000
+const REQUEST_LOOKUP_MAX_ATTEMPTS = 5
+const REQUEST_LOOKUP_COOLDOWN_MS = 60 * 1000
+
+function requestLookupCodeDigest(phone: string, code: string) {
+  return createHmac('sha256', appSecret).update(`request-lookup:${phone}:${code}`).digest('hex')
+}
+
+function requestLookupTokenDigest(token: string) {
+  return createHmac('sha256', appSecret).update(`request-lookup-token:${token}`).digest('hex')
+}
+
+/** The customer-facing label for an enquiry's internal status. */
+function requestStatusLabel(status: string) {
+  switch (status) {
+    case 'NEW': return 'Received by the shop'
+    case 'REVIEWING': return 'Being prepared'
+    case 'QUOTED': return 'Quote ready'
+    case 'CLOSED': return 'Closed'
+    default: return 'In progress'
+  }
+}
+
+/** The shop-facing form of a request status, for the public lookup. */
+function publicRequestStatus(status: string): 'RECEIVED' | 'PREPARING' | 'QUOTED' | 'CLOSED' {
+  if (status === 'QUOTED') return 'QUOTED'
+  if (status === 'REVIEWING') return 'PREPARING'
+  if (status === 'CLOSED') return 'CLOSED'
+  return 'RECEIVED'
+}
+
+/**
+ * The quote this request became, when the shop has already made one, so the
+ * lookup can link straight to it. Read from the AI draft the shop's inbox
+ * stores on the enquiry: `aiDraft.quoteId` (or `publicToken`) is written when
+ * drafting creates a quote. Null until then.
+ */
+function quoteForEnquiryDraft(aiDraft: unknown): { quoteId: string | null; publicToken: string | null } {
+  if (!aiDraft || typeof aiDraft !== 'object') return { quoteId: null, publicToken: null }
+  const draft = aiDraft as Record<string, unknown>
+  const quoteId = typeof draft.quoteId === 'string' && draft.quoteId ? draft.quoteId : null
+  const token = typeof draft.publicToken === 'string' && draft.publicToken ? draft.publicToken : null
+  return { quoteId, publicToken: token }
+}
+
+/** Every request row whose stored phone is the same number, however it was typed on the form. */
+async function requestsForPhone(phone: string) {
+  // Forms store what the customer typed (e.g. "0712 345 678" or "+254 712 345 678"),
+  // so the raw column cannot be matched reliably. Select the phone and compare the
+  // normalised value instead. A personal phone number is not involved in enough rows
+  // for this to be expensive, and the query is bounded to recent requests.
+  const recent = { createdAt: { gte: new Date(Date.now() - 365 * 24 * 60 * 60 * 1000) } }
+  const [bookshop, scope] = await Promise.all([
+    prisma.bookshopEnquiry.findMany({
+      where: recent,
+      orderBy: { createdAt: 'desc' },
+      take: 500,
+      select: { id: true, reference: true, parentName: true, phone: true, schoolName: true, grade: true, location: true, status: true, createdAt: true, bookshopOrgId: true, aiDraft: true },
+    }),
+    prisma.scopeEnquiry.findMany({
+      where: recent,
+      orderBy: { createdAt: 'desc' },
+      take: 500,
+      select: { id: true, reference: true, contactName: true, phone: true, scope: true, location: true, detail: true, status: true, createdAt: true, organisationId: true, aiDraft: true },
+    }),
+  ])
+  const exact = (stored: string) => normalizeWhatsAppNumber(stored) === phone
+  const bookshopIds = [...new Set(bookshop.map((item) => item.bookshopOrgId))]
+  const orgIds = [...new Set([...scope.map((item) => item.organisationId), ...bookshopIds])]
+  const [shops, orgs] = await Promise.all([
+    prisma.marketplaceProfile.findMany({ where: { organisationId: { in: bookshopIds } }, select: { organisationId: true, displayName: true, logoUrl: true } }),
+    prisma.organisation.findMany({ where: { id: { in: orgIds } }, select: { id: true, name: true, logoUrl: true } }),
+  ])
+  const shopByOrg = new Map(shops.map((shop) => [shop.organisationId, shop]))
+  const orgById = new Map(orgs.map((org) => [org.id, org]))
+  // A quote draft holds its own link; if it only holds the id, fetch the token from the quote row.
+  const draftQuoteIds = [...bookshop, ...scope]
+    .map((item) => quoteForEnquiryDraft(item.aiDraft))
+    .filter((quote) => quote.quoteId && !quote.publicToken)
+    .map((quote) => quote.quoteId as string)
+  const quoteTokens = draftQuoteIds.length
+    ? new Map((await prisma.quote.findMany({ where: { id: { in: draftQuoteIds } }, select: { id: true, publicToken: true } })).map((quote) => [quote.id, quote.publicToken]))
+    : new Map<string, string | null>()
+  const quoteLink = (aiDraft: unknown) => {
+    const draft = quoteForEnquiryDraft(aiDraft)
+    const token = draft.publicToken ?? (draft.quoteId ? quoteTokens.get(draft.quoteId) ?? null : null)
+    return { quoteId: draft.quoteId, quoteToken: token }
+  }
+  return [
+    ...bookshop.filter((item) => exact(item.phone)).map((item) => ({
+      id: item.id,
+      reference: item.reference,
+      kind: 'BOOKLIST' as const,
+      label: 'Booklist request',
+      shopName: shopByOrg.get(item.bookshopOrgId)?.displayName ?? orgById.get(item.bookshopOrgId)?.name ?? 'Shop',
+      shopLogoUrl: shopByOrg.get(item.bookshopOrgId)?.logoUrl ?? orgById.get(item.bookshopOrgId)?.logoUrl ?? null,
+      summary: [item.schoolName, item.grade].filter(Boolean).join(' · ') || item.location || 'Booklist',
+      location: item.location,
+      status: publicRequestStatus(item.status),
+      statusLabel: requestStatusLabel(item.status),
+      createdAt: item.createdAt,
+      ...quoteLink(item.aiDraft),
+    })),
+    ...scope.filter((item) => exact(item.phone)).map((item) => {
+      const definition = scopeBySlug(item.scope)
+      const detail = item.detail?.trim() ?? ''
+      return {
+        id: item.id,
+        reference: item.reference,
+        kind: 'SCOPE' as const,
+        label: definition ? `${definition.label} request` : 'Request',
+        shopName: orgById.get(item.organisationId)?.name ?? 'Business',
+        shopLogoUrl: orgById.get(item.organisationId)?.logoUrl ?? null,
+        summary: detail ? detail.slice(0, 140) : item.location || (definition?.requestNoun ?? 'Request'),
+        location: item.location,
+        status: publicRequestStatus(item.status),
+        statusLabel: requestStatusLabel(item.status),
+        createdAt: item.createdAt,
+        ...quoteLink(item.aiDraft),
+      }
+    }),
+  ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+}
+
+app.post('/api/public/request-lookup/start', publicRateLimit, async (req, res) => {
+  const phone = normalizeWhatsAppNumber(req.body?.phone)
+  if (!phone) return res.status(400).json({ message: 'Enter the phone number you used on the request form, with the country code if outside Kenya.' })
+  const now = new Date()
+  const existing = await prisma.requestLookup.findUnique({ where: { phone } })
+  if (existing?.lastSentAt && now.getTime() - existing.lastSentAt.getTime() < REQUEST_LOOKUP_COOLDOWN_MS) {
+    const retryAfterSeconds = Math.ceil((REQUEST_LOOKUP_COOLDOWN_MS - (now.getTime() - existing.lastSentAt.getTime())) / 1000)
+    res.setHeader('Retry-After', String(retryAfterSeconds))
+    return res.status(429).json({ message: `A code was just sent to this number. Try again in ${retryAfterSeconds} seconds.`, retryAfterSeconds })
+  }
+  if (platformOtpPendingPhones.has(phone)) {
+    return res.status(429).json({ message: 'A code is already being sent to this number. Please wait a moment.' })
+  }
+  const code = String(randomInt(100_000, 1_000_000))
+  try {
+    await queuePlatformOtp(phone, code, async () => {
+      const data = { codeHash: requestLookupCodeDigest(phone, code), expiresAt: new Date(Date.now() + REQUEST_LOOKUP_TTL_MS), attempts: 0, lastSentAt: new Date() }
+      await prisma.requestLookup.upsert({ where: { phone }, update: data, create: { phone, ...data } })
+    }, `Your iQuote code is ${code}. Enter it to see the requests you sent to shops. It expires in 10 minutes. If you did not ask for this code, ignore this message.`)
+  } catch (error) {
+    const busy = error instanceof Error && error.message.includes('already being sent')
+    return res.status(busy ? 429 : 503).json({ message: error instanceof Error ? error.message : 'The iQuote verification WhatsApp is not connected. Please try again later.' })
+  }
+  return res.json({ delivery: 'sent', phone })
+})
+
+app.post('/api/public/request-lookup/verify', publicRateLimit, async (req, res) => {
+  const phone = normalizeWhatsAppNumber(req.body?.phone)
+  const code = String(req.body?.code ?? '').replace(/\s/g, '')
+  if (!phone || !/^\d{6}$/.test(code)) return res.status(400).json({ message: 'Enter the six-digit code sent to your WhatsApp.' })
+  const lookup = await prisma.requestLookup.findUnique({ where: { phone } })
+  const now = new Date()
+  if (!lookup?.codeHash || !lookup.expiresAt || lookup.expiresAt < now || lookup.attempts >= REQUEST_LOOKUP_MAX_ATTEMPTS) {
+    return res.status(400).json({ code: 'CODE_EXPIRED', message: 'That code is invalid or has expired. Request a new code and try again.' })
+  }
+  const expected = Buffer.from(lookup.codeHash, 'hex')
+  const supplied = Buffer.from(requestLookupCodeDigest(phone, code), 'hex')
+  if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) {
+    const updated = await prisma.requestLookup.update({ where: { phone }, data: { attempts: { increment: 1 } }, select: { attempts: true } })
+    const attemptsLeft = Math.max(0, REQUEST_LOOKUP_MAX_ATTEMPTS - updated.attempts)
+    if (attemptsLeft === 0) {
+      return res.status(400).json({ code: 'CODE_EXPIRED', message: 'Too many wrong codes. Request a new code and try again.' })
+    }
+    return res.status(400).json({ code: 'CODE_WRONG', attemptsLeft, message: `That code is not right. Check the WhatsApp message and try again (${attemptsLeft} ${attemptsLeft === 1 ? 'try' : 'tries'} left).` })
+  }
+  const token = randomBytes(32).toString('base64url')
+  const tokenExpiresAt = new Date(now.getTime() + REQUEST_LOOKUP_TOKEN_TTL_MS)
+  await prisma.requestLookup.update({ where: { phone }, data: { codeHash: null, expiresAt: null, attempts: 0, tokenHash: requestLookupTokenDigest(token), tokenExpiresAt } })
+  return res.json({ token, expiresAt: tokenExpiresAt.toISOString(), phone, requests: await requestsForPhone(phone) })
+})
+
+app.get('/api/public/request-lookup/requests', publicRateLimit, async (req, res) => {
+  const header = String(req.headers.authorization ?? '')
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+  if (!token) return res.status(401).json({ message: 'Enter your phone number to see your requests.' })
+  const lookup = await prisma.requestLookup.findFirst({ where: { tokenHash: requestLookupTokenDigest(token), tokenExpiresAt: { gt: new Date() } }, select: { phone: true } })
+  if (!lookup) return res.status(401).json({ message: 'Your session has expired. Enter your phone number again to see your requests.' })
+  return res.json({ requests: await requestsForPhone(lookup.phone) })
+})
+
 app.post('/api/auth/password/forgot', publicRateLimit, async (req, res) => {
   const genericMessage = 'If an account exists for that email, we’ll send a password reset link shortly.'
   const email = String(req.body?.email ?? '').trim().toLowerCase()
@@ -3306,6 +3501,63 @@ app.get('/api/public/marketplace/suppliers', publicRateLimit, async (req, res) =
   }))
 
   res.json({ suppliers, total, page, pages: Math.ceil(total / limit) })
+})
+
+// Public list of open RFQs. This is a buyer-directory view: suppliers can see
+// what work is being solicited without seeing the buyer's contact details.
+app.get('/api/public/marketplace/rfqs', publicRateLimit, async (req, res) => {
+  const category = req.query?.category ? String(req.query.category).trim() : undefined
+  const location = req.query?.location ? String(req.query.location).trim() : undefined
+  const page = Math.max(Number(req.query?.page ?? 1), 1)
+  const limit = Math.min(Math.max(Number(req.query?.limit ?? 20), 1), 50)
+
+  const where: PrismaTypes.RFQWhereInput = {
+    status: 'OPEN',
+    ...(category ? { category: { equals: category, mode: 'insensitive' } } : {}),
+    ...(location ? { location: { contains: location, mode: 'insensitive' } } : {}),
+  }
+
+  const [rows, totalCount] = await Promise.all([
+    prisma.rFQ.findMany({
+      where,
+      orderBy: [{ deadline: 'asc' }, { createdAt: 'desc' }],
+      skip: (page - 1) * limit,
+      take: limit,
+      select: {
+        id: true,
+        title: true,
+        description: true,
+        category: true,
+        location: true,
+        currency: true,
+        budgetAmount: true,
+        budgetVisible: true,
+        deadline: true,
+        createdAt: true,
+        organisation: { select: { name: true } },
+        _count: { select: { lineItems: true, invitations: true } },
+      },
+    }),
+    prisma.rFQ.count({ where }),
+  ])
+
+  const rfqs = rows.map((rfq) => ({
+    id: rfq.id,
+    title: rfq.title,
+    description: rfq.description,
+    category: rfq.category,
+    location: rfq.location,
+    currency: rfq.currency,
+    budgetAmount: rfq.budgetVisible && rfq.budgetAmount !== null ? Number(rfq.budgetAmount) : null,
+    budgetVisible: rfq.budgetVisible,
+    deadline: rfq.deadline,
+    createdAt: rfq.createdAt,
+    buyerName: rfq.organisation.name,
+    lineItemCount: rfq._count.lineItems,
+    invitationCount: rfq._count.invitations,
+  }))
+
+  res.json({ rfqs, totalCount, page, limit, hasMore: page * limit < totalCount })
 })
 
 app.get('/api/public/marketplace/suppliers/:orgId', publicRateLimit, async (req, res) => {
@@ -6314,6 +6566,66 @@ app.post('/api/quotes/:id/currency', requireAuth, async (req, res) => {
   }
 })
 
+// ---- Receipts register: every payment receipt for the workspace, with its email delivery status ----
+// A receipt is the Payment row. Until now the only way to see one was to open its invoice; the Receipts page was a placeholder.
+app.get('/api/receipts', requireAuth, async (req, res) => {
+  const user = getRequestUser(req)
+  if (!user) return res.status(401).json({ message: 'Unauthorized' })
+  const organisationId = await getOrganisationId(user.id)
+  if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+  const limit = Math.min(200, Math.max(1, Math.floor(Number(req.query.limit)) || 50))
+  const offset = Math.max(0, Math.floor(Number(req.query.offset)) || 0)
+  const search = String(req.query.search ?? '').trim().slice(0, 100)
+  const where: PrismaTypes.PaymentWhereInput = { organisationId }
+  if (search) {
+    where.OR = [
+      { receiptNumber: { contains: search, mode: 'insensitive' } },
+      { reference: { contains: search, mode: 'insensitive' } },
+      { invoice: { invoiceNumber: { contains: search, mode: 'insensitive' } } },
+      { invoice: { customer: { name: { contains: search, mode: 'insensitive' } } } },
+    ]
+  }
+  const [payments, totalCount] = await Promise.all([
+    prisma.payment.findMany({
+      where,
+      orderBy: [{ paymentDate: 'desc' }, { createdAt: 'desc' }],
+      skip: offset,
+      take: limit,
+      include: {
+        invoice: { select: { id: true, invoiceNumber: true, customer: { select: { id: true, name: true, email: true, phone: true } } } },
+        refunds: { select: { amount: true } },
+        receiptDeliveries: { orderBy: { createdAt: 'desc' }, take: 5, select: { id: true, recipientEmail: true, recipientName: true, status: true, errorMessage: true, attachedPdf: true, pdfBytes: true, attachmentError: true, sentAt: true, createdAt: true } },
+      },
+    }),
+    prisma.payment.count({ where }),
+  ])
+  const now = Date.now()
+  res.json({
+    receipts: payments.map((payment) => ({
+      id: payment.id,
+      receiptNumber: payment.receiptNumber,
+      invoiceId: payment.invoice.id,
+      invoiceNumber: payment.invoice.invoiceNumber,
+      customer: payment.invoice.customer,
+      amount: Number(payment.amount),
+      refunded: roundMoney(payment.refunds.reduce((sum, refund) => sum + Number(refund.amount), 0)),
+      currency: payment.currency,
+      method: payment.method,
+      reference: payment.reference,
+      isDeposit: payment.isDeposit ?? false,
+      paymentDate: payment.paymentDate,
+      deliveries: payment.receiptDeliveries.map((delivery) => ({
+        ...delivery,
+        // A send that has been PENDING for minutes did not finish; show it as failed rather than "Sending" forever.
+        status: delivery.status === 'PENDING' && now - delivery.createdAt.getTime() > 2 * 60_000 ? 'FAILED' : delivery.status,
+        errorMessage: delivery.status === 'PENDING' && now - delivery.createdAt.getTime() > 2 * 60_000 ? 'This send did not finish. You can send the receipt again.' : delivery.errorMessage,
+      })),
+    })),
+    totalCount,
+    hasMore: offset + limit < totalCount,
+  })
+})
+
 app.post('/api/quotes', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
@@ -7747,7 +8059,23 @@ app.get('/api/quotes/:id/deliveries', requireAuth, async (req, res) => {
     take: 50,
   })
 
+  // Email sends show under "Email delivery status"; WhatsApp sends show under
+  // "WhatsApp delivery status" so a WhatsApp-sent quote no longer looks unsent.
+  const whatsAppDeliveries = await prisma.whatsAppDelivery.findMany({
+    where: { quoteId: quote.id },
+    orderBy: { createdAt: 'desc' },
+    take: 50,
+  })
+
   res.json({
+    whatsAppDeliveries: whatsAppDeliveries.map((d) => ({
+      id: d.id,
+      recipientPhone: d.recipientPhone,
+      status: d.status,
+      sentAt: d.sentAt,
+      errorMessage: d.errorMessage,
+      createdAt: d.createdAt,
+    })),
     deliveries: deliveries.map((d) => ({
       id: d.id,
       recipientEmail: d.recipientEmail,
@@ -7771,8 +8099,8 @@ app.post('/api/quotes/:id/send-whatsapp', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
   const organisationId = await getOrganisationId(user.id)
-  const phone = normalizeCustomerPhone(req.body?.phone)
-  if (!phone) return res.status(400).json({ message: 'Enter a valid Kenyan WhatsApp number, such as 0712345678.' })
+  const phone = normalizeWhatsAppNumber(req.body?.phone)
+  if (!phone) return res.status(400).json({ message: 'Enter a valid WhatsApp number with its country code, such as +27 81 458 2715. Kenyan numbers can start with 0, such as 0712345678.' })
   const quote = await prisma.quote.findFirst({ where: { id: String(req.params.id ?? ''), organisationId: organisationId ?? '__none__' }, select: { id: true, documentNumber: true, status: true, publicToken: true, parentQuoteId: true, tokenRevokedAt: true, validUntil: true, customer: { select: { name: true } }, organisation: { select: { name: true } } } })
   if (!quote) return res.status(404).json({ message: 'Quote not found.' })
   if (quote.status === 'DRAFT') return res.status(409).json({ message: 'Send or publish the quote before sharing it with a customer.' })
@@ -14124,7 +14452,7 @@ app.post('/api/invoices/:id/mpesa/stk', requireTeamRole('OWNER', 'ADMIN'), async
   if (invoice.currency !== 'KES') return res.status(409).json({ message: 'NCBA M-Pesa collection currently supports KES invoices only.' })
   const settings = await prisma.tenantPaymentSettings.findUnique({ where: { organisationId } })
   if (!settings?.enabled || !settings.stkUsernameCiphertext || !settings.stkSecretCiphertext) return res.status(409).json({ message: 'Set up and enable your business M-Pesa collection in Settings first.' })
-  const phone = normalizeCustomerPhone(req.body?.phone ?? invoice.customer.phone)
+  const phone = normalizeKenyanMobile(req.body?.phone ?? invoice.customer.phone)
   const amount = Number(req.body?.amount ?? invoice.balanceDue)
   const idempotencyKey = String(req.header('Idempotency-Key') ?? '').trim()
   const balanceDue = Number(invoice.balanceDue)
@@ -14245,24 +14573,36 @@ app.post('/api/payments/:paymentId/send-receipt', requireTeamRole('OWNER', 'ADMI
 
   const delivery = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "Payment" WHERE "id" = ${paymentId} AND "organisationId" = ${organisationId} FOR UPDATE`
+    // A send that never finished (crash, timeout, dropped connection) leaves a PENDING row behind. Close those out
+    // so they neither show "Sending" forever nor block a retry with the 5-minute duplicate guard below.
+    await tx.receiptDelivery.updateMany({ where: { paymentId, status: 'PENDING', createdAt: { lt: new Date(Date.now() - 2 * 60_000) } }, data: { status: 'FAILED', errorMessage: 'This send did not finish. You can send the receipt again.' } })
     const recent = await tx.receiptDelivery.findFirst({ where: { paymentId, recipientEmail, status: { not: 'FAILED' }, createdAt: { gte: new Date(Date.now() - 5 * 60_000) } }, select: { id: true } })
     if (recent) return null
     return tx.receiptDelivery.create({ data: { paymentId: payment.id, organisationId, recipientEmail, recipientName, status: 'PENDING' } })
   })
   if (!delivery) return res.status(409).json({ message: 'A receipt email was recently sent to this recipient. Wait 5 minutes before sending it again.' })
 
-  const fallbackBusiness = pdfBusiness(payment.organisation)
-  const sourceSnapshot = payment.designSnapshot ?? payment.invoice.designSnapshot
-  const frozenPdf = resolvePdfSnapshot(sourceSnapshot, fallbackBusiness, payment.organisation.logoUrl)
-  const attachPdfRequested = typeof req.body?.attachPdf === 'boolean' ? req.body.attachPdf : frozenPdf.design.email.attachPdf
-  const receiptData: PdfData = {
-    kind: 'receipt', documentNumber: payment.receiptNumber, invoiceNumber: payment.invoice.invoiceNumber,
-    paymentDate: payment.paymentDate.toISOString(), currency: payment.currency, amount: Number(payment.amount),
-    balanceDue: readReceiptBalance(payment.designSnapshot, Number(payment.invoice.balanceDue)), method: payment.method, reference: payment.reference,
-    customer: { name: payment.invoice.customer.name, email: payment.invoice.customer.email, phone: payment.invoice.customer.phone },
-    business: frozenPdf.business,
+  // Everything between creating the PENDING row and sending must be inside a try: an unexpected throw here used to
+  // leave the request hanging and the delivery stuck on PENDING, so the receipt looked like it was still sending.
+  let attachment: Awaited<ReturnType<typeof preparePdfEmailAttachment>>
+  try {
+    const fallbackBusiness = pdfBusiness(payment.organisation)
+    const sourceSnapshot = payment.designSnapshot ?? payment.invoice.designSnapshot
+    const frozenPdf = resolvePdfSnapshot(sourceSnapshot, fallbackBusiness, payment.organisation.logoUrl)
+    const attachPdfRequested = typeof req.body?.attachPdf === 'boolean' ? req.body.attachPdf : frozenPdf.design.email.attachPdf
+    const receiptData: PdfData = {
+      kind: 'receipt', documentNumber: payment.receiptNumber, invoiceNumber: payment.invoice.invoiceNumber,
+      paymentDate: payment.paymentDate.toISOString(), currency: payment.currency, amount: Number(payment.amount),
+      balanceDue: readReceiptBalance(payment.designSnapshot, Number(payment.invoice.balanceDue)), method: payment.method, reference: payment.reference,
+      customer: { name: payment.invoice.customer.name, email: payment.invoice.customer.email, phone: payment.invoice.customer.phone },
+      business: frozenPdf.business,
+    }
+    attachment = await preparePdfEmailAttachment(attachPdfRequested, documentFlags().emailPdfAttach, receiptData, frozenPdf.design, frozenPdf.logoUrl, uploadsDir, pdfRenderClient())
+  } catch (error) {
+    console.error(JSON.stringify({ event: 'receipt_delivery_prepare_failed', deliveryId: delivery.id, paymentId, message: error instanceof Error ? error.message : 'Unknown error' }))
+    await prisma.receiptDelivery.update({ where: { id: delivery.id }, data: { status: 'FAILED', errorMessage: 'The receipt could not be prepared.', attachedPdf: false, pdfBytes: null } }).catch(() => undefined)
+    return res.status(500).json({ message: 'The receipt could not be prepared, so nothing was sent. Please try again.', deliveryId: delivery.id })
   }
-  const attachment = await preparePdfEmailAttachment(attachPdfRequested, documentFlags().emailPdfAttach, receiptData, frozenPdf.design, frozenPdf.logoUrl, uploadsDir, pdfRenderClient())
 
   try {
     const result = await sendEmail(

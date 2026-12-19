@@ -279,8 +279,8 @@
 
 .pn-burger {
   display: none;
-  width: 38px;
-  height: 38px;
+  width: 42px;
+  height: 42px;
   align-items: center;
   justify-content: center;
   border: 1px solid var(--pn-border);
@@ -298,14 +298,24 @@
   right: 0;
   display: grid;
   gap: 2px;
-  padding: 14px clamp(16px, 4vw, 56px) 18px;
+  /* The panel is anchored under the bar, so a long menu (primary links plus the
+     marketplace sub-links) could run past the bottom of a phone screen with no
+     way to reach the end. Cap it at the visible viewport and let it scroll.
+     `dvh` follows the mobile address bar; the `vh` line is the older-browser
+     fallback. */
+  max-height: calc(100vh - 68px);
+  max-height: calc(100dvh - 68px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px clamp(16px, 4vw, 56px) calc(18px + var(--safe-bottom, 0px));
   background: #ffffff;
   border-bottom: 1px solid var(--pn-border);
   box-shadow: 0 14px 26px -20px rgba(15, 23, 42, 0.35);
 }
 
 .pn-mobile a {
-  padding: 11px 4px;
+  padding: 12px 4px;
   font-size: 14.5px;
   font-weight: 500;
   color: var(--pn-text-body);
@@ -400,6 +410,10 @@
 
 @media (max-width: 520px) {
   .pn-bar { height: 62px; }
-  .pn-mobile { top: 62px; }
+  .pn-mobile {
+    top: 62px;
+    max-height: calc(100vh - 62px);
+    max-height: calc(100dvh - 62px);
+  }
   .pn-brand-word { font-size: 16px; }
 }

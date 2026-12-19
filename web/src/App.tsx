@@ -13,12 +13,14 @@ import MarketplaceSearchResults from './MarketplaceSearchResults'
 import SourcingFlow from './SourcingFlow'
 import SourcingConversation from './SourcingConversation'
 import MarketplaceSuppliers from './MarketplaceSuppliers'
+import MarketplaceRfqs from './MarketplaceRfqs'
 import MarketplaceChina from './MarketplaceChina'
 import MarketplaceCategoryPage from './MarketplaceCategoryPage'
 import BookshopLanding from './BookshopLanding'
 import BooklistEnquiryForm from './BooklistEnquiryForm'
 import ShopRescan from './ShopRescan'
 import ScopeRequestForm from './ScopeRequestForm'
+import MyRequests from './MyRequests'
 import SupplierPublicProfile from './SupplierPublicProfile'
 import AcceptInvite from './AcceptInvite'
 import PageLoader from './PageLoader'
@@ -132,6 +134,24 @@ function rescanScreenSuppressesAssistant(pathname: string) {
   return rescanScreenSuppressesPwa(pathname)
 }
 
+/**
+ * `/my-requests` — the customer's own list of what they sent to shops,
+ * unlocked by a WhatsApp one-time code on the phone number they used.
+ *
+ * It wears the shop-form chrome (header, powered-by, sticky action bar on the
+ * phone and code steps), so it gets neither the floating assistant nor the
+ * floating PWA row — exactly like the request form. The installed app is the
+ * main way this page is reached, and it already *is* installed there, so an
+ * install prompt would be an offer to install what the parent is holding.
+ */
+function myRequestsPath(pathname: string) {
+  return pathname === '/my-requests' || pathname === '/my-requests/'
+}
+
+function myRequestsOwnsChrome(pathname: string) {
+  return myRequestsPath(pathname)
+}
+
 function App() {
   // Every public navigation is a full document request, so the wait starts at
   // the click. Warming the target on hover/focus moves most of that wait to
@@ -169,6 +189,7 @@ function App() {
   const supplierProfile   = /^\/suppliers\/([^/]+)\/?$/.test(pathname)
   // Per-scope public request form: /request/<scope>, e.g. /request/plumbing.
   const scopeRequestMatch = pathname.match(/^\/request\/([^/]+)\/?$/)
+  const myRequests = myRequestsPath(pathname)
 
   // Routes that render only when user is NOT authenticated (checked after loading)
   //
@@ -182,11 +203,12 @@ function App() {
   const mpSource = pathname === '/marketplace/source'
   const mpSearch = pathname === '/marketplace/search'
   const mpSuppliers = pathname === '/marketplace/suppliers'
+  const mpRfqs = pathname === '/marketplace/rfqs'
   const mpChina = pathname === '/marketplace/china'
   // Conversation mode is the default; form mode stays reachable for 30 days via ?mode=form.
   const mpSourceConversation = mpSource && new URLSearchParams(window.location.search).get('mode') !== 'form'
   // Explicit check prevents /marketplace/bookshops being silently swallowed by the category regex
-  const mpCategory    = /^\/marketplace\/[^/]+\/?$/.test(pathname) && !mpBookshops && !mpBooklistRequest && !mpSource && !mpSearch && !mpSuppliers && !mpChina
+  const mpCategory    = /^\/marketplace\/[^/]+\/?$/.test(pathname) && !mpBookshops && !mpBooklistRequest && !mpSource && !mpSearch && !mpSuppliers && !mpRfqs && !mpChina
   const isBusinessPage = pathname === '/business'
 
   const [user, setUser] = useState<User | null>(null)
@@ -211,7 +233,7 @@ function App() {
   }, [])
 
   useEffect(() => {
-    if (publicMatch || publicJobMatch || acceptInviteMatch || scopeRequestMatch || marketingPagePath) {
+    if (publicMatch || publicJobMatch || acceptInviteMatch || scopeRequestMatch || marketingPagePath || myRequests) {
       setLoading(false)
       return
     }
@@ -285,11 +307,11 @@ function App() {
     : (
       <>
         {page}
-        {!pwaOwnedByWorkspace && !shopFormOwnsPwaControls(pathname) && !rescanScreenSuppressesPwa(pathname) && <PwaControls variant="floating" />}
+        {!pwaOwnedByWorkspace && !shopFormOwnsPwaControls(pathname) && !myRequestsOwnsChrome(pathname) && !rescanScreenSuppressesPwa(pathname) && <PwaControls variant="floating" />}
         {/* The shop's form mounts its own docked assistant in its action bar,
             so the floating one is left off that route — two launchers would
             be confusing, and the floating one covers the textarea. */}
-        {shopFormOwnsPwaControls(pathname) || rescanScreenSuppressesAssistant(pathname)
+        {shopFormOwnsPwaControls(pathname) || myRequestsOwnsChrome(pathname) || rescanScreenSuppressesAssistant(pathname)
           ? null
           : <ChatbotWidget audience={user ? 'member' : 'visitor'} />}
       </>
@@ -309,6 +331,10 @@ function App() {
   // Always-public routes — render before auth check
   if (marketingPagePath) return withAssistant(<MarketingPages pathname={pathname.replace(/\/+$/, '')} />)
   if (scopeRequestMatch) return withAssistant(<ScopeRequestForm requestSlug={decodeURIComponent(scopeRequestMatch[1])} />)
+  // "My requests" is a signed-out customer page: the phone number + WhatsApp
+  // code is the only identity. It renders its own shop-bar chrome and action
+  // bar, so `withAssistant` drops the floating chat and PWA row for it.
+  if (myRequests) return withAssistant(<MyRequests />)
   if (mpBooklistRequest) return withAssistant(<BooklistEnquiryForm businessId={bookshopRequestMatch ? decodeURIComponent(bookshopRequestMatch[1]) : undefined} />)
   if (pathname === '/marketplace/bookshops/rescan' || pathname === '/marketplace/bookshops/rescan/') {
     return withAssistant(<ShopRescan />)
@@ -317,6 +343,7 @@ function App() {
   if (supplierProfile) return withAssistant(<SupplierPublicProfile />)
   if (mpSearch) return withAssistant(<MarketplaceSearchResults />)
   if (mpSuppliers) return withAssistant(<MarketplaceSuppliers />)
+  if (mpRfqs) return withAssistant(<MarketplaceRfqs />)
   if (mpChina) return withAssistant(<MarketplaceChina />)
   if (mpCategory) return withAssistant(<MarketplaceCategoryPage />)
 

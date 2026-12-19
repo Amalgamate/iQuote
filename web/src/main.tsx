@@ -25,6 +25,50 @@ createRoot(document.getElementById('root')!).render(
 // app, not a blank frame.
 requestAnimationFrame(() => requestAnimationFrame(dismissBootLoader))
 
+/**
+ * Mobile Phase 3 — stack data tables as cards on phones.
+ *
+ * Below 640px `Workspace.css` draws every `.data-table` row as a card and
+ * prints each cell's heading from `data-label`. Tables are written by hand in
+ * ~25 panels, so the labels are copied from each table's own `<thead>` cells
+ * here instead of being repeated at every call site. A single MutationObserver
+ * covers tables that mount later (tabs, dialogs, async lists). Setting the
+ * attribute is idempotent, so the observer ignoring our own writes is fine —
+ * the next batch simply sees nothing left to do.
+ */
+function enhanceDataTables(root: ParentNode = document) {
+  root.querySelectorAll<HTMLTableElement>('table.data-table').forEach((table) => {
+    if (table.hasAttribute('data-table-cards')) return
+    const labels = Array.from(table.querySelectorAll(':scope > thead > tr:first-child > th')).map((th) =>
+      (th.textContent ?? '').replace(/\s+/g, ' ').trim(),
+    )
+    if (labels.length === 0) return
+    table.querySelectorAll(':scope > tbody > tr').forEach((row) => {
+      Array.from(row.children).forEach((cell, index) => {
+        if (cell.tagName !== 'TD' || cell.hasAttribute('data-label')) return
+        const label = labels[index]
+        if (label) cell.setAttribute('data-label', label)
+      })
+    })
+    table.setAttribute('data-table-cards', '')
+  })
+}
+
+enhanceDataTables()
+new MutationObserver((mutations) => {
+  for (const mutation of mutations) {
+    for (const node of mutation.addedNodes) {
+      if (node.nodeType !== Node.ELEMENT_NODE) continue
+      const el = node as Element
+      if (el.matches('table.data-table')) {
+        enhanceDataTables(el.parentNode ?? document)
+      } else if (el.querySelector?.('table.data-table')) {
+        enhanceDataTables(el)
+      }
+    }
+  }
+}).observe(document.documentElement, { childList: true, subtree: true })
+
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
     // `controllerchange` fires for two different reasons: the first-ever

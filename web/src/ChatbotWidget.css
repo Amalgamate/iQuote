@@ -136,6 +136,7 @@
   max-width: calc(100vw - 32px);
   height: 540px;
   max-height: calc(100vh - 120px);
+  max-height: calc(100dvh - 120px);
   background: #ffffff;
   border: 1px solid #e7ece8;
   border-radius: 18px;

@@ -14,6 +14,7 @@ import PwaControls from './PwaControls'
 import DocumentDesignSettings from './DocumentDesignSettings'
 import JobsPanel from './JobsPanel'
 import InvoicesPanel from './InvoicesPanel'
+import ReceiptsPanel from './ReceiptsPanel'
 import FinancePanel from './FinancePanel'
 import ReportsPanel from './ReportsPanel'
 import TeamPanel from './TeamPanel'
@@ -140,6 +141,14 @@ type WhatsAppSettings = { status: 'DISCONNECTED' | 'CONNECTING' | 'CONNECTED' | 
 type PaymentSettings = { merchantType: 'TILL' | 'PAYBILL'; tillNumber: string; paybillNumber: string; enabled: boolean; stkCredentialsSet: boolean; notificationCredentialsSet: boolean; encryptionReady: boolean }
 type PaymentSettingsForm = { merchantType: 'TILL' | 'PAYBILL'; tillNumber: string; paybillNumber: string; stkUsername: string; stkSecret: string; notificationUsername: string; notificationPassword: string; notificationSecret: string; enabled: boolean }
 type DeliveryStatus = 'PENDING' | 'SENT' | 'DELIVERED' | 'BOUNCED' | 'SUPPRESSED' | 'FAILED'
+type WhatsAppDelivery = {
+  id: string
+  status: DeliveryStatus
+  recipientPhone: string
+  sentAt: string | null
+  errorMessage: string | null
+  createdAt: string
+}
 type QuoteDelivery = {
   id: string
   status: DeliveryStatus
@@ -672,6 +681,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const [sendStatus, setSendStatus] = useState<'success' | 'error' | null>(null)
   const [sending, setSending] = useState(false)
   const [deliveries, setDeliveries] = useState<QuoteDelivery[]>([])
+  const [whatsAppDeliveries, setWhatsAppDeliveries] = useState<WhatsAppDelivery[]>([])
   const [revoking, setRevoking] = useState(false)
   const [invoiceConvertingId, setInvoiceConvertingId] = useState<string | null>(null)
   const [aiDraftOpen, setAiDraftOpen] = useState(false)
@@ -1080,6 +1090,12 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     })
     setAiDraftOpen(false)
   }
+
+  // Opening another quote, or starting a new draft, must not carry the previous quote's delivery history.
+  useEffect(() => {
+    setDeliveries([])
+    setWhatsAppDeliveries([])
+  }, [editorQuoteId])
 
   const saveDraft = async (draft: QuoteDraft, id: string | null) => {
     const payload = {
@@ -1880,6 +1896,8 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     void saveEmailSettings()
   }
 
+  // Sharing publishes the quote: from then on the server treats it as sent and
+  // refuses further edits. The editor must mirror that, or the next save gets a 409.
   const shareQuote = async () => {
     if (!editor || !editor.customerId) return
     setError('')
@@ -1895,13 +1913,28 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       const url = `${window.location.origin}/quote/${response.quote.publicToken}`
       setSharedUrl(url)
       setCopied(false)
-      setQuotes((current) => current.map((quote) => quote.id === saved.id ? { ...quote, status: 'SENT', publicToken: response.quote.publicToken } : quote))
+      markPublished(saved.id, response.quote.publicToken)
       setSaveState('Quote shared')
     } catch (requestError) {
       setEditorDirty(true)
       setError(requestError instanceof Error ? requestError.message : 'Unable to share quote.')
       setSaveState('')
     }
+  }
+
+  // A quote that has been shared is final: lock the editor to the sent state
+  // (same as opening a sent quote) and keep its link available.
+  const markPublished = (quoteId: string, publicToken: string | null | undefined) => {
+    const token = publicToken ?? null
+    setQuotes((current) => current.map((quote) => quote.id === quoteId ? { ...quote, status: 'SENT', publicToken: token } : quote))
+    setEditorReadOnly(true)
+    setEditorDirty(false)
+    if (token && (editorQuoteId === quoteId || editorQuoteId == null)) setSharedUrl(`${window.location.origin}/quote/${encodeURIComponent(token)}`)
+  }
+
+  const isQuoteDraft = (quoteId: string | null) => {
+    if (!quoteId) return true
+    return quotes.find((quote) => quote.id === quoteId)?.status === 'DRAFT'
   }
 
   const openSendModal = () => {
@@ -1918,6 +1951,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     setShowSendModal(true)
     if (editorQuoteId) {
       void loadDeliveries(editorQuoteId)
+      void loadWhatsAppDeliveries(editorQuoteId)
     }
   }
 
@@ -1927,14 +1961,20 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     setSendMessage('')
     setSendStatus(null)
     try {
-      const saved = await saveDraft(editor!, editorQuoteId)
-      if (!saved) {
-        setSendMessage('Draft queued offline. Reconnect and sync it before sending.')
-        return
+      // Only a draft can be saved. A quote that was already shared (e.g. via WhatsApp)
+      // is final on the server, so email it as it stands instead of re-saving it.
+      if (isQuoteDraft(editorQuoteId)) {
+        const saved = await saveDraft(editor!, editorQuoteId)
+        if (!saved) {
+          setSendMessage('Draft queued offline. Reconnect and sync it before sending.')
+          return
+        }
+        setEditorQuoteId(saved.id)
       }
-      setEditorQuoteId(saved.id)
+      const quoteId = editorQuoteId!
+      if (!quoteId) return
       const response = await apiRequest<{ delivery: QuoteDelivery; quote: Quote; customerUpdated?: boolean }>(
-        `/api/quotes/${saved.id}/send`,
+        `/api/quotes/${quoteId}/send`,
         {
           method: 'POST',
           body: JSON.stringify({
@@ -1948,8 +1988,10 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
       )
       const emailOutcome = response.delivery.attachedPdf ? ' PDF attached.' : response.delivery.attachmentError ? ` Sent without PDF: ${response.delivery.attachmentError}` : ' No PDF attached.'
       setSendMessage(`${editorRevisionSource ? 'Updated quote email sent. The customer link now shows this version.' : 'Quote email sent. Delivery status will update below.'}${emailOutcome}`)
+      // The server marks a draft as SENT on first email; lock the editor to match.
+      if (!editorRevisionSource) markPublished(quoteId, response.quote?.publicToken)
       if (editorRevisionSource) {
-        setQuotes((current) => current.map((item) => item.id === saved.id ? { ...item, status: 'SENT' } : item))
+        setQuotes((current) => current.map((item) => item.id === quoteId ? { ...item, status: 'SENT' } : item))
         setSaveState('Updated quote sent')
       }
       setSendStatus('success')
@@ -1965,7 +2007,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
         )
       }
 
-      await loadDeliveries(saved.id)
+      await loadDeliveries(quoteId)
     } catch (requestError) {
       setSendMessage(requestError instanceof Error ? requestError.message : 'Unable to send quote email.')
       setSendStatus('error')
@@ -1980,17 +2022,25 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     setSendMessage('')
     setSendStatus(null)
     try {
-      const saved = await saveDraft(editor, editorQuoteId)
-      if (!saved) throw new Error('Draft queued offline. Reconnect and sync it before sending.')
-      if (saved.status === 'DRAFT') {
-        if (editorRevisionSource) throw new Error('Send the updated quote first so the customer link shows the latest version.')
-        const shared = await apiRequest<{ quote: { id: string; publicToken: string } }>(`/api/quotes/${saved.id}/share`, { method: 'POST' })
-        setSharedUrl(`${window.location.origin}/quote/${encodeURIComponent(shared.quote.publicToken)}`)
-        setQuotes((current) => current.map((quote) => quote.id === saved.id ? { ...quote, status: 'SENT', publicToken: shared.quote.publicToken } : quote))
+      // Only a draft can be saved. Publishing a draft turns it into a sent quote,
+      // which the server will not let us edit again.
+      const draft = isQuoteDraft(editorQuoteId)
+      let quoteId = editorQuoteId!
+      if (draft) {
+        const saved = await saveDraft(editor, editorQuoteId)
+        if (!saved) throw new Error('Draft queued offline. Reconnect and sync it before sending.')
+        quoteId = saved.id
+        if (saved.status === 'DRAFT') {
+          if (editorRevisionSource) throw new Error('Send the updated quote first so the customer link shows the latest version.')
+          const shared = await apiRequest<{ quote: { id: string; publicToken: string } }>(`/api/quotes/${saved.id}/share`, { method: 'POST' })
+          markPublished(saved.id, shared.quote.publicToken)
+          loadDeliveries(saved.id)
+        }
       }
-      const response = await apiRequest<{ message: string }>(`/api/quotes/${saved.id}/send-whatsapp`, { method: 'POST', body: JSON.stringify({ phone: sendPhone.trim() }) })
+      const response = await apiRequest<{ message: string }>(`/api/quotes/${quoteId}/send-whatsapp`, { method: 'POST', body: JSON.stringify({ phone: sendPhone.trim() }) })
       setSendMessage(response.message)
       setSendStatus('success')
+      void loadWhatsAppDeliveries(quoteId)
       if (activeBookshopEnquiryId) await apiRequest(`/api/bookshop-enquiries/${encodeURIComponent(activeBookshopEnquiryId)}`, { method: 'PATCH', body: JSON.stringify({ status: 'QUOTED' }) }).catch(() => undefined)
       if (activeScopeEnquiryId) await apiRequest(`/api/scope-enquiries/${encodeURIComponent(activeScopeEnquiryId)}`, { method: 'PATCH', body: JSON.stringify({ status: 'QUOTED' }) }).catch(() => undefined)
     } catch (requestError) {
@@ -2019,9 +2069,17 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
   const loadDeliveries = async (quoteId: string) => {
     try {
-      const response = await apiRequest<{ deliveries: QuoteDelivery[] }>(`/api/quotes/${quoteId}/deliveries`)
+      const response = await apiRequest<{ deliveries: QuoteDelivery[]; whatsAppDeliveries?: WhatsAppDelivery[] }>(`/api/quotes/${quoteId}/deliveries`)
       setDeliveries(response.deliveries)
+      setWhatsAppDeliveries(response.whatsAppDeliveries ?? [])
     } catch { /* deliveries may not exist yet */ }
+  }
+
+  const loadWhatsAppDeliveries = async (quoteId: string) => {
+    try {
+      const response = await apiRequest<{ deliveries: QuoteDelivery[]; whatsAppDeliveries?: WhatsAppDelivery[] }>(`/api/quotes/${quoteId}/deliveries`)
+      setWhatsAppDeliveries(response.whatsAppDeliveries ?? [])
+    } catch { /* WhatsApp sends are optional history */ }
   }
 
   const revokeQuoteLink = async () => {
@@ -2481,7 +2539,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
         {page === 'delivery-notes' && <section className="workspace-content sales-document-page"><div className="list-toolbar"><div><p className="workspace-eyebrow">Sales documents</p><h2>Delivery notes</h2><p>Record and share what has been delivered to a customer.</p></div></div><div className="workspace-panel sales-document-empty"><span className="sales-document-icon">⇢</span><h3>Delivery notes are not set up yet</h3><p>Jobs can track work progress today. A dedicated delivery note flow that creates, numbers, and shares customer delivery records still needs to be built.</p><button className="button button-secondary" type="button" onClick={() => changePage('jobs')}>Open jobs</button></div></section>}
 
-        {page === 'receipts' && <section className="workspace-content sales-document-page"><div className="list-toolbar"><div><p className="workspace-eyebrow">Sales documents</p><h2>Receipts</h2><p>Receipts are issued for payments recorded against an invoice.</p></div></div><div className="workspace-panel sales-document-empty"><span className="sales-document-icon">▣</span><h3>View receipts from invoices</h3><p>Open an invoice to see its payments, download each receipt, or email a receipt to the customer.</p><button className="button button-primary" type="button" onClick={() => changePage('invoices')}>Open invoices</button></div></section>}
+        {page === 'receipts' && business && <ReceiptsPanel business={business} canManageFinancials={user.teamRole !== 'MEMBER'} onOpenInvoices={() => changePage('invoices')} />}
 
         {page === 'reports' && business && <ReportsPanel onNavigate={(p) => changePage(p as Page)} />}
 
@@ -2503,6 +2561,12 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
               <section className="workspace-panel delivery-panel">
                 <div className="panel-heading"><div><h2>Email delivery status</h2><p>Track when your quote email was sent, delivered, or bounced.</p></div>{deliveries.some((d) => d.status === 'PENDING' || d.status === 'SENT') && <button className="button button-secondary" type="button" onClick={() => void resendQuoteEmail()} disabled={sending}>Resend</button>}</div>
                 <div className="table-scroll"><table className="data-table"><thead><tr><th>Recipient</th><th>Status</th><th>Sent</th><th>Delivered</th><th>Error</th></tr></thead><tbody>{deliveries.map((d) => <tr key={d.id}><td>{d.recipientEmail}</td><td><span className={`status-badge status-${d.status.toLowerCase()}`}>{d.status}</span></td><td>{d.sentAt ? new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(d.sentAt)) : '—'}</td><td>{d.deliveredAt ? new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(d.deliveredAt)) : '—'}</td><td>{d.errorMessage || '—'}</td></tr>)}</tbody></table></div>
+              </section>
+            )}
+            {whatsAppDeliveries.length > 0 && (
+              <section className="workspace-panel delivery-panel">
+                <div className="panel-heading"><div><h2>WhatsApp delivery status</h2><p>Quote links sent over WhatsApp. Resend from the Send quote dialog.</p></div></div>
+                <div className="table-scroll"><table className="data-table"><thead><tr><th>Recipient</th><th>Status</th><th>Sent</th><th>Error</th></tr></thead><tbody>{whatsAppDeliveries.map((d) => <tr key={d.id}><td>+{d.recipientPhone}</td><td><span className={`status-badge status-${d.status.toLowerCase()}`}>{d.status}</span></td><td>{d.sentAt ? new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(d.sentAt)) : '—'}</td><td>{d.errorMessage || '—'}</td></tr>)}</tbody></table></div>
               </section>
             )}
             {editorQuoteId && quotes.find((quote) => quote.id === editorQuoteId)?.status !== 'DRAFT' && <QuoteChatter quoteId={editorQuoteId} mode="business" readOnly={quotes.find((quote) => quote.id === editorQuoteId)?.status === 'EXPIRED'} />}
@@ -2809,7 +2873,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                 <section className="workspace-panel editor-section notes-section">
                   <label className="field-label">Notes<textarea className="input-control" rows={3} value={editor.notes} readOnly={editorReadOnly} disabled={editorReadOnly} onChange={(event) => updateEditor({ notes: event.target.value })} placeholder="Anything the customer should know" /></label>
                   <label className="field-label note-terms-field">Terms and conditions<textarea className="input-control" rows={4} value={editor.terms} readOnly={editorReadOnly} disabled={editorReadOnly} onChange={(event) => updateEditor({ terms: event.target.value })} placeholder="Payment, delivery, and validity terms" /></label>
-                  <label className="field-label note-payment-field">Payment details<textarea className="input-control" rows={3} value={editor.paymentInstructions} onChange={(event) => updateEditor({ paymentInstructions: event.target.value })} placeholder="Bank, M-Pesa Paybill/Till, or account details the customer should pay into" /></label>
+                  <label className="field-label note-payment-field">Payment details<textarea className="input-control" rows={3} value={editor.paymentInstructions} readOnly={editorReadOnly} disabled={editorReadOnly} onChange={(event) => updateEditor({ paymentInstructions: event.target.value })} placeholder="Bank, M-Pesa Paybill/Till, or account details the customer should pay into" /></label>
                   {/* Terms and payment text are always editable on a draft, whatever the quote status line says. */}
                   {!editorReadOnly && <p className="field-hint notes-helper">Terms and conditions and payment details start from your <button className="link-button" type="button" onClick={() => changePage('settings')}>Settings</button>. They are carried onto this quotation as editable text: change them here for this quote without touching your defaults. {(business?.terms ?? '') !== editor.terms && <button className="link-button" type="button" onClick={() => updateEditor({ terms: business?.terms ?? '' })}>Reset terms to your default</button>}</p>}
                 </section>
@@ -2906,7 +2970,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
               <label className="field-label">
                 <div className="field-label-row"><span>WhatsApp number</span><span className="field-hint-inline">{whatsAppSettings?.status === 'CONNECTED' ? `Sent from +${whatsAppSettings.phoneNumber}` : 'Connect WhatsApp in Settings first'}</span></div>
-                <input className="input-control" type="tel" value={sendPhone} onChange={(event) => setSendPhone(event.target.value)} placeholder="0712 345 678" />
+                <input className="input-control" type="tel" value={sendPhone} onChange={(event) => setSendPhone(event.target.value)} placeholder="0712 345 678, or +27 81 458 2715 for other countries" />
               </label>
 
               <label className="field-label">

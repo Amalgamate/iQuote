@@ -49,6 +49,7 @@ export const MARKETPLACE_LINKS = [
   { label: 'Explore', href: '/marketplace' },
   { label: 'Categories', href: '/marketplace#categories' },
   { label: 'Suppliers', href: '/marketplace/suppliers' },
+  { label: 'RFQs', href: '/marketplace/rfqs' },
   { label: 'China', href: '/marketplace/china' },
   // Country markets. These land on the suppliers list filtered to that country
   // rather than on a bespoke page: the list is the real inventory, so a market

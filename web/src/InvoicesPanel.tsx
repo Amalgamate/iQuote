@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { apiRequest, downloadAuthenticatedFile, formatMoney } from './api'
 import { ReceiptPdfDownloadLink } from './ReceiptPdf'
+import { receiptDeliveryLabel } from './receiptStatus'
 
 type Customer = { id: string; name: string; phone: string | null; email: string | null }
 type Business = { id: string; name: string; currency: string; email?: string | null; phone?: string | null; country?: string | null; documentDesign?: { design?: { email?: { attachPdf?: boolean } } } | null }
@@ -288,6 +289,8 @@ function InvoiceDetail({ invoice, business, customers, error, sendMessage, sendi
   const [receiptEmail, setReceiptEmail] = useState('')
   const [attachReceiptPdf, setAttachReceiptPdf] = useState(business?.documentDesign?.design?.email?.attachPdf ?? true)
   const [receiptSending, setReceiptSending] = useState(false)
+  const [receiptError, setReceiptError] = useState('')
+  const [receiptNotice, setReceiptNotice] = useState('')
   const [mpesaEnabled, setMpesaEnabled] = useState(false)
   const [mpesaPhone, setMpesaPhone] = useState('')
   const [mpesaAmount, setMpesaAmount] = useState(String(invoice.balanceDue.toFixed(2)))
@@ -322,6 +325,12 @@ function InvoiceDetail({ invoice, business, customers, error, sendMessage, sendi
   const hasReconciliationMismatch = Math.abs(invoice.amountPaid - paymentRowsTotal) > 0.01 || Math.abs(invoice.balanceDue - (invoice.total - paymentRowsTotal)) > 0.01
 
   useEffect(() => { invoiceUpdateRef.current = onInvoiceUpdate }, [onInvoiceUpdate])
+
+  // The receipt form sits below the payments table. Bring it into view when it opens so the user is never left
+  // wondering whether the click did anything.
+  useEffect(() => {
+    if (receiptTarget) document.getElementById('receipt-send-form')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }, [receiptTarget])
 
   useEffect(() => {
     if (!canManageFinancials || !customer?.id) return
@@ -423,17 +432,21 @@ function InvoiceDetail({ invoice, business, customers, error, sendMessage, sendi
     event.preventDefault()
     if (!receiptTarget) return
     setReceiptSending(true)
+    setReceiptError('')
+    setReceiptNotice('')
     try {
-      await apiRequest(`/api/payments/${receiptTarget.id}/send-receipt`, {
+      const sent = await apiRequest<{ delivery: { attachedPdf: boolean; pdfBytes: number | null; attachmentError: string | null } }>(`/api/payments/${receiptTarget.id}/send-receipt`, {
         method: 'POST',
         body: JSON.stringify({ recipientEmail: receiptEmail, attachPdf: attachReceiptPdf }),
       })
       const response = await apiRequest<InvoiceResponse>(`/api/invoices/${invoice.id}`)
       onInvoiceUpdate(response.invoice)
+      setReceiptNotice(`Receipt ${receiptTarget.receiptNumber} emailed to ${receiptEmail}.${sent.delivery.attachedPdf ? ` PDF attached (${Math.max(1, Math.ceil((sent.delivery.pdfBytes ?? 0) / 1024))} KB).` : sent.delivery.attachmentError ? ` Sent without PDF: ${sent.delivery.attachmentError}` : ' No PDF attached.'}`)
       setReceiptTarget(null)
       setReceiptEmail('')
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to send receipt.')
+      // Shown beside the form; the page-level alert is at the top and out of sight once the form has scrolled into view.
+      setReceiptError(requestError instanceof Error ? requestError.message : 'Unable to send receipt.')
       // Refresh invoice even on error — the API may have created a FAILED delivery record
       try {
         const refreshed = await apiRequest<InvoiceResponse>(`/api/invoices/${invoice.id}`)
@@ -554,6 +567,7 @@ function InvoiceDetail({ invoice, business, customers, error, sendMessage, sendi
           </div>
           <div className="table-action-group">{canManageFinancials && hasReconciliationMismatch && <button className="quiet-button" type="button" onClick={() => void reconcileInvoice()}>Reconcile totals</button>}{canManageFinancials && invoice.status !== 'CANCELLED' && invoice.status !== 'PAID' && <button className="button button-secondary" type="button" onClick={() => setShowPaymentForm(!showPaymentForm)}>{showPaymentForm ? 'Cancel' : 'Record payment'}</button>}</div>
         </div>
+        {receiptNotice && <div className="workspace-alert workspace-alert-success" role="status"><span>{receiptNotice}</span><button type="button" onClick={() => setReceiptNotice('')} aria-label="Dismiss">×</button></div>}
         <div className="cost-list">
           {payments.length > 0 ? (
             <div className="table-scroll">
@@ -570,12 +584,12 @@ function InvoiceDetail({ invoice, business, customers, error, sendMessage, sendi
                       <td>{formatMoney(payment.amount, payment.currency || invoice.currency)}{payment.isDeposit && <span className="deposit-badge" title="This payment was marked as a deposit">Deposit</span>}</td>
                       <td>{(payment.refunds?.length ?? 0) ? <>{formatMoney(payment.refunds!.reduce((sum, refund) => sum + Number(refund.amount), 0), payment.currency || invoice.currency)}<small>{payment.refunds!.map((refund) => `${refund.reason} · ${formatDate(refund.refundedAt)}`).join(' · ')}</small></> : '—'}</td>
                       <td><ReceiptPdfDownloadLink receipt={{ paymentId: payment.id, receiptNumber: payment.receiptNumber, invoiceNumber: payment.invoiceNumber ?? invoice.invoiceNumber, customerName: customer?.name ?? 'Customer', business, amount: payment.sourceAmount ?? payment.amount, currency: payment.currency || invoice.currency, method: paymentMethodNames[payment.method] ?? payment.method, reference: payment.reference, paymentDate: payment.paymentDate }} /></td>
-                      <td>{canManageFinancials && <div className="table-action-group">{payment.amount > (payment.refunds ?? []).reduce((sum, refund) => sum + Number(refund.amount), 0) && <button className="quiet-button" type="button" onClick={() => { setRefundTarget(payment); setRefundForm({ amount: (payment.amount - (payment.refunds ?? []).reduce((sum, refund) => sum + Number(refund.amount), 0)).toFixed(2), method: 'BANK_TRANSFER', reference: '', reason: '', confirmedExternally: false }); setRefundIdempotencyKey(crypto.randomUUID()) }}>Record refund</button>}{reallocationInvoices.length > 0 && <button className="quiet-button" type="button" disabled={(payment.refunds?.length ?? 0) > 0} title={(payment.refunds?.length ?? 0) ? 'Payments with refunds cannot be reallocated.' : undefined} onClick={() => { setReallocationTarget(payment); setReallocationAmount(payment.amount.toFixed(2)); setReallocationReason('') }}>Reallocate</button>}<button className="quiet-button" type="button" onClick={() => { setReceiptTarget(payment); setReceiptEmail(customer?.email ?? '') }}>Send receipt</button></div>}
+                      <td>{canManageFinancials && <div className="table-action-group">{payment.amount > (payment.refunds ?? []).reduce((sum, refund) => sum + Number(refund.amount), 0) && <button className="quiet-button" type="button" onClick={() => { setRefundTarget(payment); setRefundForm({ amount: (payment.amount - (payment.refunds ?? []).reduce((sum, refund) => sum + Number(refund.amount), 0)).toFixed(2), method: 'BANK_TRANSFER', reference: '', reason: '', confirmedExternally: false }); setRefundIdempotencyKey(crypto.randomUUID()) }}>Record refund</button>}{reallocationInvoices.length > 0 && <button className="quiet-button" type="button" disabled={(payment.refunds?.length ?? 0) > 0} title={(payment.refunds?.length ?? 0) ? 'Payments with refunds cannot be reallocated.' : undefined} onClick={() => { setReallocationTarget(payment); setReallocationAmount(payment.amount.toFixed(2)); setReallocationReason('') }}>Reallocate</button>}<button className="quiet-button" type="button" onClick={() => { setReceiptTarget(payment); setReceiptEmail(customer?.email ?? ''); setReceiptError(''); setReceiptNotice('') }}>Send receipt</button></div>}
                         {payment.receiptDeliveries && payment.receiptDeliveries.length > 0 && (
                           <div className="receipt-delivery-history">
                             {payment.receiptDeliveries.map((delivery) => (
                               <small key={delivery.id} className={`delivery-status delivery-${delivery.status.toLowerCase()}`}>
-                                {delivery.status === 'SENT' ? '✓ Receipt sent' : delivery.status === 'FAILED' ? '✗ Send failed' : '… Sending'} to {delivery.recipientEmail}{delivery.sentAt ? ` · ${formatDate(delivery.sentAt)}` : ''}
+                                {receiptDeliveryLabel(delivery.status).text} to {delivery.recipientEmail}{delivery.sentAt ? ` · ${formatDate(delivery.sentAt)}` : ''}
                                 {delivery.errorMessage && <span className="delivery-error"> — {delivery.errorMessage}</span>}
                                 {delivery.attachedPdf && <span> · PDF attached{delivery.pdfBytes ? ` (${(delivery.pdfBytes / 1024).toFixed(0)} KB)` : ''}</span>}
                                 {!delivery.attachedPdf && delivery.attachmentError && <span> · Sent without PDF: {delivery.attachmentError}</span>}
@@ -607,10 +621,11 @@ function InvoiceDetail({ invoice, business, customers, error, sendMessage, sendi
           <label className="field-label span-two">Reason<input className="input-control" required value={reallocationReason} onChange={(event) => setReallocationReason(event.target.value)} /></label>
           <div className="table-action-group span-two"><button className="button button-secondary" type="button" onClick={() => setReallocationTarget(null)}>Cancel</button><button className="button button-primary" type="submit" disabled={reallocationSaving}>{reallocationSaving ? 'Saving…' : 'Save reallocation'}</button></div>
         </form>}
-        {receiptTarget && <form className="cost-add-form refund-form" onSubmit={(event) => void sendReceipt(event)}>
+        {receiptTarget && <form id="receipt-send-form" className="cost-add-form refund-form" onSubmit={(event) => void sendReceipt(event)}>
           <div className="span-two"><strong>Send receipt for {receiptTarget.receiptNumber}</strong><p>Email a PDF receipt to the customer. They will receive it immediately at the address below.</p></div>
           <label className="field-label span-two">Recipient email<input className="input-control" type="email" required value={receiptEmail} onChange={(event) => setReceiptEmail(event.target.value)} placeholder="customer@example.com" /></label>
           <label className="span-two"><input type="checkbox" checked={attachReceiptPdf} onChange={(event) => setAttachReceiptPdf(event.target.checked)} /> Attach a PDF receipt. The email is sent without it if the PDF cannot be prepared.</label>
+          {receiptError && <p className="form-error span-two" role="alert">{receiptError}</p>}
           <div className="table-action-group span-two"><button className="button button-secondary" type="button" onClick={() => setReceiptTarget(null)}>Cancel</button><button className="button button-primary" type="submit" disabled={receiptSending}>{receiptSending ? 'Sending…' : 'Send receipt'}</button></div>
         </form>}
         {canManageFinancials && mpesaEnabled && invoice.status !== 'CANCELLED' && invoice.status !== 'PAID' && invoice.currency === 'KES' && <form className="cost-add-form mpesa-prompt-form" onSubmit={(event) => void sendMpesaPrompt(event)}>

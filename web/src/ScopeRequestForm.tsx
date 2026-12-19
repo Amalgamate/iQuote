@@ -294,8 +294,12 @@ export default function ScopeRequestForm({ requestSlug }: { requestSlug: string 
           </div>
           <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>
             <button className="mp-btn mp-btn-outline" type="button" onClick={() => { void navigator.clipboard.writeText(reference).then(() => setReferenceCopied(true)) }}>{referenceCopied ? 'Reference copied' : 'Copy reference'}</button>
+            <a className="mp-btn mp-btn-outline" href="/my-requests">See my requests</a>
             <a className="mp-btn mp-btn-outline" href="/marketplace">Back to Marketplace</a>
           </div>
+          <p className="enquiry-confirm-hint">
+            Use your phone number to see this request and any others in <a href="/my-requests">My requests</a>.
+          </p>
         </div>
         <PublicFooter market />
       </div>

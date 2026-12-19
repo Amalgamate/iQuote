@@ -308,10 +308,16 @@ export default function BooklistEnquiryForm({ businessId }: { businessId?: strin
             <button className="mp-btn mp-btn-outline" type="button" onClick={() => { void navigator.clipboard.writeText(referenceNumber).then(() => setReferenceCopied(true)) }}>
               {referenceCopied ? 'Reference copied' : 'Copy reference'}
             </button>
+            <a className="mp-btn mp-btn-outline" href="/my-requests">
+              See my requests
+            </a>
             <button className="mp-btn mp-btn-outline" type="button" onClick={leaveForDirectory}>
               Back to shops
             </button>
           </div>
+          <p className="enquiry-confirm-hint">
+            Installed the app? Use your phone number to see this request and any others in <a href="/my-requests">My requests</a>.
+          </p>
           <ShopPoweredBy />
         </div>
       </div>

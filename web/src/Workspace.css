@@ -1,6 +1,7 @@
 .workspace-root,
 .public-quote-page {
   min-height: 100vh;
+  min-height: 100dvh;
   color: #1c1917;
   background: #f7f6f3;
   font-family: Inter, 'Segoe UI', sans-serif;
@@ -778,6 +779,7 @@
 
 .workspace-loading {
   min-height: 100vh;
+  min-height: 100dvh;
   display: grid;
   place-items: center;
   color: #57534e;
@@ -794,6 +796,7 @@
   position: sticky;
   top: 0;
   height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   padding: 20px 12px 14px;
@@ -877,7 +880,7 @@
 .sidebar-business-copy small { color: #176b4b; font-size: 10px; font-weight: 650; }
 
 .act-as-backdrop { position: fixed; z-index: 1300; inset: 0; display: grid; padding: 24px 16px; place-items: start center; background: rgb(13 29 22 / 46%); overflow: auto; }
-.act-as-dialog { display: grid; width: min(720px, 100%); max-height: calc(100vh - 48px); gap: 14px; padding: 22px; border-radius: 16px; background: #fff; box-shadow: 0 24px 70px rgb(11 32 23 / 26%); animation: workspace-drawer-in .18s ease-out; }
+.act-as-dialog { display: grid; width: min(720px, 100%); max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px); gap: 14px; padding: 22px; border-radius: 16px; background: #fff; box-shadow: 0 24px 70px rgb(11 32 23 / 26%); animation: workspace-drawer-in .18s ease-out; }
 .act-as-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
 .act-as-header h2 { margin: 2px 0 6px; color: #172b23; font: 500 24px/1.15 Georgia, "Times New Roman", serif; letter-spacing: -.03em; }
 .act-as-header p { margin: 0; max-width: 52ch; color: #75837b; font-size: 12.5px; line-height: 1.55; }
@@ -2633,4 +2636,164 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
   .quote-composer-sheet > .notes-section .note-terms-field,
   .quote-composer-sheet > .notes-section .note-payment-field,
   .quote-composer-sheet > .notes-section .notes-helper { grid-column: auto; }
+}
+
+/* ─── Mobile Phase 3: tables become cards on phones ─────────────────────────
+   Below 640px every `.data-table` stops being a wide grid inside a scroller.
+   Each row is a card; the header row is clipped (not removed, so screen readers
+   still announce it) and each cell prints its column heading from
+   `data-label` (set from the header cells at runtime by `enhanceDataTables` in
+   main.tsx). Cells that only hold a button or action group stay a right-aligned
+   footer row with no label.
+   The `[data-table-cards]` guard means a table that has not been enhanced (or
+   was re-rendered before the observer caught it) keeps the old scroll layout,
+   never an unlabelled stack. Rules are `.workspace-root`-scoped so the
+   marketing and marketplace pages, which do not use this shell, are untouched. */
+@media (max-width: 640px) {
+  /* A table inside a horizontal scroller no longer needs to scroll on its own. */
+  .workspace-root .table-scroll {
+    overflow-x: visible;
+  }
+
+  .workspace-root table.data-table[data-table-cards] {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    border-collapse: separate;
+    font-size: 13px;
+  }
+
+  .workspace-root table.data-table[data-table-cards] thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .workspace-root table.data-table[data-table-cards] tbody {
+    display: grid;
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .workspace-root table.data-table[data-table-cards] tbody tr {
+    display: block;
+    padding: 13px 14px;
+    border: 1px solid #e3eae4;
+    border-radius: 12px;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgb(23 44 34 / 4%);
+    cursor: default;
+  }
+
+  .workspace-root table.data-table[data-table-cards] tbody tr:hover {
+    background: #ffffff;
+  }
+
+  .workspace-root table.data-table[data-table-cards] td {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 0;
+    padding: 6px 0;
+    border: 0 !important;
+    color: #3c4d43;
+    font-size: 13px;
+    line-height: 1.45;
+    text-align: right;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* No label or omitted on purpose (e.g. a row with only a button): show as-is. */
+  .workspace-root table.data-table[data-table-cards] td[data-label]::before {
+    content: attr(data-label);
+    flex: 0 0 auto;
+    max-width: 45%;
+    color: #65756b;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: .045em;
+    text-align: left;
+    text-transform: uppercase;
+  }
+
+  /* No label (omitted on purpose, or the cell is empty): the value sits flush. */
+  .workspace-root table.data-table[data-table-cards] td:not(:first-child) {
+    padding-top: 5px;
+    text-align: right;
+  }
+
+  /* A cell whose contents are wider than the card (a long link, a stack of
+     buttons, an inline form) wraps rather than pushing the card off-screen. */
+  .workspace-root table.data-table[data-table-cards] td > * {
+    max-width: 100%;
+  }
+
+  .workspace-root table.data-table[data-table-cards] td input,
+  .workspace-root table.data-table[data-table-cards] td select {
+    min-width: 0;
+  }
+
+  .workspace-root table.data-table[data-table-cards] td:first-child {
+    display: block;
+    padding: 0 0 9px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid #eff2ef !important;
+    color: #20362b;
+    font-size: 14px;
+    font-weight: 650;
+    text-align: left;
+  }
+
+  .workspace-root table.data-table[data-table-cards] td:first-child::before {
+    display: none;
+  }
+
+  .workspace-root table.data-table[data-table-cards] td:first-child strong {
+    display: inline-block;
+    color: #20362b;
+    font-size: 14px;
+    font-weight: 650;
+  }
+
+  .workspace-root table.data-table[data-table-cards] td:first-child small {
+    display: block;
+    margin-top: 2px;
+    font-weight: 400;
+  }
+
+  .workspace-root table.data-table[data-table-cards] td:not(:first-child) > * {
+    margin-left: auto;
+  }
+
+  .workspace-root table.data-table[data-table-cards] .table-action-group {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .workspace-root table.data-table[data-table-cards] td:empty {
+    display: none;
+  }
+
+  /* Row that is only a title/label sits quietly as a plain bar. */
+  .workspace-root table.data-table[data-table-cards] tbody tr:has(> td:only-child) {
+    padding: 8px 14px;
+    box-shadow: none;
+    background: #fafcfb;
+  }
+
+  .workspace-root table.data-table[data-table-cards] tbody tr:has(> td:only-child) td {
+    padding: 0;
+    margin: 0;
+    border: 0 !important;
+  }
 }
