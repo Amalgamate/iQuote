@@ -56,6 +56,16 @@ async function main() {
     ])
     if (!itemCount) await prisma.industryPackItem.createMany({ data: definition.services.map((item, itemOrder) => ({ packId: pack.id, name: item.name, category: item.category, subcategory: item.subcategory, kind: item.kind, unit: item.unit, defaultPrice: item.defaultPrice ?? 0, description: item.description, publisher: item.publisher, gradeLevel: item.gradeLevel, source: 'SYSTEM', sortOrder: itemOrder })) })
     if (!templateCount) await prisma.industryPackTemplate.createMany({ data: definition.templates.map((template) => ({ packId: pack.id, name: template.name, description: template.description, workflow: template.workflow, lineItems: template.lineItems, defaultNotes: template.defaultNotes, defaultTerms: template.defaultTerms })) })
+    // An existing pack never picks up new starter items from this file (itemCount > 0
+    // above skips the whole createMany). A catalogue-only shelf added to an existing
+    // pack has to be inserted on its own, once: the category name is the key.
+    const shelfEntries = definition.services.filter((item) => item.catalogueOnly)
+    if (shelfEntries.length) {
+      const existing = await prisma.industryPackItem.findMany({ where: { packId: pack.id }, select: { category: true, name: true } })
+      const present = new Set(existing.map((item) => item.category.trim().toLowerCase()))
+      const missing = shelfEntries.filter((item) => !present.has(item.category.trim().toLowerCase()))
+      if (missing.length) await prisma.industryPackItem.createMany({ data: missing.map((item) => ({ packId: pack.id, name: item.name, category: item.category, subcategory: item.subcategory, kind: item.kind, unit: item.unit, defaultPrice: item.defaultPrice ?? 0, description: item.description, publisher: item.publisher, gradeLevel: item.gradeLevel, source: 'SYSTEM', sortOrder: definition.services.indexOf(item) })) })
+    }
   }
   console.log(`Seeded metadata for ${definitions.length} industry packs.`)
 }

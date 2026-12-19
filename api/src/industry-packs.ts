@@ -18,6 +18,13 @@ export type StarterServiceItem = {
   variant?: string
   barcode?: string
   defaultPrice?: number
+  /**
+   * Set on catalogue-shelf entries — a PRODUCT starter that exists only to declare an
+   * extra category for the pack. It shows in the category list (catalogueCategoriesForPack)
+   * but is not seeded into a new workspace's price book, because starter items are the
+   * pack's own services; a shelf entry is just a container for the owner's products.
+   */
+  catalogueOnly?: boolean
 }
 
 export type StarterQuoteTemplate = {
@@ -107,7 +114,22 @@ const packs: Record<string, IndustryPack> = {
       { name: 'Electrical call-out', category: 'Visit & diagnosis', kind: 'SERVICE', description: 'Attend site and assess the electrical request.', unit: 'visit' },
       { name: 'Electrical fault finding', category: 'Inspection', kind: 'SERVICE', description: 'Trace and diagnose an electrical fault.', unit: 'hour' },
       { name: 'Electrical installation labour', category: 'Labour', kind: 'SERVICE', description: 'Installation or repair labour.', unit: 'hour' },
-      { name: 'Electrical parts and fittings', category: 'Materials', kind: 'PRODUCT', description: 'Cables, fittings, switches, and parts.', unit: 'item' },
+      // Electrical products are filed under their own shelf categories rather than the
+      // generic "Materials". Each shelf below is catalogue-only: it exists so an
+      // electrical business can file a product under it (catalogueCategoriesForPack
+      // reads every starter), but it is not seeded as a starter item into new workspaces.
+      { name: 'Cables & wiring', category: 'Cables & Wiring', kind: 'PRODUCT', unit: 'item', description: 'Twin & earth, single core, and flexible cables, in their sizes and lengths.', catalogueOnly: true },
+      { name: 'Circuit protection', category: 'Circuit Protection', kind: 'PRODUCT', unit: 'item', description: 'MCBs, MCCBs, RCDs, fuses, and breaker accessories.', catalogueOnly: true },
+      { name: 'Switches & sockets', category: 'Switches & Sockets', kind: 'PRODUCT', unit: 'item', description: 'Light switches, sockets, cooker and USB units, and dimmers.', catalogueOnly: true },
+      { name: 'Lighting', category: 'Lighting', kind: 'PRODUCT', unit: 'item', description: 'LED bulbs and tubes, fittings, floodlights, and lighting controls.', catalogueOnly: true },
+      { name: 'Distribution boards', category: 'Distribution Boards', kind: 'PRODUCT', unit: 'item', description: 'Consumer units, distribution boards, and their accessories.', catalogueOnly: true },
+      { name: 'Fans & heating', category: 'Fans & Heating', kind: 'PRODUCT', unit: 'item', description: 'Ceiling, wall, and exhaust fans, water heaters, and heaters.', catalogueOnly: true },
+      { name: 'Conduit & trunking', category: 'Conduit & Trunking', kind: 'PRODUCT', unit: 'item', description: 'PVC and flexible conduit, trunking, and their accessories.', catalogueOnly: true },
+      { name: 'Extensions & adaptors', category: 'Extensions & Adaptors', kind: 'PRODUCT', unit: 'item', description: 'Extension leads, multi-adaptors, and travel adaptors.', catalogueOnly: true },
+      { name: 'Industrial plugs & sockets', category: 'Industrial Plugs & Sockets', kind: 'PRODUCT', unit: 'item', description: 'Industrial plugs, sockets, and connectors.', catalogueOnly: true },
+      { name: 'Switchgear', category: 'Switchgear', kind: 'PRODUCT', unit: 'item', description: 'Changeover switches, isolators, and panel switchgear.', catalogueOnly: true },
+      { name: 'Motor control', category: 'Motor Control', kind: 'PRODUCT', unit: 'item', description: 'Starters, contactors, overloads, and motor control gear.', catalogueOnly: true },
+      { name: 'Electrical materials', category: 'Materials', kind: 'PRODUCT', description: 'Cables, fittings, switches, and parts.', unit: 'item' },
       { name: 'Testing and handover', category: 'Inspection', kind: 'SERVICE', description: 'Test the completed work and hand it over.', unit: 'job' },
     ],
     templates: [
@@ -705,6 +727,16 @@ export function catalogueCategoriesForPack(pack: IndustryPack | null | undefined
     byName.get(name)!.add(kind)
   }
   return [...byName.entries()].map(([name, kinds]) => ({ name, kinds: [...kinds] }))
+}
+
+/**
+ * The pack as a new workspace is seeded: the services and templates, minus the
+ * catalogue-only shelf entries (a PRODUCT starter that exists only so its category is
+ * offered by catalogueCategoriesForPack). A shelf entry is not a starter item the
+ * customer sees in their price book.
+ */
+export function seedableIndustryPack(pack: IndustryPack): IndustryPack {
+  return { services: pack.services.filter((item) => !item.catalogueOnly), templates: pack.templates }
 }
 
 export type CatalogueCategoryCheck =

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { INDUSTRY_MATCH_THRESHOLD, matchIndustryPack, scoreIndustryPack, suggestIndustryPacks } from '../src/industry-match.js'
-import { catalogueCategoriesForPack, catalogueCategoryOptions, checkCatalogueCategory, getIndustryPack, getLegacyIndustryPackDefinitions } from '../src/industry-packs.js'
+import { catalogueCategoriesForPack, catalogueCategoryOptions, checkCatalogueCategory, getIndustryPack, getLegacyIndustryPackDefinitions, seedableIndustryPack } from '../src/industry-packs.js'
 
 /**
  * Tests from docs/marketplace/INDUSTRY_COVERAGE_AUDIT.md §8.
@@ -256,5 +256,30 @@ describe('catalogue category guardrail', () => {
     for (const category of ['Planning', 'Deliverables', 'Materials & expenses', 'Field work', 'Textbooks']) {
       expect(checkCatalogueCategory(cleaning, category, { kind: 'SERVICE', existingCategories: [category] }).ok).toBe(false)
     }
+  })
+})
+
+describe('electrical product shelf categories', () => {
+  it('offers electrical products a shelf category for every grouping, all PRODUCT-only', async () => {
+    const electrical = await getIndustryPack('Electrical')
+    const categories = catalogueCategoriesForPack(electrical)
+    const productShelves = categories.filter((option) => option.kinds.includes('PRODUCT')).map((option) => option.name)
+    expect(productShelves).toEqual(expect.arrayContaining(['Cables & Wiring', 'Circuit Protection', 'Switches & Sockets', 'Lighting', 'Distribution Boards', 'Fans & Heating', 'Conduit & Trunking', 'Extensions & Adaptors', 'Industrial Plugs & Sockets', 'Switchgear', 'Motor Control', 'Materials']))
+    // Shelf entries are product shelves only — nothing extra becomes a service category.
+    expect(categories.filter((option) => option.kinds.includes('SERVICE')).map((option) => option.name)).toEqual(['Visit & diagnosis', 'Inspection', 'Labour'])
+    // The shelves are catalogue-only: they must not be seeded as starter items...
+    const seededCategories = seedableIndustryPack(electrical).services.map((item) => item.category)
+    expect(new Set(seededCategories)).toEqual(new Set(['Visit & diagnosis', 'Inspection', 'Labour', 'Materials']))
+    expect(seededCategories).toHaveLength(5)
+    // ...but the pack still accepts them on a save, and still refuses them for a service.
+    expect(checkCatalogueCategory(electrical, 'Circuit Protection', { kind: 'PRODUCT' })).toEqual({ ok: true, category: 'Circuit Protection' })
+    expect(checkCatalogueCategory(electrical, 'Distribution Boards', { kind: 'PRODUCT' }).ok).toBe(true)
+    expect(checkCatalogueCategory(electrical, 'Lighting', { kind: 'SERVICE' }).ok).toBe(false)
+  })
+
+  it('does not leak an electrical shelf category into another pack', async () => {
+    const cleaning = await getIndustryPack('Cleaning services')
+    expect(checkCatalogueCategory(cleaning, 'Circuit Protection', { kind: 'PRODUCT' }).ok).toBe(false)
+    expect(checkCatalogueCategory(cleaning, 'Materials', { kind: 'PRODUCT' }).ok).toBe(true)
   })
 })

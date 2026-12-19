@@ -14,7 +14,7 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { basename, join, extname, resolve, sep } from 'node:path'
 import sizeOf from 'image-size'
-import { catalogueCategoryOptions, checkCatalogueCategory, genericIndustryPack, getIndustryPack, setIndustryPackResolver } from './industry-packs.js'
+import { catalogueCategoryOptions, checkCatalogueCategory, genericIndustryPack, getIndustryPack, seedableIndustryPack, setIndustryPackResolver } from './industry-packs.js'
 import { matchIndustryPack, suggestIndustryPacks } from './industry-match.js'
 import { initiateNcbaStkPush, ncbaPlanPrice, ncbaStkConfigured, normalizeKenyanPhone, queryNcbaStkPush, setPlatformNcbaConfig } from './ncba-client.js'
 import { initiateMerchantStkPush, NcbaMerchantRequestError, normalizeCustomerPhone, normalizeKenyanMobile, normalizeMerchantCode, queryMerchantStkPush, verifyNotificationHash } from './customer-mpesa.js'
@@ -915,7 +915,7 @@ async function ensureIndustryDefaults(organisationId: string) {
   if (!organisation) return
   const pack = await getIndustryPack(organisation.businessType)
   await prisma.serviceItem.createMany({
-    data: pack.services.map((item) => ({ organisationId, ...item, isStarter: true })),
+    data: seedableIndustryPack(pack).services.map((item) => ({ organisationId, ...item, isStarter: true })),
     skipDuplicates: true,
   })
   await prisma.quoteTemplate.createMany({
@@ -1802,7 +1802,7 @@ app.post('/api/auth/google/signup', publicRateLimit, async (req, res) => {
             'United Kingdom': 'GBP', 'United States': 'USD',
           } as Record<string, string>)[country] ?? 'USD',
           quotePrefix: 'QT',
-          serviceItems: { create: industryPack.services.map((item) => ({ ...item, isStarter: true })) },
+          serviceItems: { create: seedableIndustryPack(industryPack).services.map((item) => ({ ...item, isStarter: true })) },
           quoteTemplates: { create: industryPack.templates.map((template) => ({ ...template, isStarter: true })) },
           activeUsers: { connect: { id: created.id } },
           subscription: { create: { plan, status: 'TRIALING', trialEndsAt, simulated: true } },
@@ -1893,7 +1893,7 @@ app.post('/api/auth/register', async (req, res) => {
           Tunisia: 'TND', Zimbabwe: 'ZWG', Eswatini: 'SZL', 'United Kingdom': 'GBP', 'United States': 'USD',
         } as Record<string, string>)[country] ?? 'USD',
         quotePrefix: 'QT',
-        serviceItems: { create: industryPack.services.map((item) => ({ ...item, isStarter: true })) },
+        serviceItems: { create: seedableIndustryPack(industryPack).services.map((item) => ({ ...item, isStarter: true })) },
         quoteTemplates: { create: industryPack.templates.map((template) => ({ ...template, isStarter: true })) },
         activeUsers: { connect: { id: created.id } },
         subscription: { create: { plan, status: 'TRIALING', trialEndsAt, simulated: true } },
@@ -8627,7 +8627,7 @@ app.post('/api/business/setup', requireAuth, async (req, res) => {
           paymentInstructions,
           terms,
           activeUsers: { connect: { id: user.id } },
-          serviceItems: { create: industryPack.services.map((item) => ({ ...item, isStarter: true })) },
+          serviceItems: { create: seedableIndustryPack(industryPack).services.map((item) => ({ ...item, isStarter: true })) },
           quoteTemplates: { create: industryPack.templates.map((template) => ({ ...template, isStarter: true })) },
           subscription: { create: { plan: 'STARTER', status: 'TRIALING', trialEndsAt, simulated: true } },
         },
