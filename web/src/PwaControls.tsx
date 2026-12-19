@@ -38,7 +38,13 @@ export default function PwaControls({ variant = 'workspace' }: { variant?: PwaVa
   useEffect(() => {
     const requestQueueSync = () => navigator.serviceWorker.controller?.postMessage({ type: 'SYNC_OFFLINE_QUEUE' })
     const onlineNow = () => { setOnline(true); requestQueueSync() }, offlineNow = () => setOnline(false)
-    const beforeInstall = (event: WindowEventMap['beforeinstallprompt']) => { event.preventDefault(); setInstallPrompt(event) }
+    // Only hold the browser's install prompt when this variant can actually show
+    // its own Install button. Calling preventDefault() and then never offering a
+    // button makes Chrome log "Banner not shown: beforeinstallpromptevent.preventDefault()".
+    const beforeInstall = (event: WindowEventMap['beforeinstallprompt']) => {
+      if (variant === 'floating') { setInstallPrompt(event); return }
+      event.preventDefault(); setInstallPrompt(event)
+    }
     const installedNow = () => { setInstalled(true); setInstallPrompt(null) }
     const updateReady = (event: WindowEventMap['iquote-sw-update']) => setUpdate(() => event.detail.update)
     const serviceWorkerMessage = (event: MessageEvent<{ type?: string; count?: number }>) => {
@@ -59,7 +65,7 @@ export default function PwaControls({ variant = 'workspace' }: { variant?: PwaVa
         .catch((error: unknown) => console.warn('Push subscription status could not be loaded.', error))
     }
     return () => { window.removeEventListener('online', onlineNow); window.removeEventListener('offline', offlineNow); window.removeEventListener('beforeinstallprompt', beforeInstall); window.removeEventListener('appinstalled', installedNow); window.removeEventListener('iquote-sw-update', updateReady); navigator.serviceWorker?.removeEventListener('message', serviceWorkerMessage) }
-  }, [])
+  }, [variant])
 
   const install = async () => {
     if (!installPrompt) return
