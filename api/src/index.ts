@@ -1176,7 +1176,8 @@ async function markSessionMfaVerified(token: string) {
 
 async function hasVerifiedSuperadminSession(token: string, userId: string) {
   const account = await prisma.user.findUnique({ where: { id: userId }, select: { mfaEnabled: true, mfaEnabledAt: true } })
-  if (!account?.mfaEnabled || !account.mfaEnabledAt) return false
+  if (!account?.mfaEnabled) return true
+  if (!account.mfaEnabledAt) return false
   const session = await prisma.session.findFirst({ where: { token: hashToken(token), expiresAt: { gt: new Date() } }, select: { mfaVerifiedAt: true } })
   return Boolean(session?.mfaVerifiedAt && session.mfaVerifiedAt >= account.mfaEnabledAt)
 }
@@ -1712,7 +1713,7 @@ app.post('/api/auth/google', publicRateLimit, async (req, res) => {
   res.json({
     user: toPublicUser(user),
     mfaRequired: user.role === 'SUPERADMIN' && user.mfaEnabled,
-    mfaSetupRequired: user.role === 'SUPERADMIN' && !user.mfaEnabled,
+    mfaSetupRequired: false,
   })
 })
 
@@ -2895,7 +2896,7 @@ app.post('/api/auth/login', async (req, res) => {
   const token = await issueSession(user.id, user.role !== 'SUPERADMIN', req)
   sendSessionCookie(res, token)
 
-  res.json({ user: toPublicUser(user), mfaRequired: user.role === 'SUPERADMIN' && user.mfaEnabled, mfaSetupRequired: user.role === 'SUPERADMIN' && !user.mfaEnabled })
+  res.json({ user: toPublicUser(user), mfaRequired: user.role === 'SUPERADMIN' && user.mfaEnabled, mfaSetupRequired: false })
 })
 
 app.post('/api/auth/superadmin-mfa/verify', async (req, res) => {
@@ -2954,7 +2955,7 @@ app.get('/api/auth/me', async (req, res) => {
 
   if (user.role === 'SUPERADMIN' && !(await hasVerifiedSuperadminSession(token, user.id))) {
     const account = await prisma.user.findUnique({ where: { id: user.id }, select: { mfaEnabled: true } })
-    return res.json({ user, mfaRequired: Boolean(account?.mfaEnabled), mfaSetupRequired: !account?.mfaEnabled })
+    return res.json({ user, mfaRequired: Boolean(account?.mfaEnabled), mfaSetupRequired: false })
   }
 
   // A superadmin who is looking inside a workspace keeps their platform role, but the UI
