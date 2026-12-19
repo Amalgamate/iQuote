@@ -1,0 +1,3 @@
+# Deploy scripts run on Linux hosts — always keep LF line endings.
+deploy/*.sh text eol=lf
+deploy/*.conf text eol=lf
