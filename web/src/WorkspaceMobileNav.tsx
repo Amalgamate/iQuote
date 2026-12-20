@@ -13,9 +13,9 @@ export type NavKey =
   | 'invoices' | 'delivery-notes' | 'receipts' | 'profit-loss' | 'expenses'
   | 'chart-of-accounts' | 'reports' | 'team' | 'settings' | 'editor'
   | 'conversation' | 'suppliers' | MarketplacePage | 'procurement'
-  | 'price-lists' | 'restocking' | 'booklist-requests' | 'scope-requests'
+  | 'price-lists' | 'restocking'
 
-export type NavItem = { key: NavKey; label: string; glyph: string; primary?: boolean }
+export type NavItem = { key: NavKey; label: string; glyph: string; primary?: boolean; count?: number; isNew?: boolean }
 export type NavGroup = { title: string; items: NavItem[] }
 
 /** One of the four fixed destinations on the tab bar. */
@@ -55,7 +55,7 @@ export function assertPrimaryMatchesGroups(groups: NavGroup[]): void {
   }
 }
 
-/** A sidebar-only extra that is not a `NavGroup` member (dynamic label / count). */
+/** A sidebar-only destination outside the regular navigation groups. */
 export type ExtraNavItem = { key: NavKey; label: string; glyph: string; count?: number; isNew?: boolean }
 
 export function WorkspaceTabBar({
@@ -196,6 +196,9 @@ export function WorkspaceMoreSheet({
                     >
                       <span className="workspace-more-glyph" aria-hidden="true">{item.glyph}</span>
                       <span className="workspace-more-label">{item.label}</span>
+                      {(item.count ?? 0) > 0 && (
+                        <span className={`workspace-more-count ${item.isNew ? 'is-new' : ''}`}>{item.count}</span>
+                      )}
                       <span className="workspace-more-chevron" aria-hidden="true">›</span>
                     </button>
                   ))}
@@ -224,7 +227,7 @@ export function WorkspaceMoreSheet({
           ))}
           {extras.length > 0 && (
             <div className="workspace-more-group">
-              <span className="workspace-more-group-label">Requests</span>
+              <span className="workspace-more-group-label">More</span>
               <div className="workspace-more-items">
                 {extras.map((item) => (
                   <button

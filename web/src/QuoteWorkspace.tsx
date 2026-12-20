@@ -135,7 +135,7 @@ type AiDraftResponse = {
   questions: string[]
   warnings: string[]
 }
-type Page = 'dashboard' | 'quotes' | 'contacts' | InboxPage | 'services' | 'jobs' | 'invoices' | 'delivery-notes' | 'receipts' | 'profit-loss' | 'expenses' | 'chart-of-accounts' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation' | 'suppliers' | MarketplacePage | 'procurement' | 'price-lists' | 'restocking' | 'booklist-requests' | 'scope-requests'
+type Page = 'dashboard' | 'quotes' | 'contacts' | InboxPage | 'services' | 'jobs' | 'invoices' | 'delivery-notes' | 'receipts' | 'profit-loss' | 'expenses' | 'chart-of-accounts' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation' | 'suppliers' | MarketplacePage | 'procurement' | 'price-lists' | 'restocking'
 type ChartRange = '7D' | '30D' | '90D' | '1Y'
 type CustomerForm = { id: string; name: string; phone: string; email: string }
 type EmailSettings = { provider: 'PLATFORM' | 'CUSTOM'; senderName: string; senderEmail: string; customDomain: string; domainStatus: string; domainRecords: unknown[] | null; apiKeySet: boolean; encryptionReady: boolean; platformSenderAvailable: boolean }
@@ -2157,7 +2157,11 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   // Open a request inside the Inbox, where the conversation lives.
   const openInbox = (target: InboxOpenTarget | null = null) => {
     setInboxOpenTarget(target)
-    changePage(target ? inboxPageForChannel(inboxChannelForTarget(target)) : 'inbox')
+    changePage(target?.kind === 'enquiry' ? 'inbox' : target ? inboxPageForChannel(inboxChannelForTarget(target)) : 'inbox')
+  }
+  const openInboxRequests = () => {
+    setInboxOpenTarget(null)
+    changePage('inbox-requests')
   }
   const openEnquiryInInbox = (enquiryId: string) => {
     openInbox({ kind: 'enquiry', enquiryId })
@@ -2175,7 +2179,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     changePage('quotes')
     setQuoteStatusFilter('APPROVED')
   }
-  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'booklist-requests' ? 'Booklist requests' : page === 'scope-requests' ? `${currentScope.label} requests` : page === 'contacts' || isInboxPage(page) ? 'Operations Desk' : page === 'services' || page === 'price-lists' ? 'Catalogue & pricing' : page === 'jobs' ? 'Projects' : page === 'invoices' ? 'Invoices' : page === 'delivery-notes' ? 'Delivery notes' : page === 'receipts' ? 'Receipts' : page === 'profit-loss' ? 'Profit & loss' : page === 'expenses' ? 'Expenses' : page === 'chart-of-accounts' ? 'Chart of accounts' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : isMarketplacePage(page) ? 'Marketplace' : page === 'procurement' ? 'Procurement' : page === 'restocking' ? 'Restocking' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
+  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'inbox-requests' ? (isBookshop ? 'Booklist requests' : `${currentScope.label} requests`) : page === 'contacts' || isInboxPage(page) ? 'Operations Desk' : page === 'services' || page === 'price-lists' ? 'Catalogue & pricing' : page === 'jobs' ? 'Projects' : page === 'invoices' ? 'Invoices' : page === 'delivery-notes' ? 'Delivery notes' : page === 'receipts' ? 'Receipts' : page === 'profit-loss' ? 'Profit & loss' : page === 'expenses' ? 'Expenses' : page === 'chart-of-accounts' ? 'Charts' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : isMarketplacePage(page) ? 'Marketplace' : page === 'procurement' ? 'Procurement' : page === 'restocking' ? 'Restocking' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
 
   /*
    * One nav definition, three consumers: the desktop sidebar, the mobile tab bar
@@ -2220,13 +2224,6 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   // in the sheet) or drop it from both.
   if (import.meta.env.DEV) assertPrimaryMatchesGroups(visibleNavGroups)
 
-  // Booklist / scope requests are sidebar-only extras (they are not `Page` items in
-  // `navGroups` because their label is dynamic), so the More sheet takes them as a
-  // separate list rather than pretending they belong to a group.
-  const requestNavItem = isBookshop
-    ? { key: 'booklist-requests' as Page, label: 'Booklist requests', count: bookshopEnquiryCount, isNew: bookshopNewCount > 0 }
-    : { key: 'scope-requests' as Page, label: `${currentScope.label} requests`, count: scopeEnquiryCount, isNew: scopeNewCount > 0 }
-
   // A destination reached some other way (deep link, notification, another tab)
   // must not leave the More sheet open over the new page. Escape handling and the
   // scroll lock live in `WorkspaceMoreSheet`, which owns the sheet's lifecycle.
@@ -2235,6 +2232,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     setMoreSheetOpen(false)
     if (destination === 'services') { changeCatalogueView(catalogueKindFilter); return }
     if (destination === 'contacts') { setContactsRoleFilter('ALL'); changePage('contacts'); return }
+    if (destination === 'inbox-requests') { openInboxRequests(); return }
     changePage(destination)
   }
 
@@ -2255,8 +2253,11 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
         <button type="button" className={`app-nav-item ${isInboxPage(page) ? 'active' : ''}`} onClick={() => changePage('inbox')}><span className="nav-icon nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span>{inboxUnreadCount > 0 && <small className="nav-count-new">{inboxUnreadCount > 99 ? '99+' : inboxUnreadCount}</small>}</button>
         {isInboxPage(page) && INBOX_NAV_ITEMS.slice(1).map((section) => {
           const disconnected = (section.channel === 'FACEBOOK' || section.channel === 'INSTAGRAM') && inboxChannelStatuses[section.channel] !== 'CONNECTED'
-          return <button key={section.key} type="button" className={`app-nav-item sidebar-nested-item ${page === section.key ? 'active' : ''}`} aria-current={page === section.key ? 'page' : undefined} onClick={() => changePage(section.key)}>
+          const requestCount = section.key === 'inbox-requests' ? (isBookshop ? bookshopEnquiryCount : scopeEnquiryCount) : 0
+          const hasNewRequests = section.key === 'inbox-requests' && (isBookshop ? bookshopNewCount > 0 : scopeNewCount > 0)
+          return <button key={section.key} type="button" className={`app-nav-item sidebar-nested-item ${page === section.key ? 'active' : ''}`} aria-current={page === section.key ? 'page' : undefined} onClick={() => section.key === 'inbox-requests' ? openInboxRequests() : changePage(section.key)}>
             <span>{section.label}</span>
+            {requestCount > 0 && <small className={hasNewRequests ? 'nav-count-new' : ''}>{requestCount > 99 ? '99+' : requestCount}</small>}
             {disconnected && <span className="inbox-sidebar-status" title="Not connected" aria-label="Not connected" />}
           </button>
         })}
@@ -2292,16 +2293,6 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
               {(!collapsible || expanded) && <div className={collapsible ? 'sidebar-group-children' : undefined}>{group.items.map(renderWorkspaceNavItem)}</div>}
             </div>
           })}
-          {isBookshop && <button type="button" className={`app-nav-item ${page === 'booklist-requests' ? 'active' : ''}`} onClick={() => changePage('booklist-requests')}>
-            <span className="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" /><line x1="8" y1="7" x2="16" y2="7" /></svg></span>
-            <span>Booklist requests</span>
-            {bookshopEnquiryCount > 0 && <small className={bookshopNewCount > 0 ? 'nav-count-new' : ''}>{bookshopEnquiryCount}</small>}
-          </button>}
-          {!isBookshop && <button type="button" className={`app-nav-item ${page === 'scope-requests' ? 'active' : ''}`} onClick={() => changePage('scope-requests')}>
-            <span className="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="9" y1="13" x2="15" y2="13" /><line x1="9" y1="17" x2="13" y2="17" /></svg></span>
-            <span>{currentScope.label} requests</span>
-            {scopeEnquiryCount > 0 && <small className={scopeNewCount > 0 ? 'nav-count-new' : ''}>{scopeEnquiryCount}</small>}
-          </button>}
         </nav>
         <div className="sidebar-spacer" />
         <div className="sidebar-user-card">
@@ -2338,13 +2329,21 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
         page={page}
         groups={visibleNavGroups}
         subgroups={[
-          { title: 'Inbox', items: INBOX_NAV_ITEMS.slice(1).map((section) => ({ key: section.key, label: section.label, glyph: section.glyph })) },
+          { title: 'Inbox', items: INBOX_NAV_ITEMS.slice(1).map((section) => ({
+            key: section.key,
+            label: section.label,
+            glyph: section.glyph,
+            ...(section.key === 'inbox-requests' ? {
+              count: isBookshop ? bookshopEnquiryCount : scopeEnquiryCount,
+              isNew: isBookshop ? bookshopNewCount > 0 : scopeNewCount > 0,
+            } : {}),
+          })) },
           ...(modules.includes('marketplace') && marketplaceProfile ? [{
             title: 'Marketplace',
             items: marketplaceSectionsForRole(marketplaceProfile.role).map((section) => ({ ...section, glyph: '↳' })),
           }] : []),
         ]}
-        extras={[{ ...requestNavItem, glyph: '✉' }, { key: 'team' as const, label: 'Team', glyph: '♚' }, ...(modules.includes('suppliers') ? [{ key: 'suppliers' as const, label: 'Suppliers', glyph: '⊞' }] : [])]}
+        extras={[{ key: 'team' as const, label: 'Team', glyph: '♚' }, ...(modules.includes('suppliers') ? [{ key: 'suppliers' as const, label: 'Suppliers', glyph: '⊞' }] : [])]}
         userName={user.name || ''}
         businessName={business?.name || 'Your business'}
         onNavigate={goFromSheet}
@@ -2373,11 +2372,13 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
         {error && <div className="workspace-alert" role="alert"><span>{error}</span>{error.toLowerCase().includes('trial includes up to') && <button type="button" className="workspace-alert-action" onClick={() => onOpenBilling('trial-cap')}>View packages</button>}<button type="button" onClick={() => setError('')} aria-label="Dismiss">×</button></div>}
 
-        {page === 'dashboard' && business && <CustomerDashboard user={user} business={business} quotes={quotes} customers={customers} chartRange={chartRange} chartData={chartData} onRangeChange={setChartRange} onNewQuote={startNewQuote} onViewQuotes={() => changePage('quotes')} onViewCustomers={() => changePage('contacts')} onViewServices={() => changePage('services')} onViewSettings={() => changePage('settings')} onOpenQuote={openQuote} onReviseQuote={reviseQuote} bookshopOpenCount={bookshopEnquiryCount} bookshopNewCount={bookshopNewCount} onViewBooklistRequests={() => changePage('booklist-requests')} />}
+        {page === 'dashboard' && business && <CustomerDashboard user={user} business={business} quotes={quotes} customers={customers} chartRange={chartRange} chartData={chartData} onRangeChange={setChartRange} onNewQuote={startNewQuote} onViewQuotes={() => changePage('quotes')} onViewCustomers={() => changePage('contacts')} onViewServices={() => changePage('services')} onViewSettings={() => changePage('settings')} onOpenQuote={openQuote} onReviseQuote={reviseQuote} bookshopOpenCount={bookshopEnquiryCount} bookshopNewCount={bookshopNewCount} onViewBooklistRequests={openInboxRequests} />}
 
-        {page === 'booklist-requests' && isBookshop && <div className="workspace-content"><BookshopEnquiriesPanel onCreateQuote={(enquiry) => { void startQuoteFromBookshopEnquiry(enquiry) }} onOpenInInbox={openEnquiryInInbox} /></div>}
-
-        {page === 'scope-requests' && !isBookshop && <div className="workspace-content"><ScopeEnquiriesPanel scope={currentScope} onCreateQuote={(enquiry) => { void startQuoteFromScopeEnquiry(enquiry) }} onOpenInInbox={openEnquiryInInbox} /></div>}
+        {page === 'inbox-requests' && <div className="workspace-content">
+          {isBookshop
+            ? <BookshopEnquiriesPanel onCreateQuote={(enquiry) => { void startQuoteFromBookshopEnquiry(enquiry) }} onOpenInInbox={openEnquiryInInbox} />
+            : <ScopeEnquiriesPanel scope={currentScope} onCreateQuote={(enquiry) => { void startQuoteFromScopeEnquiry(enquiry) }} onOpenInInbox={openEnquiryInInbox} />}
+        </div>}
 
         {isMarketplacePage(page) && (
           <section className="workspace-content marketplace-page">
@@ -2498,7 +2499,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
         )}
 
         {page === 'contacts' && <ContactsModule user={user} roleFilter={contactsRoleFilter} onCustomersChanged={() => void loadCustomers()} />}
-        {isInboxPage(page) && <InboxModule
+        {isInboxPage(page) && page !== 'inbox-requests' && <InboxModule
           user={user}
           onOpenQuote={(quoteId) => void openConversation(quoteId)}
           channel={inboxChannelForPage(page)}
