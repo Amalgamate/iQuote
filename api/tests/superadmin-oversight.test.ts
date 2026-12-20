@@ -239,6 +239,37 @@ describe('Superadmin RFQ & request oversight', { skip: !TEST_DB && 'No DATABASE_
     rfqIds.splice(rfqIds.indexOf(awarded.id), 1)
   })
 
+  it('archives and restores an RFQ without changing its status', async () => {
+    await request(app).post(`/api/superadmin/marketplace/rfqs/${openRfqId}/archive`).set('Cookie', ownerCookie).expect(403)
+
+    const archived = await request(app)
+      .post(`/api/superadmin/marketplace/rfqs/${openRfqId}/archive`)
+      .set('Cookie', adminCookie)
+      .expect(200)
+    expect(archived.body.rfq.archivedAt).toBeTruthy()
+
+    const activeList = await request(app).get('/api/superadmin/marketplace/rfqs?limit=100').set('Cookie', adminCookie).expect(200)
+    expect(activeList.body.rfqs.map((item: { id: string }) => item.id)).not.toContain(openRfqId)
+    const archivedList = await request(app).get('/api/superadmin/marketplace/rfqs?archived=true&limit=100').set('Cookie', adminCookie).expect(200)
+    expect(archivedList.body.rfqs.map((item: { id: string }) => item.id)).toContain(openRfqId)
+    expect(archivedList.body.counts.ARCHIVED).toBeGreaterThanOrEqual(1)
+    await request(app).post(`/api/superadmin/marketplace/rfqs/${openRfqId}/archive`).set('Cookie', adminCookie).expect(409)
+
+    const restored = await request(app)
+      .post(`/api/superadmin/marketplace/rfqs/${openRfqId}/restore`)
+      .set('Cookie', adminCookie)
+      .expect(200)
+    expect(restored.body.rfq.archivedAt).toBeNull()
+    const rfq = await prisma.rFQ.findUnique({ where: { id: openRfqId }, select: { status: true, archivedAt: true } })
+    expect(rfq).toEqual({ status: 'OPEN', archivedAt: null })
+    await request(app).post(`/api/superadmin/marketplace/rfqs/${openRfqId}/restore`).set('Cookie', adminCookie).expect(409)
+
+    const audits = await prisma.superadminAuditEvent.findMany({
+      where: { actorId: adminId, targetId: openRfqId, action: { in: ['MARKETPLACE_RFQ_ARCHIVED', 'MARKETPLACE_RFQ_RESTORED'] } },
+    })
+    expect(audits.map((event) => event.action).sort()).toEqual(['MARKETPLACE_RFQ_ARCHIVED', 'MARKETPLACE_RFQ_RESTORED'])
+  })
+
   it('deletes an RFQ and blocks non-superadmins and missing RFQs', async () => {
     await request(app).delete(`/api/superadmin/marketplace/rfqs/${deleteRfqId}`).set('Cookie', ownerCookie).expect(403)
     await request(app).delete('/api/superadmin/marketplace/rfqs/does-not-exist').set('Cookie', adminCookie).expect(404)

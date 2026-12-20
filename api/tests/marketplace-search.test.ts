@@ -68,6 +68,7 @@ describe('Public marketplace search', { skip: !TEST_DB && 'No DATABASE_URL — s
         description: 'PVC banners printed to size.',
         defaultPrice: 3500,
         active: true,
+        marketplaceListed: true,
       },
     })
   })

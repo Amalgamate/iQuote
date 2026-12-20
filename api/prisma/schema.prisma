@@ -313,6 +313,7 @@ model RFQ {
   status           String                   @default("DRAFT")
   priorityMatching Boolean                  @default(false)
   attachments      Json                     @default("[]")
+  archivedAt       DateTime?
   createdAt        DateTime                 @default(now())
   updatedAt        DateTime                 @updatedAt
   lineItems        RFQLineItem[]
@@ -324,6 +325,7 @@ model RFQ {
 
   @@index([organisationId, status])
   @@index([status, deadline])
+  @@index([archivedAt, createdAt])
 }
 
 // A marketplace sourcing request submitted by a visitor who did not sign in.
@@ -810,6 +812,7 @@ model ServiceItem {
   defaultPrice   Decimal      @default(0) @db.Decimal(14, 2)
   defaultTaxRate Decimal?     @db.Decimal(5, 2)
   active         Boolean      @default(true)
+  marketplaceListed Boolean   @default(false)
   isStarter      Boolean      @default(false)
   sku            String?
   isbn           String?
@@ -831,6 +834,7 @@ model ServiceItem {
 
   @@unique([organisationId, category, name])
   @@index([organisationId, active, category])
+  @@index([organisationId, active, marketplaceListed])
 }
 
 // A customer asking to look up the requests they sent (booklist, scope forms)

@@ -188,6 +188,7 @@ describe('Public marketplace endpoints', { skip: !TEST_DB && 'No DATABASE_URL â€
           unit: 'book',
           defaultPrice: 500,
           active: true,
+          marketplaceListed: true,
           costPrice: 350,
           gradeLevel: 'Grade 5',
           publisher: 'Test Publisher',
@@ -205,6 +206,25 @@ describe('Public marketplace endpoints', { skip: !TEST_DB && 'No DATABASE_URL â€
         (i) => i.name === `Test Book ${testId}`,
       )
       expect(item).toBeTruthy()
+    })
+
+    it('does not expose service items until the supplier publishes them', async () => {
+      await prisma.serviceItem.create({
+        data: {
+          organisationId: verifiedOrgId,
+          name: `Private Test Book ${testId}`,
+          category: 'textbooks',
+          unit: 'book',
+          defaultPrice: 500,
+          active: true,
+        },
+      })
+
+      const response = await request(app)
+        .get(`/api/public/marketplace/suppliers/${verifiedOrgId}`)
+
+      expect(response.status).toBe(200)
+      expect(response.body.items).not.toContainEqual(expect.objectContaining({ name: `Private Test Book ${testId}` }))
     })
 
     it('serviceItems do not include costPrice', async () => {
