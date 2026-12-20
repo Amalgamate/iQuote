@@ -76,6 +76,10 @@ jobs:
         working-directory: api
         run: npx prisma migrate deploy
 
+      - name: Seed industry packs
+        working-directory: api
+        run: npm run seed:industry-packs
+
       - name: Type check
         working-directory: api
         run: npx tsc --noEmit
