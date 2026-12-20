@@ -1690,7 +1690,7 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
               })() : (
                 <>
                   <div className="list-toolbar">
-                    <div><p className="workspace-eyebrow">Sourcing oversight</p><h2>Marketplace RFQs</h2><p>Every buyer&apos;s RFQs across all workspaces. Archive RFQs to hide them from this list, then restore them from Archived; buyers and suppliers manage proposals in their own workspace.</p></div>
+                    <div><p className="workspace-eyebrow">Sourcing oversight</p><h2>Marketplace RFQs</h2><p>Every buyer&apos;s RFQs across all workspaces. View, publish, close, reopen, delete, or archive RFQs to hide them from this list, then restore them from Archived; buyers and suppliers manage proposals in their own workspace.</p></div>
                     <span className="workspace-eyebrow">{adminRfqsTotal} {adminRfqStatusFilter === 'ARCHIVED' ? 'archived RFQs' : 'RFQs'}</span>
                   </div>
                   <div className="filter-row">

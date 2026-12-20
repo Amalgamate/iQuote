@@ -2254,7 +2254,7 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
 }
 @media (max-width: 760px) {
   .rfq-row-actions { width: 280px; min-width: 280px; }
-  .rfq-hover-actions { gap: 5px; }
+  .rfq-hover-actions { gap: 5px; flex-wrap: wrap; }
 }
 @media (max-width: 640px) {
   .rfq-row-actions { width: auto; min-width: 0; text-align: left; }
