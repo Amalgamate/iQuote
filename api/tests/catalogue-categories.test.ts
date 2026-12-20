@@ -117,7 +117,7 @@ describe('catalogue category guardrail (API endpoints)', { skip: !TEST_DB && 'No
       const packCategories = catalogueCategoriesForPack(await getIndustryPack('Creative studio'))
       const packNames = packCategories.map((option) => option.name)
       expect(packNames).toContain('Planning')
-      expect(packNames).toContain('Deliverables')
+      expect(packNames).toEqual(expect.arrayContaining(['Design', 'Production']))
 
       const business = await call(creative).get('/api/business/me')
       expect(business.status).toBe(200)
