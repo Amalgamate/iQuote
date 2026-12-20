@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { apiRequest } from './api'
+import type { InboxChannel, InboxConversationChannel, InboxOpenTarget } from './InboxNavigation'
 
-type Channel = 'QUOTE' | 'WHATSAPP' | 'FACEBOOK' | 'INSTAGRAM' | 'ENQUIRY'
+type Channel = InboxConversationChannel
 type Contact = { id: string; name: string; company: string | null; phone: string | null; email: string | null } | null
 type InboxMessage = { id: string; direction: 'INBOUND' | 'OUTBOUND'; authorName: string; content: string; deliveryStatus: string; createdAt: string }
 
@@ -31,18 +32,23 @@ type EnquiryPayload = {
 type Conversation = { id: string; channel: Channel; externalKey: string; subject: string | null; quoteId: string | null; status: string; assignedToId: string | null; unreadCount: number; lastMessageAt: string; contact: Contact; latestMessage: InboxMessage | null; enquiry: EnquiryPayload | null }
 type Member = { id: string; name: string }
 type Payload = { conversations: Conversation[]; counts: Array<{ channel: Channel; total: number; unread: number }>; members: Member[]; channels: Record<string, string>; whatsappAssistantEnabled: boolean }
-type Props = { user: { id: string; teamRole?: string }; onOpenQuote: (quoteId: string) => void; /** Open a specific enquiry conversation as soon as the inbox loads. */
-  openEnquiryId?: string | null }
+type Props = {
+  user: { id: string; teamRole?: string }
+  onOpenQuote: (quoteId: string) => void
+  channel: InboxChannel
+  openTarget?: InboxOpenTarget | null
+  onTargetHandled?: () => void
+  onOpenChannelSettings?: () => void
+  onChannelStatusesChange?: (statuses: Record<string, string>) => void
+}
 
 const channelNames: Record<Channel, string> = { QUOTE: 'In-app inbox', WHATSAPP: 'WhatsApp', FACEBOOK: 'Facebook', INSTAGRAM: 'Instagram', ENQUIRY: 'Requests' }
-const channelFilters: Array<Channel | 'ALL'> = ['ALL', 'ENQUIRY', 'QUOTE', 'WHATSAPP', 'FACEBOOK', 'INSTAGRAM']
 const channelGlyphs: Record<Channel, string> = { QUOTE: '▤', WHATSAPP: '◉', FACEBOOK: '◎', INSTAGRAM: '◎', ENQUIRY: '✦' }
 
 /** Channel states for the context pane. ENQUIRY is always live — it is our own data. */
 const ENQUIRY_STATUS_LABELS: Record<string, string> = { NEW: 'New', REVIEWING: 'Reviewing', QUOTED: 'Quoted', CLOSED: 'Closed' }
 
-export default function InboxModule({ user, onOpenQuote, openEnquiryId = null }: Props) {
-  const [channel, setChannel] = useState<Channel | 'ALL'>('ALL')
+export default function InboxModule({ user, onOpenQuote, channel, openTarget = null, onTargetHandled, onOpenChannelSettings, onChannelStatusesChange }: Props) {
   const [status, setStatus] = useState('OPEN')
   const [search, setSearch] = useState('')
   const [data, setData] = useState<Payload | null>(null)
@@ -52,48 +58,69 @@ export default function InboxModule({ user, onOpenQuote, openEnquiryId = null }:
   const [draftMessageId, setDraftMessageId] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [pendingEnquiryId, setPendingEnquiryId] = useState<string | null>(openEnquiryId)
   const canManage = user.teamRole === 'OWNER' || user.teamRole === 'ADMIN'
 
   const load = useCallback(async (keepActive = true) => {
     const params = new URLSearchParams({ channel, status, search })
     const result = await apiRequest<Payload>(`/api/inbox?${params}`)
     setData(result)
+    onChannelStatusesChange?.(result.channels)
     if (keepActive && active) {
       const refreshed = result.conversations.find((conversation) => conversation.id === active.id)
       if (refreshed) setActive(refreshed)
       else setActive(null)
     }
     return result
-  }, [channel, status, search, active])
+  }, [channel, status, search, active, onChannelStatusesChange])
 
   useEffect(() => { void load().catch((e) => setError(e instanceof Error ? e.message : 'Could not load inbox.')) }, [load])
 
-  // Open a request the user clicked from the requests page. The conversation
-  // may not be in the current filter yet, so look it up across the full list
-  // before falling back to the filtered view.
+  // Resolve deep links against the full inbox so notifications and request
+  // lists open the exact conversation even when it is outside the current filter.
   useEffect(() => {
-    if (!pendingEnquiryId) return
+    if (!openTarget) return
+    let cancelled = false
     const open = async () => {
       const full = await apiRequest<Payload>(`/api/inbox?${new URLSearchParams({ channel: 'ALL', status: 'ALL', search: '' })}`)
-      const match = full.conversations.find((conversation) => conversation.channel === 'ENQUIRY' && (conversation.externalKey.endsWith(`:${pendingEnquiryId}`) || conversation.id === pendingEnquiryId))
-      if (!match) { setPendingEnquiryId(null); return }
-      // Show it even when the current filter would hide it.
-      setChannel('ALL')
+      if (cancelled) return
+      onChannelStatusesChange?.(full.channels)
+      const match = full.conversations.find((conversation) => {
+        if (openTarget.kind === 'quote') return conversation.quoteId === openTarget.quoteId
+        if (openTarget.kind === 'enquiry') return conversation.channel === 'ENQUIRY' && (conversation.externalKey.endsWith(`:${openTarget.enquiryId}`) || conversation.id === openTarget.enquiryId)
+        return conversation.channel === openTarget.channel && conversation.externalKey === openTarget.externalKey
+      })
+      if (!match) {
+        setActive(null)
+        setMessages([])
+        setReply('')
+        setDraftMessageId('')
+        setError('That conversation could not be found in the Inbox.')
+        onTargetHandled?.()
+        return
+      }
+      setReply('')
+      setDraftMessageId('')
+      setError('')
       setStatus('ALL')
       setData(full)
       setActive(match)
-      setPendingEnquiryId(null)
       try {
         const result = await apiRequest<{ messages: InboxMessage[] }>(`/api/inbox/${encodeURIComponent(match.id)}/messages`)
-        setMessages(result.messages)
+        if (!cancelled) setMessages(result.messages)
       } catch (e) { setError(e instanceof Error ? e.message : 'Could not load the conversation.') }
+      if (!cancelled) onTargetHandled?.()
     }
-    void open().catch((e) => { setError(e instanceof Error ? e.message : 'Could not open that request.'); setPendingEnquiryId(null) })
-  }, [pendingEnquiryId])
-
-  // A new target arrived (the user clicked a different request).
-  useEffect(() => { if (openEnquiryId) setPendingEnquiryId(openEnquiryId) }, [openEnquiryId])
+    void open().catch((e) => {
+      if (cancelled) return
+      setActive(null)
+      setMessages([])
+      setReply('')
+      setDraftMessageId('')
+      setError(e instanceof Error ? e.message : 'Could not open that conversation.')
+      onTargetHandled?.()
+    })
+    return () => { cancelled = true }
+  }, [openTarget, onChannelStatusesChange, onTargetHandled])
 
   const selectConversation = async (conversation: Conversation) => {
     setActive(conversation); setReply(''); setDraftMessageId(''); setError('')
@@ -108,7 +135,7 @@ export default function InboxModule({ user, onOpenQuote, openEnquiryId = null }:
     catch (e) { setError(e instanceof Error ? e.message : 'Could not send reply.') }
     finally { setBusy(false) }
   }
-  const useAiSuggestion = (message: InboxMessage) => { setReply(message.content); setDraftMessageId(message.id) }
+  const applyAiSuggestion = (message: InboxMessage) => { setReply(message.content); setDraftMessageId(message.id) }
   const updateConversation = async (patch: { status?: string; assignedToId?: string | null }) => {
     if (!active) return
     setError('')
@@ -137,16 +164,17 @@ export default function InboxModule({ user, onOpenQuote, openEnquiryId = null }:
   const openCount = data?.counts.reduce((sum, count) => sum + count.total, 0) ?? 0
   const unreadCount = data?.counts.reduce((sum, count) => sum + count.unread, 0) ?? 0
   const enquiry = active?.enquiry ?? null
+  const disconnectedChannel = channel !== 'ALL' && channel !== 'QUOTE' && channel !== 'ENQUIRY' && data && channelState(channel) !== 'CONNECTED' ? channel : null
 
   return <section className="workspace-content inbox-module">
-    <div className="inbox-heading list-toolbar"><div><p className="workspace-eyebrow">Customer conversations</p><h2>Inbox</h2><p>Requests, quote discussions and connected messaging in one place.</p></div><div className="inbox-stats"><strong>{openCount}<small>open conversations</small></strong><strong>{unreadCount}<small>unread</small></strong></div></div>
+    <div className="inbox-heading list-toolbar"><div><p className="workspace-eyebrow">Customer conversations</p><h2>{channel === 'ALL' ? 'Inbox' : channelNames[channel]}</h2><p>Requests, quote discussions and connected messaging in one place.</p></div><div className="inbox-stats"><strong>{openCount}<small>open conversations</small></strong><strong>{unreadCount}<small>unread</small></strong></div></div>
     {error && <div className="workspace-alert" role="alert"><span>{error}</span><button type="button" onClick={() => setError('')}>×</button></div>}
+    {disconnectedChannel && <div className="inbox-channel-status-panel" role="status"><div><strong>{channelNames[disconnectedChannel]} isn’t connected</strong><p>Conversations will appear here after this channel is connected. Check its setup and availability in Settings.</p></div><button className="button button-secondary" type="button" onClick={onOpenChannelSettings}>Open connection settings</button></div>}
     <div className="inbox-workspace workspace-panel">
-      <nav className="inbox-channel-list" aria-label="Inbox channels">{channelFilters.map((item) => <button type="button" key={item} className={channel === item ? 'active' : ''} onClick={() => setChannel(item)}><span className={`inbox-channel-icon inbox-${item === 'ALL' ? 'all' : item.toLowerCase()}`}>{item === 'ALL' ? '☰' : channelGlyphs[item]}</span><span>{item === 'ALL' ? 'All conversations' : channelNames[item]}</span>{item !== 'ALL' && item !== 'ENQUIRY' && item !== 'QUOTE' && channelState(item) !== 'CONNECTED' && <i title={channelState(item)} aria-label={channelState(item).replaceAll('_', ' ').toLowerCase()} />}</button>)}</nav>
       <aside className="inbox-list-pane"><div className="inbox-list-tools"><input className="input-control" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search messages or contacts" aria-label="Search inbox" /><select className="input-control" value={status} onChange={(event) => setStatus(event.target.value)}><option value="OPEN">Open</option><option value="SNOOZED">Snoozed</option><option value="CLOSED">Closed</option><option value="ALL">All conversations</option></select></div><div className="inbox-conversation-list">{data?.conversations.map((conversation) => <button type="button" key={conversation.id} className={`inbox-conversation-item ${active?.id === conversation.id ? 'active' : ''}`} onClick={() => void selectConversation(conversation)}><span className={`inbox-channel-icon inbox-${conversation.channel.toLowerCase()}`}>{channelGlyphs[conversation.channel] ?? '◎'}</span><span className="inbox-conversation-copy"><span><strong>{conversation.channel === 'ENQUIRY' && conversation.enquiry ? (conversation.enquiry.schoolName || conversation.enquiry.requester || conversation.subject) : (conversation.contact?.name ?? conversation.subject ?? conversation.externalKey)}</strong><time>{conversation.lastMessageAt ? new Intl.DateTimeFormat('en-KE', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' }).format(new Date(conversation.lastMessageAt)) : ''}</time></span><small>{conversation.channel === 'ENQUIRY' && conversation.enquiry ? `${conversation.enquiry.reference} · ${ENQUIRY_STATUS_LABELS[conversation.enquiry.status] ?? conversation.enquiry.status}` : (conversation.latestMessage?.content ?? 'No messages yet')}</small></span>{conversation.unreadCount > 0 && <span className="inbox-unread-badge">{conversation.unreadCount}</span>}</button>)}</div></aside>
-      <main className="inbox-thread-pane">{active ? <><header className="inbox-thread-header"><div><span className={`inbox-channel-icon inbox-${active.channel.toLowerCase()}`}>{channelGlyphs[active.channel] ?? '◎'}</span><span><strong>{active.channel === 'ENQUIRY' && enquiry ? (enquiry.schoolName || enquiry.requester || active.subject) : (active.contact?.name ?? active.subject ?? active.externalKey)}</strong><small>{active.channel === 'ENQUIRY' && enquiry ? `${enquiry.reference} · ${enquiry.phone}` : (active.contact?.company ?? active.contact?.phone ?? active.contact?.email ?? channelNames[active.channel])}</small></span></div><div className="inbox-thread-actions">{active.quoteId && <button className="button button-secondary" type="button" onClick={() => onOpenQuote(active.quoteId!)}>Open quote</button>}{canManage && <><select className="input-control" aria-label="Assign conversation" value={active.assignedToId ?? ''} onChange={(event) => void updateConversation({ assignedToId: event.target.value || null })}><option value="">Unassigned</option>{data?.members.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}</select><button className="button button-secondary" type="button" onClick={() => void updateConversation({ status: active.status === 'CLOSED' ? 'OPEN' : 'CLOSED' })}>{active.status === 'CLOSED' ? 'Reopen' : 'Close'}</button></>}</div></header>
+      <main className="inbox-thread-pane">{openTarget ? <div className="inbox-thread-pane-empty" role="status"><p>Opening conversation…</p></div> : active ? <><header className="inbox-thread-header"><div><span className={`inbox-channel-icon inbox-${active.channel.toLowerCase()}`}>{channelGlyphs[active.channel] ?? '◎'}</span><span><strong>{active.channel === 'ENQUIRY' && enquiry ? (enquiry.schoolName || enquiry.requester || active.subject) : (active.contact?.name ?? active.subject ?? active.externalKey)}</strong><small>{active.channel === 'ENQUIRY' && enquiry ? `${enquiry.reference} · ${enquiry.phone}` : (active.contact?.company ?? active.contact?.phone ?? active.contact?.email ?? channelNames[active.channel])}</small></span></div><div className="inbox-thread-actions">{active.quoteId && <button className="button button-secondary" type="button" onClick={() => onOpenQuote(active.quoteId!)}>Open quote</button>}{canManage && <><select className="input-control" aria-label="Assign conversation" value={active.assignedToId ?? ''} onChange={(event) => void updateConversation({ assignedToId: event.target.value || null })}><option value="">Unassigned</option>{data?.members.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}</select><button className="button button-secondary" type="button" onClick={() => void updateConversation({ status: active.status === 'CLOSED' ? 'OPEN' : 'CLOSED' })}>{active.status === 'CLOSED' ? 'Reopen' : 'Close'}</button></>}</div></header>
         {enquiry && <EnquiryRequestCard enquiry={enquiry} onStatus={(next) => void updateEnquiryStatus(enquiry, next)} canManage={canManage} />}
-        <div className="inbox-message-list">{messages.map((message) => <article className={`inbox-message ${message.direction === 'OUTBOUND' ? 'outbound' : 'inbound'} ${message.deliveryStatus === 'DRAFT' ? 'inbox-message-draft' : ''}`} key={message.id}><small>{message.authorName} · {message.deliveryStatus === 'DRAFT' ? 'Needs admin review' : new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(message.createdAt))}</small><p>{message.content}</p>{message.deliveryStatus === 'DRAFT' ? canManage ? <button className="quiet-button" type="button" onClick={() => useAiSuggestion(message)}>Edit and send this suggestion</button> : <em>Waiting for a shop admin to reply</em> : <em>{message.deliveryStatus.toLowerCase()}</em>}</article>)}{messages.length === 0 && <p className="inbox-empty-list">No messages in this conversation yet.</p>}</div>
+        <div className="inbox-message-list">{messages.map((message) => <article className={`inbox-message ${message.direction === 'OUTBOUND' ? 'outbound' : 'inbound'} ${message.deliveryStatus === 'DRAFT' ? 'inbox-message-draft' : ''}`} key={message.id}><small>{message.authorName} · {message.deliveryStatus === 'DRAFT' ? 'Needs admin review' : new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(message.createdAt))}</small><p>{message.content}</p>{message.deliveryStatus === 'DRAFT' ? canManage ? <button className="quiet-button" type="button" onClick={() => applyAiSuggestion(message)}>Edit and send this suggestion</button> : <em>Waiting for a shop admin to reply</em> : <em>{message.deliveryStatus.toLowerCase()}</em>}</article>)}{messages.length === 0 && <p className="inbox-empty-list">No messages in this conversation yet.</p>}</div>
         {active.status !== 'CLOSED' && <form className="inbox-reply-form" onSubmit={sendReply}><textarea className="input-control" value={reply} onChange={(event) => { setReply(event.target.value); setDraftMessageId('') }} placeholder={active.channel === 'ENQUIRY' ? 'Reply to the customer on WhatsApp…' : 'Write a reply…'} aria-label="Reply" /><div><small>{active.channel === 'ENQUIRY' ? 'Your reply is sent to the customer on WhatsApp.' : 'Replies are delivered to the channel this conversation came from.'}</small><button className="button button-primary" type="submit" disabled={busy || !reply.trim()}>{busy ? 'Sending…' : 'Send reply'}</button></div></form>}
       </> : <div className="inbox-thread-pane-empty"><span className="inbox-channel-icon inbox-all">☰</span><p>Pick a conversation to read and reply.</p></div>}</main>
     </div>

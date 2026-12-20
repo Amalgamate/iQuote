@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
 import type { LiveMessage, LiveNotification } from './useLiveNotifications'
+import type { InboxOpenTarget } from './InboxNavigation'
 
 export type Toast = {
   id: string
   title: string
   body: string
   kind: 'notification' | 'message'
+  target?: InboxOpenTarget
 }
 
 type Props = {
@@ -57,7 +59,7 @@ function ToastCard({ toast, onDismiss, onOpen }: { toast: Toast; onDismiss: (id:
 
 /** Turn a live event into the toast text. */
 export function toastFromNotification(notification: LiveNotification): Toast {
-  return { id: `notification-${notification.id}`, title: notification.title, body: notification.body, kind: 'notification' }
+  return { id: `notification-${notification.id}`, title: notification.title, body: notification.body, kind: 'notification', ...(notification.quote ? { target: { kind: 'quote', quoteId: notification.quote.id } } : {}) }
 }
 
 export function toastFromMessage(message: LiveMessage): Toast {
@@ -66,5 +68,6 @@ export function toastFromMessage(message: LiveMessage): Toast {
     title: `New ${message.channel === 'WHATSAPP' ? 'WhatsApp' : message.channel === 'ENQUIRY' ? 'request' : 'quote'} message`,
     body: message.subject ? `${message.subject}: ${message.preview}` : message.preview,
     kind: 'message',
+    target: { kind: 'message', channel: message.channel, externalKey: message.externalKey },
   }
 }

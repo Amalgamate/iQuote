@@ -1,4 +1,6 @@
 import { useEffect } from 'react'
+import { isMarketplacePage, type MarketplacePage } from './MarketplaceNavigation'
+import { isInboxPage, type InboxPage } from './InboxNavigation'
 
 /**
  * A workspace destination. Kept in sync with `Page` in `QuoteWorkspace.tsx` by
@@ -7,10 +9,10 @@ import { useEffect } from 'react'
  * unreachable on mobile.
  */
 export type NavKey =
-  | 'dashboard' | 'quotes' | 'contacts' | 'inbox' | 'services' | 'jobs'
+  | 'dashboard' | 'quotes' | 'contacts' | InboxPage | 'services' | 'jobs'
   | 'invoices' | 'delivery-notes' | 'receipts' | 'profit-loss' | 'expenses'
   | 'chart-of-accounts' | 'reports' | 'team' | 'settings' | 'editor'
-  | 'conversation' | 'suppliers' | 'marketplace' | 'procurement'
+  | 'conversation' | 'suppliers' | MarketplacePage | 'procurement'
   | 'price-lists' | 'restocking' | 'booklist-requests' | 'scope-requests'
 
 export type NavItem = { key: NavKey; label: string; glyph: string; primary?: boolean }
@@ -76,7 +78,7 @@ export function WorkspaceTabBar({
   return (
     <nav className="workspace-tabbar" aria-label="Workspace primary navigation">
       {PRIMARY_TABS.map((tab) => {
-        const active = page === tab.key
+        const active = page === tab.key || (tab.key === 'inbox' && isInboxPage(page))
         const count = counts[tab.key] ?? 0
         return (
           <button
@@ -114,6 +116,7 @@ export function WorkspaceMoreSheet({
   open,
   page,
   groups,
+  subgroups = [],
   extras,
   userName,
   businessName,
@@ -126,6 +129,8 @@ export function WorkspaceMoreSheet({
   page: NavKey
   /** The same groups the desktop sidebar renders. */
   groups: NavGroup[]
+  /** Dynamic nested sections, such as role-specific Marketplace pages. */
+  subgroups?: NavGroup[]
   /** Sidebar-only extras (request queues, Team, Suppliers). */
   extras: ExtraNavItem[]
   userName: string
@@ -158,7 +163,7 @@ export function WorkspaceMoreSheet({
 
   if (!open) return null
 
-  const isActive = (key: NavKey) => page === key || (key === 'services' && page === 'price-lists')
+  const isActive = (key: NavKey) => page === key || (key === 'services' && page === 'price-lists') || (key === 'marketplace' && isMarketplacePage(page)) || (key === 'inbox' && isInboxPage(page))
 
   return (
     <div
@@ -198,6 +203,25 @@ export function WorkspaceMoreSheet({
               </div>
             )
           })}
+          {subgroups.map((group) => (
+            <div className="workspace-more-group" key={group.title}>
+              <span className="workspace-more-group-label">{group.title}</span>
+              <div className="workspace-more-items">
+                {group.items.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    className={`workspace-more-item ${isActive(item.key) ? 'active' : ''}`}
+                    onClick={() => onNavigate(item.key)}
+                  >
+                    <span className="workspace-more-glyph" aria-hidden="true">{item.glyph}</span>
+                    <span className="workspace-more-label">{item.label}</span>
+                    <span className="workspace-more-chevron" aria-hidden="true">›</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
           {extras.length > 0 && (
             <div className="workspace-more-group">
               <span className="workspace-more-group-label">Requests</span>

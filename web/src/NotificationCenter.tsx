@@ -4,7 +4,7 @@ import { notificationSoundEnabled, previewChime, setNotificationSoundEnabled, us
 
 type Notification = { id: string; type: string; title: string; body: string; readAt: string | null; createdAt: string; quote: { id: string; documentNumber: string } | null }
 
-export default function NotificationCenter({ onOpenQuote, onLiveNotification, onLiveMessage }: { onOpenQuote: (quoteId: string) => void; onLiveNotification?: (notification: LiveNotification) => void; onLiveMessage?: (message: LiveMessage) => void }) {
+export default function NotificationCenter({ onOpenInbox, onLiveNotification, onLiveMessage }: { onOpenInbox: (quoteId?: string) => void; onLiveNotification?: (notification: LiveNotification) => void; onLiveMessage?: (message: LiveMessage) => void }) {
   const [items, setItems] = useState<Notification[]>([])
   const [unread, setUnread] = useState(0)
   const [open, setOpen] = useState(false)
@@ -79,9 +79,10 @@ export default function NotificationCenter({ onOpenQuote, onLiveNotification, on
       </div>
       {failed && <p className="notification-empty">Notifications could not be refreshed. Check your connection.</p>}
       {!failed && items.length === 0 && <p className="notification-empty">New quote views, decisions, and customer messages will appear here.</p>}
-      <div className="notification-list">{items.map((item) => <button type="button" className={`notification-item ${item.readAt ? '' : 'unread'}`} key={item.id} onClick={() => { void markRead(item).catch(() => setFailed(true)).finally(() => { setOpen(false); if (item.quote) onOpenQuote(item.quote.id) }) }}>
+      <div className="notification-list">{items.map((item) => <button type="button" className={`notification-item ${item.readAt ? '' : 'unread'}`} key={item.id} onClick={() => { void markRead(item).catch(() => setFailed(true)).finally(() => { setOpen(false); onOpenInbox(item.quote?.id) }) }}>
         <span className={`notification-kind kind-${item.type.toLowerCase()}`}>{item.type === 'QUOTE_MESSAGE' ? '↔' : item.type === 'QUOTE_DECISION' ? '✓' : '◷'}</span><span className="notification-copy"><strong>{item.title}</strong><span>{item.body}</span><small>{new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(item.createdAt))}</small></span><i className="notification-unread-dot" />
       </button>)}</div>
+      <footer className="notification-popover-footer"><button type="button" onClick={() => { setOpen(false); onOpenInbox() }}>Open Inbox</button></footer>
     </section>}
   </div>
 }
