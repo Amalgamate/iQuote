@@ -34,6 +34,7 @@ The confirmed product mechanism is a web workspace that connects everyday quotin
 - Marketplace participation should retain free core access with optional supplier PRO subscriptions and lead credits. This is the owner-confirmed direction; exact pricing and entitlements still require validation.
 - Transaction commissions are not part of the confirmed model.
 - QR codes and share links should point to real, authorized public marketplace pages; they must not expose private RFQ or supplier data.
+- Verified suppliers get stable first-party short links for their public catalogue and booklist request form; redirects preserve the existing `shop-qr` source attribution.
 - Marketplace information remains scoped to the user's organisation unless explicitly public or shared through an existing workflow.
 
 ## Brand Commitments
