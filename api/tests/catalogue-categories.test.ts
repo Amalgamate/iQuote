@@ -281,5 +281,179 @@ describe('catalogue category guardrail (API endpoints)', { skip: !TEST_DB && 'No
       expect(again.body.results.map((row: { action: string }) => row.action)).toEqual(['SKIP', 'SKIP'])
       expect(again.body.results[0].match).toBe(csvRows[0].name)
     })
+
+    it('accepts category names that differ only in case and spacing (and suggests the business spelling)', async () => {
+      const rows = [{ ...baseRow, name: `CSV windows ${testId}`, category: '  CLEANING   services  ' }]
+      const preview = await call(cleaning).post('/api/data-transfer/catalogue/preview', { records: rows })
+      expect(preview.status).toBe(200)
+      expect(preview.body.results[0].action).toBe('CREATE')
+      expect(preview.body.categoryIssues).toEqual([])
+      const applied = await call(cleaning).post('/api/data-transfer/catalogue/apply', { records: rows })
+      expect(applied.body.created).toBe(1)
+      const stored = await prisma.serviceItem.findFirst({ where: { organisationId: cleaning.organisationId, name: `CSV windows ${testId}` } })
+      expect(stored?.category).toBe('Cleaning services')
+
+      // A near-miss of the same name ("Cleaning service") differs only by an "s": it is unknown,
+      // but the importer pre-selects the business's own spelling for a one-click mapping.
+      const near = await call(cleaning).post('/api/data-transfer/catalogue/preview', { records: [{ ...baseRow, name: `CSV near ${testId}`, category: 'Cleaning service' }] })
+      expect(near.body.results[0].action).toBe('ERROR')
+      expect(near.body.categoryIssues).toEqual([expect.objectContaining({ category: 'Cleaning service', count: 1, suggested: 'Cleaning services' })])
+    })
+
+    it('lists an unknown category once with the rows it affects and the categories it can be mapped to; without a mapping its rows stay errors', async () => {
+      const records = [
+        { ...baseRow, name: `CSV window ${testId}`, category: 'Window care' },
+        { ...baseRow, name: `CSV gutter ${testId}`, category: 'Window care' },
+      ]
+      const preview = await call(cleaning).post('/api/data-transfer/catalogue/preview', { records })
+      expect(preview.status).toBe(200)
+      expect(preview.body.results.map((row: { action: string }) => row.action)).toEqual(['ERROR', 'ERROR'])
+      expect(preview.body.results[0].errors.join(' ')).toContain('does not belong to your business type')
+      const issue = preview.body.categoryIssues.find((candidate: { category: string }) => candidate.category === 'Window care')
+      expect(issue).toMatchObject({ count: 2, kinds: ['SERVICE'], suggested: null })
+      const issueKeys = preview.body.categoryIssues.map((candidate: { category: string }) => candidate.category.toLowerCase())
+      expect(issueKeys.filter((name: string) => name === 'window care')).toHaveLength(1)
+      expect(preview.body.categories.map((category: { name: string }) => category.name)).toEqual(expect.arrayContaining(['Cleaning services', 'Add-ons', 'Materials']))
+      // Without a mapping the apply creates nothing either.
+      const applied = await call(cleaning).post('/api/data-transfer/catalogue/apply', { records, fileName: 'unknown.csv' })
+      expect(applied.body.created).toBe(0)
+      expect(applied.body.errors).toHaveLength(2)
+      expect(applied.body.errors[0].rejectedCategory).toBe('Window care')
+      expect(await prisma.serviceItem.count({ where: { organisationId: cleaning.organisationId, name: { in: records.map((row) => row.name) } } })).toBe(0)
+    })
+
+    it('maps an unknown category for every row that uses it and saves the mapped category', async () => {
+      const records = [
+        { ...baseRow, name: `CSV mapped window ${testId}`, category: 'Window care' },
+        { ...baseRow, name: `CSV mapped gutter ${testId}`, category: ' window  CARE ' },
+        { ...baseRow, name: `CSV mapped polish ${testId}`, category: 'add-ons' },
+      ]
+      const categoryMap = { 'Window Care': 'Cleaning services' }
+      const preview = await call(cleaning).post('/api/data-transfer/catalogue/preview', { records, categoryMap })
+      expect(preview.status).toBe(200)
+      expect(preview.body.results.map((row: { action: string }) => row.action)).toEqual(['CREATE', 'CREATE', 'CREATE'])
+      expect(preview.body.categoryIssues.find((candidate: { category: string }) => candidate.category.toLowerCase() === 'window care')).toBeUndefined()
+      expect(preview.body.categoryMap).toEqual({ 'window care': 'Cleaning services' })
+
+      const applied = await call(cleaning).post('/api/data-transfer/catalogue/apply', { records, categoryMap, fileName: 'mapped.csv' })
+      expect(applied.body.created).toBe(3)
+      expect(applied.body.errors).toEqual([])
+      const stored = await prisma.serviceItem.findMany({ where: { organisationId: cleaning.organisationId, name: { in: records.map((row) => row.name) } } })
+      expect(stored.map((item) => item.category).sort()).toEqual(['Add-ons', 'Cleaning services', 'Cleaning services'])
+
+      // Re-importing the original file with the same mapping creates nothing twice: the mapped rows
+      // match the items they created (name + mapped category), the rest match by their own category.
+      // A re-upload without the mapping reports them as unknown again rather than duplicating them.
+      const again = await call(cleaning).post('/api/data-transfer/catalogue/apply', { records, categoryMap, fileName: 'mapped.csv' })
+      expect(again.body.created).toBe(0)
+      const unmatched = await call(cleaning).post('/api/data-transfer/catalogue/preview', { records })
+      expect(unmatched.body.results.map((row: { action: string }) => row.action)).toEqual(['ERROR', 'ERROR', 'SKIP'])
+      expect(await prisma.serviceItem.count({ where: { organisationId: cleaning.organisationId, name: { in: records.map((row) => row.name) } } })).toBe(3)
+    })
+
+    it('refuses a mapping whose target is not one of the business categories', async () => {
+      const records = [{ ...baseRow, name: `CSV bad map ${testId}`, category: 'Window care' }]
+      const preview = await call(cleaning).post('/api/data-transfer/catalogue/preview', { records, categoryMap: { 'window care': 'Textbooks' } })
+      expect(preview.body.results[0].action).toBe('ERROR')
+      expect(preview.body.results[0].errors.join(' ')).toContain('Textbooks')
+      expect(preview.body.results[0].errors.join(' ')).toContain('does not belong to your business type')
+      // The mapping is wrong, not the file: the error names the target, and the row stays an error
+      // until a different target is picked (re-mapping to a valid category fixes it).
+      expect(preview.body.categoryIssues.map((candidate: { category: string }) => candidate.category)).not.toContain('Window care')
+      expect(await prisma.serviceItem.count({ where: { organisationId: cleaning.organisationId, name: `CSV bad map ${testId}` } })).toBe(0)
+      const fixedMap = await call(cleaning).post('/api/data-transfer/catalogue/preview', { records, categoryMap: { 'window care': 'Cleaning services' } })
+      expect(fixedMap.body.results[0].action).toBe('CREATE')
+      const applied = await call(cleaning).post('/api/data-transfer/catalogue/apply', { records, categoryMap: { 'window care': 'Textbooks' } })
+      expect(applied.body.created).toBe(0)
+      expect(await prisma.serviceItem.count({ where: { organisationId: cleaning.organisationId, name: `CSV bad map ${testId}` } })).toBe(0)
+    })
+
+    it('returns a re-uploadable error file with the original row data; mapping its category imports the row once', async () => {
+      const good = { ...baseRow, name: `CSV errorfile good ${testId}`, category: 'Cleaning services', description: 'Carpet, "deep" clean' }
+      const bad = { ...baseRow, name: `CSV errorfile bad ${testId}`, category: 'Textbooks', kind: 'PRODUCT' }
+      const applied = await call(cleaning).post('/api/data-transfer/catalogue/apply', { records: [good, bad], fileName: 'mixed.csv' })
+      expect(applied.body.created).toBe(1)
+      expect(applied.body.errors).toHaveLength(1)
+      expect(applied.body.errors[0]).toMatchObject({ row: 3, rejectedCategory: 'Textbooks' })
+      expect(applied.body.errors[0].data.name).toBe(bad.name)
+      expect(applied.body.errors[0].data.description ?? '').toBe('')
+
+      const errorFile = await (async () => {
+        const record = { ...baseRow, name: `CSV errorfile only ${testId}`, category: 'Textbooks' }
+        const response = await request(app).get('/api/data-transfer/catalogue/errors.csv').query({
+          records: JSON.stringify([record]),
+        }).set('Cookie', cleaning.cookie)
+        expect(response.status).toBe(200)
+        expect(response.headers['content-type']).toContain('text/csv')
+        const text = response.text.replace(/^\uFEFF/, '')
+        const [headerLine, ...lines] = text.split('\r\n')
+        const header = parseCsvLikeImporter(headerLine)
+        expect(header.slice(0, 4)).toEqual(['row', 'rejected_category', 'allowed_categories', 'errors'])
+        expect(header).toEqual(expect.arrayContaining(['name', 'category', 'default_price', 'description']))
+        expect(lines).toHaveLength(1)
+        expect(text).toContain('Textbooks')
+        expect(text).toContain('Cleaning services')
+        // Parse the error file back the way the importer does and upload it as-is: the extra report
+        // columns are ignored, so the file is accepted and the row is reported (not "missing columns").
+        const cells = parseCsvLikeImporter(lines[0])
+        const uploaded = Object.fromEntries(header.map((column, index) => [column.trim().toLowerCase(), (cells[index] ?? '').trim()]))
+        expect(uploaded.name).toBe(record.name)
+        expect(uploaded.row).toBe('2')
+        expect(uploaded.description).toBe('')
+        const reupload = await call(cleaning).post('/api/data-transfer/catalogue/preview', { records: [uploaded] })
+        expect(reupload.status).toBe(200)
+        expect(reupload.body.results[0].action).toBe('ERROR')
+        expect(reupload.body.results[0].errors.join(' ')).toContain('does not belong to your business type')
+        return uploaded
+      })()
+      // Mapped and applied (in the screen the mapping is chosen in the preview), the row is created
+      // once under the mapped category; uploading the same error file again creates nothing new.
+      const mappedApply = await call(cleaning).post('/api/data-transfer/catalogue/apply', { records: [errorFile], categoryMap: { textbooks: 'Cleaning services' }, fileName: 'mixed-errors.csv' })
+      expect(mappedApply.status).toBe(200)
+      expect(mappedApply.body.errors.map((error: { errors: string[] }) => error.errors.join('; ')).join(' | ')).toBe('')
+      expect(mappedApply.body.created).toBe(1)
+      const stored = await prisma.serviceItem.findFirst({ where: { organisationId: cleaning.organisationId, name: `CSV errorfile only ${testId}` } })
+      expect(stored?.category).toBe('Cleaning services')
+      expect(stored?.kind).toBe('SERVICE')
+      const repeat = await call(cleaning).post('/api/data-transfer/catalogue/apply', { records: [errorFile], categoryMap: { textbooks: 'Cleaning services' }, fileName: 'mixed-errors.csv' })
+      expect(repeat.body.created).toBe(0)
+      // The good row from the first upload is still there exactly once.
+      expect(await prisma.serviceItem.count({ where: { organisationId: cleaning.organisationId, name: good.name } })).toBe(1)
+    })
+
+    it('serves a template listing one sample line per allowed category of this business', async () => {
+      const response = await call(cleaning).get('/api/data-transfer/catalogue/template.csv')
+      expect(response.status).toBe(200)
+      expect(response.headers['content-type']).toContain('text/csv')
+      const text = String(response.text).replace(/^\uFEFF/, '')
+      const [headerLine, ...lines] = text.split('\r\n')
+      expect(headerLine).toContain('"category"')
+      const categories = await prisma.serviceItem.findMany({ where: { organisationId: cleaning.organisationId }, select: { category: true } })
+      void categories
+      const packNames = catalogueCategoriesForPack(await getIndustryPack('Cleaning services')).map((option) => option.name)
+      for (const name of packNames) expect(text).toContain(`"${name}"`)
+      expect(lines).toHaveLength(packNames.length)
+      // The template itself imports cleanly as-is (sample rows are valid rows).
+      const cells = lines.map((line) => parseCsvLikeImporter(line))
+      const records = cells.map((row) => Object.fromEntries(headerLine.split(',').map((column, index) => [column.replaceAll('"', ''), (row[index] ?? '').trim()])))
+      const preview = await call(cleaning).post('/api/data-transfer/catalogue/preview', { records })
+      expect(preview.status).toBe(200)
+      expect(preview.body.results.every((row: { action: string }) => row.action === 'CREATE')).toBe(true)
+    })
   })
 })
+
+/** Minimal RFC-4180 reader for the importer's own output (quoted cells, doubled quotes, CRLF rows). */
+function parseCsvLikeImporter(line: string): string[] {
+  const cells: string[] = []
+  let cell = '', quoted = false
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index]
+    if (quoted && char === '"' && line[index + 1] === '"') { cell += '"'; index += 1 }
+    else if (char === '"') quoted = !quoted
+    else if (char === ',' && !quoted) { cells.push(cell); cell = '' }
+    else cell += char
+  }
+  cells.push(cell)
+  return cells
+}

@@ -601,6 +601,19 @@
 .data-transfer-history h3 { margin: 0 0 8px; font-size: 13px; }
 .data-transfer-history p { display: flex; flex-wrap: wrap; gap: 5px 12px; margin: 0; padding: 8px 0; border-top: 1px solid #f0f3f1; color: #526158; font-size: 12px; }
 .data-transfer-history p span,.data-transfer-history p small { color: #728078; }
+.data-transfer-map { display: grid; gap: 10px; padding: 12px; border: 1px solid #e6c565; border-radius: 8px; background: #fffdf5; }
+.data-transfer-map > p { margin: 0; color: #5c4a12; font-size: 12.5px; line-height: 1.5; }
+.data-transfer-modal .data-transfer-map > .field-hint { color: #7a6a36; font-size: 11.5px; }
+.data-transfer-map-list { display: grid; gap: 8px; }
+.data-transfer-map-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 240px); align-items: center; gap: 8px 12px; }
+.data-transfer-modal .data-transfer-map-row { margin: 0; font-size: 12.5px; font-weight: 500; color: #292524; }
+.data-transfer-map-row > span { display: grid; gap: 2px; min-width: 0; }
+.data-transfer-map-row strong { overflow-wrap: anywhere; }
+.data-transfer-map-row small { color: #7a6a36; font-size: 11px; font-weight: 400; }
+.data-transfer-map-row select { min-height: 34px; width: 100%; font-size: 12px; }
+.data-transfer-error-actions { display: grid; gap: 6px; justify-items: start; }
+.data-transfer-error-list { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; color: #7a2e1f; font-size: 12px; line-height: 1.45; }
+@media (max-width: 560px) { .data-transfer-map-row { grid-template-columns: minmax(0, 1fr); } }
 .catalogue-view-control { display: grid; gap: 5px; min-width: 205px; color: #65736b; font-size: 10px; font-weight: 600; }
 .catalogue-view-control select { min-height: 38px; }
 .catalogue-price-list-header { padding-bottom: 0; }

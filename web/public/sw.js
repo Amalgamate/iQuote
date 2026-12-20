@@ -92,6 +92,19 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
+  // A CSV import writes straight to the catalogue / customers tables, so the cached copy
+  // the quote form reads from is stale the moment the import succeeds. Drop just the
+  // cache the import touched (suppliers are not cached) so the next read is fresh.
+  // Service workers already installed by earlier builds do not have this rule: the page
+  // clears the same cache itself after an import (DataTransferPanel).
+  if (request.method === 'POST' && /^\/api\/data-transfer\/(catalogue|customers)\/apply$/.test(url.pathname)) {
+    event.respondWith(fetch(request).then(async (response) => {
+      if (response.ok) await clearDataCache(url.pathname.includes('/catalogue/') ? SERVICE_ITEMS_CACHE : CUSTOMERS_CACHE)
+      return response
+    }))
+    return
+  }
+
   if (request.method === 'GET' && Object.hasOwn(CACHE_TTL, url.pathname)) {
     event.respondWith(cacheApiResponse(request, url.pathname))
     return

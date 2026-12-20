@@ -1172,6 +1172,14 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     setSharedUrl('')
     setActiveBookshopEnquiryId(null)
     setPage('editor')
+    // Refresh the price book quietly: items imported (or edited on another device) since the
+    // workspace loaded are then pickable from "Add from price book…" straight away.
+    void apiRequest<{ items: ServiceItem[]; categories?: CatalogueCategory[] }>('/api/service-items')
+      .then((serviceResponse) => {
+        setServiceItems(serviceResponse.items)
+        if (Array.isArray(serviceResponse.categories) && serviceResponse.categories.length > 0) setCatalogueCategories(serviceResponse.categories)
+      })
+      .catch(() => undefined)
   }
 
   const startQuoteFromAssistant = (proposal: DraftProposal) => {
@@ -2762,11 +2770,25 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                         }}
                       >
                         <option value="">Add from price book…</option>
-                        {serviceItems.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.name} · {item.category}
-                          </option>
-                        ))}
+                        {/* Grouped by kind then category (both already sorted that way), so a
+                            service can be picked without wading through every product. */}
+                        {(() => {
+                          const groups: Array<{ key: string; label: string; items: ServiceItem[] }> = []
+                          const ordered = [...serviceItems].sort((left, right) => (left.kind === right.kind ? 0 : left.kind === 'PRODUCT' ? -1 : 1) || left.category.localeCompare(right.category) || left.name.localeCompare(right.name))
+                          for (const item of ordered) {
+                            const key = `${item.kind}:${item.category}`
+                            const last = groups[groups.length - 1]
+                            if (last && last.key === key) last.items.push(item)
+                            else groups.push({ key, label: `${item.kind === 'PRODUCT' ? 'Products' : 'Services'} · ${item.category}`, items: [item] })
+                          }
+                          return groups.map((group) => (
+                            <optgroup key={group.key} label={group.label}>
+                              {group.items.map((item) => (
+                                <option key={item.id} value={item.id}>{item.name}</option>
+                              ))}
+                            </optgroup>
+                          ))
+                        })()}
                       </select>
                       <button className="quiet-button" type="button" onClick={addLine}>
                         + Add line

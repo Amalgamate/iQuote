@@ -5449,7 +5449,7 @@ app.delete('/api/service-items/:id/variants/:variantId', requireAuth, async (req
 // ---- Structured CSV imports and exports (contacts, suppliers, catalogue) ----
 type TransferKind = 'customers' | 'suppliers' | 'catalogue'
 type TransferRecord = Record<string, unknown>
-type TransferRow = { row: number; action: 'CREATE' | 'UPDATE' | 'SKIP' | 'ERROR'; match?: string; changes?: string[]; errors: string[]; data?: Record<string, unknown>; existingId?: string }
+type TransferRow = { row: number; action: 'CREATE' | 'UPDATE' | 'SKIP' | 'ERROR'; match?: string; changes?: string[]; errors: string[]; data?: Record<string, unknown>; existingId?: string; rejectedCategory?: string; allowedCategories?: string[] }
 const transferColumns: Record<TransferKind, string[]> = {
   customers: ['name', 'email', 'phone'],
   suppliers: ['name', 'contact_name', 'email', 'phone', 'address', 'website', 'notes'],
@@ -5467,8 +5467,29 @@ const transferEmail = (row: TransferRecord) => transferOptional(row, 'email')?.t
 const transferKey = (value: string | null | undefined) => (value ?? '').trim().toLocaleLowerCase()
 // The allowed categories travel with the catalogue rows so the importer validates rows the
 // same way the item form does. `businessTypeMissing` asks the business for its type first.
-type CatalogueCategoryRules = { pack: ReturnType<typeof genericIndustryPack>; existing: string[]; businessTypeMissing: boolean }
-function transferRows(kind: TransferKind, records: TransferRecord[], existing: Array<Record<string, any>>, catalogueRules: CatalogueCategoryRules | null): TransferRow[] {
+type CatalogueCategoryRules = { pack: ReturnType<typeof genericIndustryPack>; existing: string[]; businessTypeMissing: boolean; categories: string[] }
+// A category the file used but the business's pack does not define. The importer shows
+// each one once so the owner can map it to one of their own categories.
+type CatalogueCategoryIssue = { category: string; count: number; kinds: Array<'SERVICE' | 'PRODUCT'>; reason: string; suggested: string | null }
+// One line of an import error file: enough of the original row to be re-uploaded after fixing.
+type TransferIssue = { row: number; errors: string[]; data: Record<string, unknown>; rejectedCategory?: string; allowedCategories?: string[] }
+// Columns the error file adds beside the original row. They are ignored if the corrected file is uploaded again.
+const transferIssueColumns = ['row', 'rejected_category', 'allowed_categories', 'errors']
+const transferMaxText = 100
+const transferMaxMapEntries = 200
+// Mapping keys are the category text exactly as a person would type it: trimmed, lower case, single spaces.
+const transferCategoryKey = (value: unknown) => String(value ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
+function transferCategoryMap(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const map: Record<string, string> = {}
+  for (const [from, to] of Object.entries(raw as Record<string, unknown>).slice(0, transferMaxMapEntries)) {
+    const key = transferCategoryKey(from)
+    const value = typeof to === 'string' ? to.trim().slice(0, transferMaxText) : ''
+    if (key && value) map[key] = value
+  }
+  return map
+}
+function transferRows(kind: TransferKind, records: TransferRecord[], existing: Array<Record<string, any>>, catalogueRules: CatalogueCategoryRules | null, categoryMap: Record<string, string> = {}): TransferRow[] {
   const seen = new Set<string>()
   return records.map((row, index) => {
     const errors: string[] = []
@@ -5481,6 +5502,8 @@ function transferRows(kind: TransferKind, records: TransferRecord[], existing: A
     const data: Record<string, unknown> = { name }
     let key = ''
     let match: Record<string, any> | undefined
+    let rejectedCategory: string | undefined
+    let allowedCategories: string[] | undefined
     if (kind === 'customers') {
       data.email = email; data.phone = transferOptional(row, 'phone')
       key = email ? `email:${email}` : data.phone ? `phone:${transferKey(String(data.phone))}` : ''
@@ -5499,10 +5522,19 @@ function transferRows(kind: TransferKind, records: TransferRecord[], existing: A
       // The category has to belong to this business's industry (or be one it already uses).
       // When it does, the pack's own spelling is saved, so "textbooks" lands on "Textbooks"
       // and a re-imported file matches the rows it originally came from.
+      // A category the owner mapped to one of their own (in the mapping step, or by editing
+      // the row in the error file) is checked as if the file had used that category all along.
       if (category && category.length <= 100 && kind === 'catalogue') {
-        const categoryCheck = checkCatalogueCategory(catalogueRules?.pack, category, { kind: itemKind, existingCategories: catalogueRules?.existing ?? [], businessTypeMissing: catalogueRules?.businessTypeMissing })
+        const originalCategory = category
+        const mapped = categoryMap[transferCategoryKey(category)]
+        const allowed = catalogueRules?.businessTypeMissing ? [] : (catalogueRules?.categories ?? [])
+        const categoryCheck = checkCatalogueCategory(catalogueRules?.pack, mapped ?? category, { kind: itemKind, existingCategories: catalogueRules?.existing ?? [], businessTypeMissing: catalogueRules?.businessTypeMissing })
         if (categoryCheck.ok) category = categoryCheck.category
-        else errors.push(categoryCheck.message)
+        else {
+          errors.push(mapped ? `The category “${mapped}” is not one of your categories either. ${categoryCheck.message}` : categoryCheck.message)
+          rejectedCategory = mapped ?? originalCategory
+          allowedCategories = allowed
+        }
       }
       if (price === null || Number.isNaN(price) || price < 0) errors.push('Default price must be a non-negative number.')
       if (tax !== null && (Number.isNaN(tax) || tax < 0 || tax > 100)) errors.push('Tax rate must be between 0 and 100.')
@@ -5523,7 +5555,7 @@ function transferRows(kind: TransferKind, records: TransferRecord[], existing: A
     else if (matches.length === 1) match = matches[0]
     if (key && seen.has(key)) errors.push('This row repeats an import match key used earlier in the file.')
     if (key) seen.add(key)
-    if (errors.length) return { row: index + 2, action: 'ERROR', errors }
+    if (errors.length) return { row: index + 2, action: 'ERROR', errors, data: { ...row }, ...(rejectedCategory !== undefined ? { rejectedCategory, allowedCategories } : {}) }
     if (match) {
       const changes = Object.entries(data).filter(([field, next]) => field !== 'stockQty' && String(next ?? '') !== String(match[field] ?? '') && !(typeof next === 'number' && match[field] !== null && Number(match[field]) === next))
         .map(([field, next]) => `${field}: ${String(match[field] ?? 'empty')} → ${String(next ?? 'empty')}`)
@@ -5540,21 +5572,36 @@ function transferCsv(columns: string[], rows: Array<Record<string, unknown>>) {
   }
   return [columns.map(cell).join(','), ...rows.map((row) => columns.map((column) => cell(row[column])).join(','))].join('\r\n')
 }
+// Shared by the transfer endpoint that reads its rows from the JSON body and the error-file
+// download, where the same rows travel in ?records= (GET downloads cannot carry a body).
+function transferSource(req: Request, field: 'records' | 'categoryMap'): unknown {
+  if (req.body && typeof req.body === 'object' && !Array.isArray(req.body) && (req.body as Record<string, unknown>)[field] !== undefined) return (req.body as Record<string, unknown>)[field]
+  const raw = req.query?.[field]
+  if (typeof raw !== 'string' || !raw) return undefined
+  try { return JSON.parse(raw) } catch { return undefined }
+}
 async function prepareTransfer(req: Request, res: Response, kind: TransferKind) {
   const user = getRequestUser(req)
   if (!user) { res.status(401).json({ message: 'Unauthorized' }); return null }
   const organisationId = await getOrganisationId(user.id)
   if (!organisationId) { res.status(409).json({ message: 'Set up a business workspace first.' }); return null }
-  const source = req.body?.records
+  const source = transferSource(req, 'records')
   if (!Array.isArray(source) || source.length < 1 || source.length > 1000 || source.some((record) => !record || typeof record !== 'object' || Array.isArray(record))) { res.status(400).json({ message: 'Upload between 1 and 1,000 CSV data rows.' }); return null }
   const records = source as TransferRecord[]
   const submitted = new Set(Object.keys(records[0]).map((field) => field.trim().toLowerCase()))
   const required = kind === 'customers' ? ['name'] : kind === 'suppliers' ? ['name'] : ['name', 'category', 'default_price']
   const missing = required.filter((column) => !submitted.has(column))
   if (missing.length) { res.status(400).json({ message: `CSV is missing required columns: ${missing.join(', ')}.` }); return null }
+  // A corrected error file re-uploaded here carries its extra report columns; they are not record data.
+  if (kind === 'catalogue') for (const record of records) for (const column of transferIssueColumns) delete record[column]
+  const categoryMap = kind === 'catalogue' ? transferCategoryMap(transferSource(req, 'categoryMap')) : {}
+  const mappedCategory = (row: TransferRecord) => {
+    const mapped = categoryMap[transferCategoryKey(transferOptional(row, 'category'))]
+    return mapped && mapped.length <= transferMaxText ? mapped : transferOptional(row, 'category')
+  }
   const catalogueMatchWhere: PrismaTypes.ServiceItemWhereInput[] = records.map((row) => {
     const sku = transferOptional(row, 'sku')
-    return sku ? { sku } : { name: { equals: transferText(row, 'name'), mode: 'insensitive' as const }, category: { equals: transferText(row, 'category'), mode: 'insensitive' as const } }
+    return sku ? { sku } : { name: { equals: transferText(row, 'name'), mode: 'insensitive' as const }, category: { equals: mappedCategory(row) ?? '', mode: 'insensitive' as const } }
   })
   const existing = kind === 'customers'
     ? await prisma.customer.findMany({ where: { organisationId, OR: records.flatMap((row) => [transferEmail(row) ? { email: { equals: transferEmail(row), mode: 'insensitive' as const } } : null, transferOptional(row, 'phone') ? { phone: transferOptional(row, 'phone')! } : null].filter((item): item is NonNullable<typeof item> => item !== null)) } })
@@ -5562,12 +5609,66 @@ async function prepareTransfer(req: Request, res: Response, kind: TransferKind) 
       ? await prisma.supplier.findMany({ where: { organisationId, OR: records.map((row) => ({ name: { equals: transferText(row, 'name'), mode: 'insensitive' as const } })) } })
       : await prisma.serviceItem.findMany({ where: { organisationId, OR: catalogueMatchWhere } })
   let catalogueRules: CatalogueCategoryRules | null = null
+  let categories: Array<{ name: string; kinds: Array<'SERVICE' | 'PRODUCT'>; stale?: true }> = []
   if (kind === 'catalogue') {
     const context = await catalogueCategoryContext(organisationId)
     // Rows already filed under a category this business uses stay importable, so an exported file can be re-imported unchanged.
-    catalogueRules = { pack: context.pack, existing: context.existing, businessTypeMissing: context.businessTypeMissing }
+    // A category from another pack that an old item still uses is listed for the editor but refused on save, so it is not offerable here.
+    categories = context.categories.filter((option) => !option.stale)
+    catalogueRules = { pack: context.pack, existing: context.existing, businessTypeMissing: context.businessTypeMissing, categories: categories.map((option) => option.name) }
   }
-  return { user, organisationId, rows: transferRows(kind, records, existing, catalogueRules) }
+  // First pass with only the mapping the owner chose.
+  let rows = transferRows(kind, records, existing, catalogueRules, categoryMap)
+  if (kind === 'catalogue' && catalogueRules) {
+    // A row whose only problem is its category can be fixed in one click: offer the category as a mapping target.
+    const categoryKey = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ')
+    const offered = new Set(categories.map((option) => categoryKey(option.name)))
+    const kindById = new Map(categories.flatMap((option) => option.kinds.map((optionKind) => [`${categoryKey(option.name)}:${optionKind}`, option.name] as const)))
+    for (const row of rows) {
+      if (row.action !== 'ERROR' || row.rejectedCategory === undefined || !row.data) continue
+      const raw = transferText(row.data, 'category')
+      const rowKind = (transferText(row.data, 'kind') || 'PRODUCT').toUpperCase() === 'SERVICE' ? 'SERVICE' : 'PRODUCT'
+      if (!raw || raw.length > transferMaxText || offered.has(categoryKey(raw)) || categoryMap[transferCategoryKey(raw)]) continue
+      const ownName = kindById.get(`${categoryKey(raw)}:${rowKind}`)
+      if (!ownName) continue
+      categoryMap[transferCategoryKey(raw)] = ownName
+      rows = transferRows(kind, records, existing, catalogueRules, categoryMap)
+    }
+  }
+  return { user, organisationId, rows, kind, categories, categoryMap }
+}
+// One grouping of file categories that the business's pack does not recognise, with the
+// rows it affects and — when the file uses it for one kind only — a category of the
+// business's own that fits that kind, offered as a pre-selected mapping when the names
+// differ only in spelling ("Cleaning Services" -> "Cleaning services", "Cleaning service" -> "Cleaning services").
+function transferCategoryIssues(rows: TransferRow[], categories: Array<{ name: string; kinds: Array<'SERVICE' | 'PRODUCT'> }>, categoryMap: Record<string, string>): CatalogueCategoryIssue[] {
+  const issues = new Map<string, CatalogueCategoryIssue>()
+  const kindSet = new Map<string, Set<'SERVICE' | 'PRODUCT'>>()
+  const mappedHere = new Set<string>()
+  for (const row of rows) {
+    if (row.action !== 'ERROR' || row.rejectedCategory === undefined || !row.data) continue
+    // The category the file tried to use: an unmapped row names it directly; a mapped row that still
+    // failed names its mapping target as rejected, and the file's own text is in data.category.
+    const key = transferCategoryKey(transferText(row.data, 'category'))
+    // The owner already chose a target for this category and the rows still fail: the problem is
+    // the target, so it is not offered for picking again (the error on each row says why).
+    if (categoryMap[key]) { mappedHere.add(key); continue }
+    if (transferCategoryKey(row.rejectedCategory) !== key) continue
+    const raw = transferText(row.data, 'category')
+    if (!raw || raw.length > transferMaxText) continue
+    const rowKind = (transferText(row.data, 'kind') || 'PRODUCT').toUpperCase() === 'SERVICE' ? 'SERVICE' : 'PRODUCT'
+    const existing = issues.get(key)
+    if (existing) { existing.count += 1; kindSet.get(key)!.add(rowKind); continue }
+    issues.set(key, { category: raw, count: 1, kinds: [rowKind], reason: row.errors.find((message) => message.toLowerCase().includes('category')) ?? row.errors[0] ?? '', suggested: null })
+    kindSet.set(key, new Set([rowKind]))
+  }
+  const fold = (value: string) => transferCategoryKey(value).replace(/s$/, '')
+  return [...issues.values()].filter((issue) => !mappedHere.has(transferCategoryKey(issue.category))).map((issue) => {
+    const kinds = [...kindSet.get(transferCategoryKey(issue.category))!]
+    const fitting = categories.filter((option) => kinds.every((kind) => option.kinds.includes(kind)))
+    const suggested = fitting.find((option) => fold(option.name) === fold(issue.category)) ?? null
+    return { ...issue, kinds, suggested: suggested?.name ?? null }
+  })
 }
 app.get('/api/data-transfer/history', requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
   const user = getRequestUser(req)
@@ -5582,7 +5683,12 @@ for (const kind of ['customers', 'suppliers', 'catalogue'] as const) {
     const prepared = await prepareTransfer(req, res, kind)
     if (!prepared) return
     const results = prepared.rows.map(({ row, action, match, changes, errors }) => ({ row, action, match, changes, errors }))
-    return res.json({ results, summary: { create: results.filter((row) => row.action === 'CREATE').length, update: results.filter((row) => row.action === 'SKIP').length, skip: 0, error: results.filter((row) => row.action === 'ERROR').length } })
+    return res.json({
+      results,
+      summary: { create: results.filter((row) => row.action === 'CREATE').length, update: results.filter((row) => row.action === 'SKIP').length, skip: 0, error: results.filter((row) => row.action === 'ERROR').length },
+      // Catalogue only: the categories the owner can map unknown ones to, and the ones the file used that they cannot.
+      ...(kind === 'catalogue' ? { categories: prepared.categories, categoryIssues: transferCategoryIssues(prepared.rows, prepared.categories, prepared.categoryMap), categoryMap: prepared.categoryMap } : {}),
+    })
   })
   app.post(`/api/data-transfer/${kind}/apply`, requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
     const prepared = await prepareTransfer(req, res, kind)
@@ -5611,7 +5717,51 @@ for (const kind of ['customers', 'suppliers', 'catalogue'] as const) {
       }
       await tx.dataTransferAudit.create({ data: { organisationId: prepared.organisationId, actorId: prepared.user.id, actorName: prepared.user.name, module: kind, operation: 'IMPORT', fileName, duplicateMode, createdCount: created, updatedCount: updated, skippedCount: skipped, errorCount: prepared.rows.filter((row) => row.action === 'ERROR').length } })
     })
-    return res.json({ created, updated, skipped, errors: prepared.rows.filter((row) => row.action === 'ERROR').map(({ row, errors }) => ({ row, errors })) })
+    return res.json({ created, updated, skipped, errors: prepared.rows.filter((row) => row.action === 'ERROR').map(({ row, errors, data, rejectedCategory }) => ({ row, errors, rejectedCategory: rejectedCategory ?? null, data: data ?? {} })) })
+  })
+  app.get(`/api/data-transfer/${kind}/errors.csv`, requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
+    // Built from the same validation the preview uses, so the file is exactly what a second upload would see.
+    const prepared = await prepareTransfer(req, res, kind)
+    if (!prepared) return
+    const issues: TransferIssue[] = prepared.rows.filter((row) => row.action === 'ERROR').map(({ row, errors, data, rejectedCategory, allowedCategories }) => ({ row, errors, data: data ?? {}, ...(rejectedCategory !== undefined ? { rejectedCategory, allowedCategories } : {}) }))
+    const issueColumns = ['row', 'rejected_category', 'allowed_categories', 'errors']
+    // The report columns come first so the row number and reason sit next to each other in a spreadsheet;
+    // the record's own columns follow unchanged, which is what makes the file re-uploadable.
+    const csv = transferCsv([...issueColumns, ...transferColumns[kind]], issues.map((issue) => ({
+      row: issue.row,
+      rejected_category: issue.rejectedCategory ?? '',
+      allowed_categories: (issue.allowedCategories ?? []).join('; '),
+      errors: issue.errors.join('; '),
+      ...Object.fromEntries(transferColumns[kind].map((column) => [column, issue.data[column] ?? ''])),
+    })))
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+    res.setHeader('Content-Disposition', `attachment; filename="iquote-${kind}-import-errors.csv"`)
+    return res.send(`\uFEFF${csv}`)
+  })
+  app.get(`/api/data-transfer/${kind}/template.csv`, requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
+    const user = getRequestUser(req)
+    if (!user) return res.status(401).json({ message: 'Unauthorized' })
+    const organisationId = await getOrganisationId(user.id)
+    if (!organisationId) return res.status(409).json({ message: 'Set up a business workspace first.' })
+    const rows: Array<Record<string, unknown>> = []
+    if (kind === 'catalogue') {
+      // One sample line per category this business may use, so the template itself answers
+      // "which categories can I put in the category column?". Replace the sample names.
+      const context = await catalogueCategoryContext(organisationId)
+      const sample = new Map<string, { kind: 'SERVICE' | 'PRODUCT'; unit: string }>()
+      for (const option of context.categories) {
+        if (option.stale || sample.has(option.name)) continue
+        const kindFor = option.kinds.includes('SERVICE') ? 'SERVICE' : 'PRODUCT'
+        sample.set(option.name, { kind: kindFor, unit: kindFor === 'SERVICE' ? 'job' : 'each' })
+      }
+      for (const [category, { kind: itemKind, unit }] of sample) rows.push({ name: [itemKind === 'SERVICE' ? 'Example service' : 'Example product', category].join(' — '), kind: itemKind, category, unit, default_price: 0 })
+    } else {
+      // Contacts: one example line in the first row with every column filled.
+      rows.push({ name: kind === 'customers' ? 'Amina Otieno' : 'Textbook House', ...(kind === 'customers' ? { email: 'amina@example.com', phone: '+254700000000' } : { contact_name: 'Peter', email: 'orders@example.com', phone: '+254700000001', address: 'Nairobi', website: 'https://example.com', notes: 'Main supplier' }) })
+    }
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+    res.setHeader('Content-Disposition', `attachment; filename="iquote-${kind}-template.csv"`)
+    return res.send(`\uFEFF${transferCsv(transferColumns[kind], rows)}`)
   })
   app.get(`/api/data-transfer/${kind}/export.csv`, requireTeamRole('OWNER', 'ADMIN'), async (req, res) => {
     const user = getRequestUser(req)
