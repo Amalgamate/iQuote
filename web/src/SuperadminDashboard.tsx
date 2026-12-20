@@ -1612,7 +1612,7 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
               })() : (
                 <>
                   <div className="list-toolbar">
-                    <div><p className="workspace-eyebrow">Sourcing oversight</p><h2>Marketplace RFQs</h2><p>Every buyer&apos;s RFQs across all workspaces. Publish drafts or close open RFQs; buyers and suppliers manage proposals in their own workspace.</p></div>
+                    <div><p className="workspace-eyebrow">Sourcing oversight</p><h2>Marketplace RFQs</h2><p>Every buyer&apos;s RFQs across all workspaces. View, publish, close, reopen, or delete RFQs from the list; buyers and suppliers manage proposals in their own workspace.</p></div>
                     <span className="workspace-eyebrow">{adminRfqsTotal} RFQs</span>
                   </div>
                   <div className="filter-row">
