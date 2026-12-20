@@ -120,7 +120,10 @@ function planFeatures(id: Plan, quotes: number, users: number): string[] {
 function navigateAfterAuthentication() {
   const next = new URLSearchParams(window.location.search).get('next')
   if (next === '/marketplace/source') window.location.assign(next)
-  else window.location.reload()
+  // The login screen lives at `/?screen=login` or `/business?screen=login`. Reloading
+  // that URL would read `screen=login` back from the query and render the login form
+  // again even though the session cookie is set — so go to the workspace URL itself.
+  else window.location.replace('/business')
 }
 
 export default function MarketingSite({ initialScreen }: { initialScreen?: 'login' | 'signup' } = {}) {
