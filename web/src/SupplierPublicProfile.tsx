@@ -138,7 +138,8 @@ export default function SupplierPublicProfile() {
     )
   }
 
-  const grouped = groupByCategory(profile.items ?? [])
+  const serviceItems = profile.items ?? []
+  const grouped = groupByCategory(serviceItems)
   const showBooklistButton = isBookshopCategory(profile.serviceCategories)
   const enquirySource = new URLSearchParams(window.location.search).get('utm_source') || 'marketplace-profile'
 
@@ -149,52 +150,52 @@ export default function SupplierPublicProfile() {
       <div className="profile-layout">
         {/* Sidebar */}
         <aside className="profile-sidebar">
-          <div className="profile-header">
+          <div className="profile-header profile-identity">
             <div className="profile-logo">
               {profile.logoUrl ? (
-                <img src={profile.logoUrl} alt={profile.displayName} />
+                <img src={profile.logoUrl} alt={`${profile.displayName} logo`} />
               ) : (
                 '🏪'
               )}
             </div>
             <div>
-              <h1 style={{ fontFamily: 'var(--font-display)', fontSize: '1.1rem', fontWeight: 800, letterSpacing: '-0.03em', margin: '0 0 4px', color: 'var(--blue-ink)' }}>
+              <h1 className="profile-title">
                 {profile.displayName}
               </h1>
-              <p style={{ fontFamily: 'var(--font-ui)', fontSize: 13, color: 'var(--blue-muted)', margin: 0 }}>
+              <p className="profile-business-type">
                 {profile.businessType}
               </p>
             </div>
             <span className="verified-badge">✓ Verified</span>
             {profile.country && (
-              <p className="supplier-card-location">📍 {profile.country}</p>
+              <p className="profile-location">📍 {profile.country}</p>
             )}
           </div>
 
           {profile.serviceCategories.length > 0 && (
-            <div className="profile-header" style={{ gap: 8 }}>
-              <p style={{ fontFamily: 'var(--font-ui)', fontSize: 11, fontWeight: 700, color: 'var(--blue-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', margin: 0 }}>
+            <section className="profile-header profile-detail-card" aria-labelledby="profile-categories-heading">
+              <h2 className="profile-detail-label" id="profile-categories-heading">
                 Categories
-              </p>
+              </h2>
               <div className="profile-chips">
                 {profile.serviceCategories.map((cat) => (
                   <span className="profile-chip" key={cat}>{cat}</span>
                 ))}
               </div>
-            </div>
+            </section>
           )}
 
           {profile.coverageAreas.length > 0 && (
-            <div className="profile-header" style={{ gap: 8 }}>
-              <p style={{ fontFamily: 'var(--font-ui)', fontSize: 11, fontWeight: 700, color: 'var(--blue-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', margin: 0 }}>
+            <section className="profile-header profile-detail-card" aria-labelledby="profile-coverage-heading">
+              <h2 className="profile-detail-label" id="profile-coverage-heading">
                 Coverage areas
-              </p>
+              </h2>
               <div className="profile-chips">
                 {profile.coverageAreas.map((area) => (
                   <span className="profile-chip" key={area}>{area}</span>
                 ))}
               </div>
-            </div>
+            </section>
           )}
 
           <div className="profile-actions">
@@ -223,7 +224,7 @@ export default function SupplierPublicProfile() {
         </aside>
 
         {/* Main content */}
-        <main>
+        <main className="profile-main">
           {/* Breadcrumb */}
           <div className="mp-breadcrumb">
             <a href="/marketplace">Marketplace</a>
@@ -232,21 +233,26 @@ export default function SupplierPublicProfile() {
           </div>
 
           {profile.description && (
-            <div style={{ marginBottom: 32 }}>
-              <h2 style={{ fontFamily: 'var(--font-display)', fontSize: '1.2rem', fontWeight: 700, letterSpacing: '-0.03em', color: 'var(--blue-ink)', margin: '0 0 12px' }}>
+            <section className="profile-about" aria-labelledby="profile-about-heading">
+              <h2 className="profile-section-title" id="profile-about-heading">
                 About
               </h2>
-              <p style={{ fontFamily: 'var(--font-body)', fontSize: 14, color: 'var(--blue-muted)', lineHeight: 1.75, margin: 0 }}>
+              <p>
                 {profile.description}
               </p>
-            </div>
+            </section>
           )}
 
           {Object.keys(grouped).length > 0 && (
-            <>
-              <h2 style={{ fontFamily: 'var(--font-display)', fontSize: '1.2rem', fontWeight: 700, letterSpacing: '-0.03em', color: 'var(--blue-ink)', margin: '0 0 20px' }}>
-                Products &amp; Services
-              </h2>
+            <section className="profile-catalog" aria-labelledby="profile-catalog-heading">
+              <div className="profile-section-heading">
+                <h2 className="profile-section-title" id="profile-catalog-heading">
+                  Products &amp; Services
+                </h2>
+                <span className="profile-listing-count">
+                  {serviceItems.length} {serviceItems.length === 1 ? 'listing' : 'listings'}
+                </span>
+              </div>
               <div className="product-list">
                 {Object.entries(grouped).map(([cat, items]) => (
                   <div className="product-category" key={cat}>
@@ -256,7 +262,7 @@ export default function SupplierPublicProfile() {
                         <div>
                           <p className="product-item-name">{item.name}</p>
                           {item.description && (
-                            <p style={{ fontFamily: 'var(--font-ui)', fontSize: 12, color: 'var(--blue-muted)', margin: '2px 0 0' }}>
+                            <p className="product-item-description">
                               {item.description}
                             </p>
                           )}
@@ -272,11 +278,11 @@ export default function SupplierPublicProfile() {
                   </div>
                 ))}
               </div>
-            </>
+            </section>
           )}
 
           {Object.keys(grouped).length === 0 && (
-            <div className="mp-empty">
+            <div className="mp-empty profile-empty">
               <p>This supplier hasn't listed their products or services yet.</p>
             </div>
           )}
