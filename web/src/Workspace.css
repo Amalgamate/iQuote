@@ -1498,6 +1498,21 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
 .marketplace-chip-list { display: flex; flex-wrap: wrap; gap: 8px; }
 .marketplace-chip { padding: 6px 10px; border-radius: 999px; background: #ebf3ff; color: #003ecc; font-size: 11px; font-weight: 600; }
 .marketplace-profile-summary .marketplace-buyer-ready { color: #047857; font-weight: 600; }
+.supplier-applications-page,.supplier-listings-page { display: grid; min-width: 0; gap: 16px; }
+.supplier-listings-page .list-toolbar { margin: 0; }
+.supplier-listing-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.supplier-applications-page .filter-row { margin: 0; }
+.supplier-applications-page .filter-control { width: min(100%, 240px); }
+.supplier-applications-panel,.supplier-listings-panel { min-width: 0; overflow: hidden; }
+.supplier-applications-panel .data-table,.supplier-listings-panel .data-table { min-width: 680px; }
+.supplier-applications-panel .data-table td strong,.supplier-listings-panel .data-table td strong { display: block; color: #20362b; }
+.supplier-applications-panel .data-table td small,.supplier-listings-panel .data-table td small { display: block; margin-top: 4px; color: #68788b; line-height: 1.45; }
+.supplier-application-note { color: #68788b; }
+.supplier-applications-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-top: 1px solid #e8ece9; color: #68788b; font-size: 12px; }
+.supplier-applications-pagination > div { display: flex; align-items: center; gap: 10px; }
+.supplier-applications-pagination .button { min-height: 34px; }
+.marketplace-listing-editor .checkbox-field-label { align-items: flex-start; }
+.marketplace-listing-editor .checkbox-field-label input { flex: 0 0 auto; margin-top: 3px; }
 .catalogue-qr-panel { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 22px; }
 .catalogue-qr-copy { display: grid; justify-items: start; gap: 8px; min-width: 0; }
 .catalogue-qr-copy .workspace-eyebrow { margin: 0; }
@@ -1517,6 +1532,10 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
 
 @media (max-width: 600px) {
   .marketplace-join-panel { align-items: flex-start; flex-direction: column; }
+  .supplier-listing-actions { width: 100%; }
+  .supplier-listing-actions .button { flex: 1 1 150px; }
+  .supplier-applications-pagination { align-items: flex-start; flex-direction: column; }
+  .supplier-applications-pagination > div { width: 100%; justify-content: space-between; }
   .catalogue-qr-panel { align-items: flex-start; flex-direction: column; }
   .catalogue-qr-preview { align-self: center; }
   .marketplace-setup-contact { grid-template-columns: 1fr; }
@@ -2212,17 +2231,34 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
 .rfq-filter-row { align-items: center; justify-content: space-between; margin: 0; color: #35483c; font-size: 12px; }
 .rfq-list-panel { min-width: 0; overflow: hidden; }
 .rfq-list-panel .data-table { min-width: 680px; }
+.rfq-status-group { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .rfq-secondary-line { display: block; margin-top: 4px; color: #78867d; font-size: 10px; }
 .rfq-status { display: inline-flex; min-height: 25px; align-items: center; padding: 0 9px; border-radius: 999px; background: #f0f3f0; color: #59665d; font-size: 10px; font-weight: 700; white-space: nowrap; }
 .rfq-status.status-draft { background: #f0f3f0; color: #59665d; }
 .rfq-status.status-open { background: #e8f4ed; color: #176b4b; }
 .rfq-status.status-closed,.rfq-status.status-expired { background: #fff3e0; color: #875a13; }
 .rfq-status.status-awarded { background: #e9f1fb; color: #2f5c8c; }
-.rfq-row-actions { width: 1%; min-width: 90px; text-align: right; }
-.rfq-hover-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.rfq-status.status-archived { background: #f0f3f0; color: #59665d; }
+.rfq-row-actions { width: 330px; min-width: 330px; text-align: right; white-space: normal !important; }
+.rfq-hover-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
 .rfq-hover-actions .quiet-button { white-space: nowrap; }
+@media (min-width: 641px) {
+  .rfq-list-panel .data-table th:last-child,
+  .rfq-list-panel .data-table td:last-child {
+    position: sticky;
+    right: 0;
+  }
+  .rfq-list-panel .data-table th:last-child { z-index: 3; background: #faf9f7; }
+  .rfq-list-panel .data-table td:last-child { z-index: 2; background: #fff; box-shadow: -8px 0 12px rgb(23 44 34 / 6%); }
+  .rfq-list-panel .data-table tbody tr:hover td:last-child { background: #faf9f7; }
+}
 @media (max-width: 760px) {
-  .rfq-hover-actions { flex-wrap: wrap; gap: 8px; }
+  .rfq-row-actions { width: 280px; min-width: 280px; }
+  .rfq-hover-actions { gap: 5px; }
+}
+@media (max-width: 640px) {
+  .rfq-row-actions { width: auto; min-width: 0; text-align: left; }
+  .rfq-hover-actions { width: 100%; justify-content: flex-start; }
 }
 .rfq-form-panel,.rfq-detail-panel { display: grid; gap: 18px; padding: 22px; }
 .rfq-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; }
@@ -2368,6 +2404,8 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
 .supplier-invitation:last-child { border-bottom: 0; }
 .supplier-invitation-heading { align-items: center; }
 .supplier-invitation-heading h3 { font-size: 14px; }
+.supplier-invitation-statuses { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.supplier-response-progress.status-draft { background: #e9f1fb; color: #2f5c8c; }
 .supplier-invitation-meta { display: flex; flex-wrap: wrap; gap: 8px 18px; color: #65756a; font-size: 10px; }
 .supplier-invitation-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .rfq-invitation-status.status-pending { background: #fff3e0; color: #875a13; }
@@ -2386,6 +2424,7 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
 
 @media (max-width: 480px) {
   .rfq-matches-heading,.supplier-invitation-heading { align-items: flex-start; flex-direction: column; }
+  .supplier-invitation-statuses { justify-content: flex-start; }
   .rfq-match-actions { align-items: stretch; flex-direction: column; }
   .rfq-match-actions .button { width: 100%; }
   .supplier-rfq-detail .rfq-detail-facts { grid-template-columns: 1fr; }
@@ -2422,6 +2461,13 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
 .platform-fee-note { display: grid; gap: 4px; margin: 0; padding: 12px; border: 1px solid #d8e4f2; border-radius: 7px; background: #f4f8fd; color: #35483c; font-size: 11px; line-height: 1.5; }
 .platform-fee-note strong { color: #20362b; font-size: 12px; }
 .marketplace-admin-tabs { gap: 8px; }
+.superadmin-nav-group { display: grid; gap: 2px; }
+.superadmin-marketplace-submenu { margin-top: 1px; }
+.marketplace-section-tabs { display: flex; flex-direction: row; flex-wrap: wrap; }
+@media (min-width: 781px) {
+  .superadmin-root .marketplace-admin-tabs,
+  .marketplace-section-tabs { display: none; }
+}
 .marketplace-commercial-admin { display: grid; gap: 14px; }
 .marketplace-commercial-admin > .list-toolbar h2 { margin: 0; color: #20362b; font-size: 19px; }
 .marketplace-commercial-admin > .list-toolbar p { margin: 5px 0 0; color: #65756a; font-size: 11px; }
@@ -2760,6 +2806,12 @@ textarea.input-control { min-height: 84px; resize: vertical; line-height: 1.45; 
   .workspace-root table.data-table[data-table-cards] td input,
   .workspace-root table.data-table[data-table-cards] td select {
     min-width: 0;
+  }
+
+  .workspace-root table.data-table[data-table-cards] .rfq-row-actions {
+    width: auto;
+    min-width: 0;
+    text-align: left;
   }
 
   .workspace-root table.data-table[data-table-cards] td:first-child {

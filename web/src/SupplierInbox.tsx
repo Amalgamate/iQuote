@@ -9,6 +9,7 @@ type SupplierInvitation = {
   sentAt: string
   respondedAt: string | null
   declineReason: string | null
+  proposal: { status: string } | null
   rfq: {
     title: string
     category: string
@@ -47,6 +48,7 @@ type SupplierPlanSummary = {
 type CreditPack = { id: string; credits: number; priceKes: number }
 type CreditTransaction = { id: string; type: string; amount: number; description: string; createdAt: string }
 type SupplierPayment = { id: string; plan: string; status: string; statusDescription: string | null }
+type Props = { supplierVerified: boolean }
 
 function formatDeadline(deadline: string | null) {
   if (!deadline) return 'No deadline'
@@ -57,7 +59,37 @@ function invitationStatusClass(status: InvitationStatus) {
   return `rfq-status rfq-invitation-status status-${status.toLowerCase()}`
 }
 
-export default function SupplierInbox() {
+function responseProgress(invitation: SupplierInvitation) {
+  const proposalStatus = invitation.proposal?.status
+  if (proposalStatus === 'WITHDRAWN') return { label: 'Proposal withdrawn', tone: 'status-expired' }
+  if (proposalStatus) {
+    const label = proposalStatus === 'SUBMITTED' ? 'Proposal submitted' : `Proposal ${proposalStatus.toLowerCase().replaceAll('_', ' ')}`
+    return { label, tone: 'status-open' }
+  }
+  if (invitation.status === 'PENDING') {
+    return invitation.rfq.status === 'OPEN'
+      ? { label: 'Response needed', tone: 'status-closed' }
+      : { label: 'RFQ closed', tone: 'status-expired' }
+  }
+  if (invitation.status === 'ACCEPTED') {
+    return invitation.rfq.status === 'OPEN'
+      ? { label: 'Response in progress', tone: 'status-draft' }
+      : { label: 'RFQ closed', tone: 'status-expired' }
+  }
+  return { label: invitation.status === 'DECLINED' ? 'Declined' : 'Invitation withdrawn', tone: 'status-expired' }
+}
+
+function responseActionLabel(invitation: SupplierInvitation, supplierVerified: boolean) {
+  if (invitation.rfq.status !== 'OPEN') return 'View RFQ'
+  if (invitation.status === 'PENDING') return supplierVerified ? 'Review & respond' : 'View RFQ'
+  if (invitation.status === 'ACCEPTED') {
+    if (invitation.proposal?.status === 'WITHDRAWN') return 'View RFQ'
+    return supplierVerified ? invitation.proposal ? 'Continue response' : 'Respond' : 'View RFQ'
+  }
+  return 'View RFQ'
+}
+
+export default function SupplierInbox({ supplierVerified }: Props) {
   const [invitations, setInvitations] = useState<SupplierInvitation[]>([])
   const [details, setDetails] = useState<Record<string, InvitationDetail>>({})
   const [expandedId, setExpandedId] = useState<string | null>(null)
@@ -147,24 +179,38 @@ export default function SupplierInbox() {
       return
     }
     setExpandedId(id)
-    if (details[id]) return
+    if (details[id] && id in proposalsByInvitationId) return
     setDetailLoadingId(id)
     setError('')
     try {
-      const response = await apiRequest<{ invitation: InvitationDetail }>(`/api/marketplace/invitations/${encodeURIComponent(id)}`)
-      setDetails((current) => ({ ...current, [id]: response.invitation }))
+      if (!details[id]) {
+        const response = await apiRequest<{ invitation: InvitationDetail }>(`/api/marketplace/invitations/${encodeURIComponent(id)}`)
+        setDetails((current) => ({ ...current, [id]: response.invitation }))
+      }
+      if (!(id in proposalsByInvitationId)) {
+        try {
+          const proposalResponse = await apiRequest<{ proposal: Proposal }>(`/api/marketplace/invitations/${encodeURIComponent(id)}/proposal`)
+          setProposalsByInvitationId((current) => ({ ...current, [id]: proposalResponse.proposal }))
+        } catch {
+          setProposalsByInvitationId((current) => ({ ...current, [id]: null }))
+        }
+      }
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Could not load RFQ details.')
     } finally {
       setDetailLoadingId(null)
     }
-    if (!(id in proposalsByInvitationId)) {
-      try {
-        const proposalResponse = await apiRequest<{ proposal: Proposal }>(`/api/marketplace/invitations/${encodeURIComponent(id)}/proposal`)
-        setProposalsByInvitationId((current) => ({ ...current, [id]: proposalResponse.proposal }))
-      } catch {
-        setProposalsByInvitationId((current) => ({ ...current, [id]: null }))
-      }
+  }
+
+  const openResponse = async (invitation: SupplierInvitation) => {
+    if (expandedId === invitation.id) {
+      setExpandedId(null)
+      setShowProposalFormFor((current) => current === invitation.id ? null : current)
+      return
+    }
+    await toggleDetails(invitation.id)
+    if (supplierVerified && invitation.status === 'ACCEPTED' && invitation.rfq.status === 'OPEN' && invitation.proposal?.status !== 'WITHDRAWN') {
+      setShowProposalFormFor(invitation.id)
     }
   }
 
@@ -289,6 +335,11 @@ export default function SupplierInbox() {
             {invitations.map((invitation) => {
               const detail = details[invitation.id]
               const isPending = invitation.status === 'PENDING' && invitation.rfq.status === 'OPEN'
+              const progress = responseProgress(invitation)
+              const canRespond = invitation.rfq.status === 'OPEN'
+                && supplierVerified
+                && (invitation.status === 'PENDING' || invitation.status === 'ACCEPTED')
+                && invitation.proposal?.status !== 'WITHDRAWN'
               return (
                 <article className="supplier-invitation" key={invitation.id}>
                   <div className="supplier-invitation-heading">
@@ -296,21 +347,31 @@ export default function SupplierInbox() {
                       <h3>{invitation.rfq.title}</h3>
                       <p>{invitation.rfq.category} · Reply by {formatDeadline(invitation.rfq.deadline)}</p>
                     </div>
-                    <span className={invitationStatusClass(invitation.status)}>{invitation.status}</span>
+                    <div className="supplier-invitation-statuses">
+                      <span className={invitationStatusClass(invitation.status)}>{invitation.status}</span>
+                      <span className={`rfq-status supplier-response-progress ${progress.tone}`}>{progress.label}</span>
+                    </div>
                   </div>
                   <div className="supplier-invitation-meta">
                     <span>{invitation.rfq.lineItemCount} requested item{invitation.rfq.lineItemCount === 1 ? '' : 's'}</span>
                     <span>Received {formatDeadline(invitation.sentAt)}</span>
                   </div>
                   <div className="supplier-invitation-actions">
-                    <button type="button" className="button button-secondary" disabled={detailLoadingId === invitation.id} onClick={() => void toggleDetails(invitation.id)}>
-                      {detailLoadingId === invitation.id ? 'Loading…' : expandedId === invitation.id ? 'Hide RFQ details' : 'View RFQ details'}
+                    <button
+                      type="button"
+                      className={`button ${canRespond && invitation.status === 'ACCEPTED' ? 'button-primary' : 'button-secondary'}`}
+                      disabled={detailLoadingId === invitation.id || busyId === invitation.id}
+                      onClick={() => void openResponse(invitation)}
+                    >
+                      {detailLoadingId === invitation.id ? 'Loading…' : expandedId === invitation.id ? 'Hide RFQ details' : responseActionLabel(invitation, supplierVerified)}
                     </button>
                     {isPending && (
                       <>
-                        <button type="button" className="button button-primary" disabled={busyId === invitation.id} onClick={() => void respond(invitation, 'accept')}>
-                          {busyId === invitation.id ? 'Saving…' : 'Accept'}
-                        </button>
+                        {supplierVerified
+                          ? <button type="button" className="button button-primary" disabled={busyId === invitation.id} onClick={() => void respond(invitation, 'accept')}>
+                            {busyId === invitation.id ? 'Saving…' : 'Accept'}
+                          </button>
+                          : <span className="rfq-info">Accepting invitations is available after supplier verification.</span>}
                         <button type="button" className="button button-secondary" disabled={busyId === invitation.id} onClick={() => { setDecliningId(invitation.id); setDeclineReason('') }}>
                           Decline
                         </button>
@@ -352,13 +413,18 @@ export default function SupplierInbox() {
                             </table>
                           </div>
                           {invitation.status === 'ACCEPTED' && (
-                            showProposalFormFor === invitation.id ? (
+                            !supplierVerified ? (
+                              <p className="rfq-info">Proposal submissions are available after supplier verification.</p>
+                            ) : showProposalFormFor === invitation.id ? (
                               <ProposalForm
                                 invitationId={invitation.id}
                                 rfq={detail.rfq}
                                 existing={proposalsByInvitationId[invitation.id] ?? null}
                                 onSaved={(proposal) => {
                                   setProposalsByInvitationId((current) => ({ ...current, [invitation.id]: proposal }))
+                                  setInvitations((current) => current.map((item) => item.id === invitation.id
+                                    ? { ...item, proposal: { status: proposal.status } }
+                                    : item))
                                   setShowProposalFormFor(null)
                                 }}
                                 onCancel={() => setShowProposalFormFor(null)}

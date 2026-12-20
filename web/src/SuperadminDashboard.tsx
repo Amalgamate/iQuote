@@ -147,6 +147,7 @@ type AdminRfq = {
   budgetAmount: string | number | null
   deadline: string | null
   status: 'DRAFT' | 'OPEN' | 'CLOSED' | 'AWARDED' | 'EXPIRED'
+  archivedAt: string | null
   createdAt: string
   updatedAt: string
   lineItemCount: number
@@ -191,6 +192,7 @@ const ADMIN_REQUEST_STATUSES = ['NEW', 'REVIEWING', 'QUOTED', 'CLOSED'] as const
 type AdminRfqAction =
   | { type: 'status'; status: 'OPEN' | 'CLOSED'; label: string; busyLabel: string }
   | { type: 'delete'; label: string; busyLabel: string }
+  | { type: 'archive' | 'restore'; label: string; busyLabel: string }
 
 const ADMIN_RFQ_ACTIONS: Record<string, AdminRfqAction[]> = {
   DRAFT: [
@@ -214,7 +216,19 @@ const ADMIN_RFQ_ACTIONS: Record<string, AdminRfqAction[]> = {
   ],
 }
 
+const getAdminRfqActions = (rfq: AdminRfq): AdminRfqAction[] => rfq.archivedAt
+  ? [
+      { type: 'restore', label: 'Restore', busyLabel: 'Restoring…' },
+      { type: 'delete', label: 'Delete', busyLabel: 'Deleting…' },
+    ]
+  : [
+      ...(ADMIN_RFQ_ACTIONS[rfq.status] ?? []),
+      { type: 'archive', label: 'Archive', busyLabel: 'Archiving…' },
+    ]
+const getAdminRfqActionKey = (action: AdminRfqAction) => action.type === 'status' ? `${action.type}:${action.status}` : action.type
+
 type SuperadminPage = 'revenue' | 'workspaces' | 'accounts' | 'settings' | 'reports' | 'marketplace'
+type MarketplaceAdminTab = 'profiles' | 'disputes' | 'rfqs' | 'requests' | 'commercial'
 type PlatformSettingsSection = 'operations' | 'billing' | 'industry' | 'communications' | 'system'
 type PlatformWhatsAppState = { status: 'DISCONNECTED' | 'CONNECTING' | 'CONNECTED' | 'RECONNECTING'; phoneNumber: string | null; connectedAt: string | null; lastError: string | null; qrImage: string | null; encryptionReady: boolean }
 
@@ -351,7 +365,7 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
   const [marketplaceRoleFilter, setMarketplaceRoleFilter] = useState('ALL')
   const [marketplacePage, setMarketplacePage] = useState(1)
   const [marketplaceActionId, setMarketplaceActionId] = useState('')
-  const [marketplaceAdminTab, setMarketplaceAdminTab] = useState<'profiles' | 'disputes' | 'rfqs' | 'requests' | 'commercial'>('profiles')
+  const [marketplaceAdminTab, setMarketplaceAdminTab] = useState<MarketplaceAdminTab>('profiles')
   const [adminRfqs, setAdminRfqs] = useState<AdminRfq[]>([])
   const [adminRfqsTotal, setAdminRfqsTotal] = useState(0)
   const [adminRfqsHasMore, setAdminRfqsHasMore] = useState(false)
@@ -360,6 +374,7 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
   const [adminRfqStatusFilter, setAdminRfqStatusFilter] = useState('ALL')
   const [adminRfqPage, setAdminRfqPage] = useState(1)
   const [adminRfqActionId, setAdminRfqActionId] = useState('')
+  const [adminRfqActionKey, setAdminRfqActionKey] = useState('')
   const [adminRfqDetail, setAdminRfqDetail] = useState<AdminRfqDetail | null>(null)
   const [adminRfqDetailLoading, setAdminRfqDetailLoading] = useState(false)
   const [adminRequests, setAdminRequests] = useState<AdminRequestRow[]>([])
@@ -508,7 +523,8 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
     setAdminRfqsLoading(true)
     try {
       const query = new URLSearchParams({ page: String(page), limit: '25' })
-      if (adminRfqStatusFilter !== 'ALL') query.set('status', adminRfqStatusFilter)
+      if (adminRfqStatusFilter === 'ARCHIVED') query.set('archived', 'true')
+      else if (adminRfqStatusFilter !== 'ALL') query.set('status', adminRfqStatusFilter)
       const result = await apiRequest<AdminRfqsResponse>(`/api/superadmin/marketplace/rfqs?${query}`)
       setAdminRfqs((current) => append ? [...current, ...result.rfqs] : result.rfqs)
       setAdminRfqsTotal(result.totalCount)
@@ -550,6 +566,7 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
 
   const updateAdminRfqStatus = async (rfq: AdminRfq, status: 'OPEN' | 'CLOSED') => {
     setAdminRfqActionId(rfq.id)
+    setAdminRfqActionKey(`status:${status}`)
     setError('')
     try {
       const result = await apiRequest<{ rfq: AdminRfq }>(`/api/superadmin/marketplace/rfqs/${encodeURIComponent(rfq.id)}/status`, {
@@ -567,12 +584,14 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
       setError(err instanceof Error ? err.message : 'Could not update this RFQ.')
     } finally {
       setAdminRfqActionId('')
+      setAdminRfqActionKey('')
     }
   }
 
   const deleteAdminRfq = async (rfq: AdminRfq) => {
     if (!window.confirm(`Permanently delete RFQ "${rfq.title || 'Untitled RFQ'}"? This cannot be undone.`)) return
     setAdminRfqActionId(rfq.id)
+    setAdminRfqActionKey('delete')
     setError('')
     try {
       await apiRequest<{ ok: boolean }>(`/api/superadmin/marketplace/rfqs/${encodeURIComponent(rfq.id)}`, { method: 'DELETE' })
@@ -584,7 +603,35 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
       setError(err instanceof Error ? err.message : 'Could not delete this RFQ.')
     } finally {
       setAdminRfqActionId('')
+      setAdminRfqActionKey('')
     }
+  }
+
+  const updateAdminRfqArchive = async (rfq: AdminRfq, operation: 'archive' | 'restore') => {
+    setAdminRfqActionId(rfq.id)
+    setAdminRfqActionKey(operation)
+    setError('')
+    try {
+      const result = await apiRequest<{ rfq: { archivedAt: string | null } }>(
+        `/api/superadmin/marketplace/rfqs/${encodeURIComponent(rfq.id)}/${operation}`,
+        { method: 'POST' },
+      )
+      setAdminRfqs((current) => current.filter((item) => item.id !== rfq.id))
+      setAdminRfqDetail((current) => current && current.id === rfq.id ? { ...current, archivedAt: result.rfq.archivedAt } : current)
+      setAdminRfqsTotal((count) => Math.max(0, count - 1))
+      void loadAdminRfqCounts()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `Could not ${operation} this RFQ.`)
+    } finally {
+      setAdminRfqActionId('')
+      setAdminRfqActionKey('')
+    }
+  }
+
+  const runAdminRfqAction = async (rfq: AdminRfq, action: AdminRfqAction) => {
+    if (action.type === 'status') await updateAdminRfqStatus(rfq, action.status)
+    else if (action.type === 'delete') await deleteAdminRfq(rfq)
+    else await updateAdminRfqArchive(rfq, action.type)
   }
 
   const loadAdminRequests = async (page = 1, append = false) => {
@@ -1092,7 +1139,14 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
     try { localStorage.removeItem('iquote-superadmin-workspace-columns') } catch { /* The default view remains active for this session. */ }
   }
 
-  const heading = page === 'revenue' ? 'Dashboard' : page === 'workspaces' ? 'Workspace Management' : page === 'accounts' ? 'Users & devices' : page === 'settings' ? 'Platform Settings' : page === 'marketplace' ? (marketplaceAdminTab === 'disputes' ? 'Marketplace disputes' : marketplaceAdminTab === 'rfqs' ? 'RFQs & requests' : marketplaceAdminTab === 'requests' ? 'RFQs & requests' : 'Marketplace profiles') : 'Subscriber Reports'
+  const selectMarketplaceAdminTab = (tab: MarketplaceAdminTab) => {
+    if (tab === 'disputes') setSelectedMarketplaceDisputeId('')
+    if (tab === 'rfqs') setAdminRfqDetail(null)
+    if (tab === 'requests') setAdminRequestMessage('')
+    setMarketplaceAdminTab(tab)
+  }
+
+  const heading = page === 'revenue' ? 'Dashboard' : page === 'workspaces' ? 'Workspace Management' : page === 'accounts' ? 'Users & devices' : page === 'settings' ? 'Platform Settings' : page === 'marketplace' ? (marketplaceAdminTab === 'disputes' ? 'Marketplace disputes' : marketplaceAdminTab === 'rfqs' || marketplaceAdminTab === 'requests' ? 'RFQs & requests' : marketplaceAdminTab === 'commercial' ? 'Commercial tools' : 'Marketplace profiles') : 'Subscriber Reports'
 
   const openSecurity = async () => {
     setPage('settings')
@@ -1136,10 +1190,27 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
         <div className="sidebar-caption">Superadmin</div>
         <nav className="app-navigation" aria-label="Superadmin navigation">
           {([['revenue', 'Dashboard', '▦'], ['workspaces', 'Workspaces', '▤'], ['accounts', 'Users & devices', '♙'], ['marketplace', 'Marketplace', '◎'], ['reports', 'Subscriber reports', '▥'], ['settings', 'Platform settings', '⚙']] as const).map(([key, label, glyph]) => (
-            <button key={key} type="button" className={`app-nav-item ${page === key ? 'active' : ''}`} onClick={() => { setWorkspaceDetail(null); setPage(key); if (key === 'settings') setSettingsSection('operations'); if (key !== 'accounts') setSelectedAccount(null) }}>
-              <span className="nav-glyph" aria-hidden="true">{glyph}</span>
-              <span>{label}</span>
-            </button>
+            <div className="superadmin-nav-group" key={key}>
+              <button type="button" className={`app-nav-item ${page === key ? 'active' : ''}`} aria-current={page === key ? 'page' : undefined} onClick={() => { setWorkspaceDetail(null); setPage(key); if (key === 'settings') setSettingsSection('operations'); if (key !== 'accounts') setSelectedAccount(null) }}>
+                <span className="nav-glyph" aria-hidden="true">{glyph}</span>
+                <span>{label}</span>
+              </button>
+              {key === 'marketplace' && page === 'marketplace' && (
+                <div className="sidebar-nested-group superadmin-marketplace-submenu" role="group" aria-label="Marketplace sections">
+                  {([
+                    ['profiles', 'Profile review'],
+                    ['disputes', 'Disputes'],
+                    ['rfqs', 'Marketplace RFQs'],
+                    ['requests', 'Shop & scope requests'],
+                    ['commercial', 'Commercial tools'],
+                  ] as const).map(([tab, tabLabel]) => (
+                    <button key={tab} type="button" className={`app-nav-item sidebar-nested-item ${marketplaceAdminTab === tab ? 'active' : ''}`} aria-current={marketplaceAdminTab === tab ? 'page' : undefined} onClick={() => selectMarketplaceAdminTab(tab)}>
+                      <span>{tabLabel}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           ))}
         </nav>
         <div className="sidebar-spacer" />
@@ -1368,11 +1439,11 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
         {page === 'marketplace' && (
           <section className="workspace-content">
             <div className="filter-row marketplace-admin-tabs" role="tablist" aria-label="Marketplace administration">
-              <button type="button" role="tab" aria-selected={marketplaceAdminTab === 'profiles'} className={`quiet-button${marketplaceAdminTab === 'profiles' ? ' active' : ''}`} onClick={() => setMarketplaceAdminTab('profiles')}>Profile review</button>
-              <button type="button" role="tab" aria-selected={marketplaceAdminTab === 'disputes'} className={`quiet-button${marketplaceAdminTab === 'disputes' ? ' active' : ''}`} onClick={() => { setSelectedMarketplaceDisputeId(''); setMarketplaceAdminTab('disputes') }}>Disputes</button>
-              <button type="button" role="tab" aria-selected={marketplaceAdminTab === 'rfqs'} className={`quiet-button${marketplaceAdminTab === 'rfqs' ? ' active' : ''}`} onClick={() => { setAdminRfqDetail(null); setMarketplaceAdminTab('rfqs') }}>Marketplace RFQs</button>
-              <button type="button" role="tab" aria-selected={marketplaceAdminTab === 'requests'} className={`quiet-button${marketplaceAdminTab === 'requests' ? ' active' : ''}`} onClick={() => { setAdminRequestMessage(''); setMarketplaceAdminTab('requests') }}>Shop & scope requests</button>
-              <button type="button" role="tab" aria-selected={marketplaceAdminTab === 'commercial'} className={`quiet-button${marketplaceAdminTab === 'commercial' ? ' active' : ''}`} onClick={() => setMarketplaceAdminTab('commercial')}>Commercial tools</button>
+              <button type="button" role="tab" aria-selected={marketplaceAdminTab === 'profiles'} className={`quiet-button${marketplaceAdminTab === 'profiles' ? ' active' : ''}`} onClick={() => selectMarketplaceAdminTab('profiles')}>Profile review</button>
+              <button type="button" role="tab" aria-selected={marketplaceAdminTab === 'disputes'} className={`quiet-button${marketplaceAdminTab === 'disputes' ? ' active' : ''}`} onClick={() => selectMarketplaceAdminTab('disputes')}>Disputes</button>
+              <button type="button" role="tab" aria-selected={marketplaceAdminTab === 'rfqs'} className={`quiet-button${marketplaceAdminTab === 'rfqs' ? ' active' : ''}`} onClick={() => selectMarketplaceAdminTab('rfqs')}>Marketplace RFQs</button>
+              <button type="button" role="tab" aria-selected={marketplaceAdminTab === 'requests'} className={`quiet-button${marketplaceAdminTab === 'requests' ? ' active' : ''}`} onClick={() => selectMarketplaceAdminTab('requests')}>Shop & scope requests</button>
+              <button type="button" role="tab" aria-selected={marketplaceAdminTab === 'commercial'} className={`quiet-button${marketplaceAdminTab === 'commercial' ? ' active' : ''}`} onClick={() => selectMarketplaceAdminTab('commercial')}>Commercial tools</button>
             </div>
             {marketplaceAdminTab === 'profiles' ? <>
             <div className="list-toolbar">
@@ -1543,7 +1614,7 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
                 if (!detail) {
                   return <section className="workspace-panel quote-list-panel"><div className="panel-empty"><h3>Loading RFQ…</h3></div></section>
                 }
-                const actions = ADMIN_RFQ_ACTIONS[detail.status] ?? []
+                const actions = getAdminRfqActions(detail)
                 const buyerLabel = detail.guestRequest
                   ? `Guest buyer${detail.guestRequest.name ? ` · ${detail.guestRequest.name}` : ''}${detail.guestRequest.email ? ` · ${detail.guestRequest.email}` : ''}${detail.guestRequest.phone ? ` · ${detail.guestRequest.phone}` : ''}`
                   : detail.organisation?.name ?? 'Unnamed workspace'
@@ -1555,7 +1626,10 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
                         <h2>{detail.title || 'Untitled RFQ'}</h2>
                         <p>{buyerLabel} · {detail.category || 'No category'}{detail.location ? ` · ${detail.location}` : ''}</p>
                       </div>
-                      <span className={`rfq-status status-${detail.status.toLowerCase()}`}>{detail.status}</span>
+                      <div className="rfq-status-group">
+                        <span className={`rfq-status status-${detail.status.toLowerCase()}`}>{detail.status}</span>
+                        {detail.archivedAt && <span className="rfq-status status-archived">Archived</span>}
+                      </div>
                     </div>
                     <section className="workspace-panel po-admin-dispute-detail">
                       <dl className="rfq-detail-facts">
@@ -1572,13 +1646,17 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
                         <div className="rfq-detail-actions">
                           {actions.map((action) => (
                             <button
-                              key={action.type === 'status' ? action.status : 'delete'}
+                              key={action.type === 'status' ? action.status : action.type}
                               type="button"
-                              className={action.type === 'delete' ? 'button button-secondary danger-button' : action.status === 'CLOSED' ? 'button button-secondary' : 'button button-primary'}
+                              className={action.type === 'delete' || (action.type === 'status' && action.status === 'CLOSED')
+                                ? 'button button-secondary danger-button'
+                                : action.type === 'status' && action.status === 'OPEN'
+                                  ? 'button button-primary'
+                                  : 'button button-secondary'}
                               disabled={adminRfqActionId === detail.id}
-                              onClick={() => void (action.type === 'delete' ? deleteAdminRfq(detail) : updateAdminRfqStatus(detail, action.status))}
+                              onClick={() => void runAdminRfqAction(detail, action)}
                             >
-                              {adminRfqActionId === detail.id ? action.busyLabel : action.label}
+                              {adminRfqActionId === detail.id && adminRfqActionKey === getAdminRfqActionKey(action) ? action.busyLabel : action.label}
                             </button>
                           ))}
                         </div>
@@ -1612,27 +1690,28 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
               })() : (
                 <>
                   <div className="list-toolbar">
-                    <div><p className="workspace-eyebrow">Sourcing oversight</p><h2>Marketplace RFQs</h2><p>Every buyer&apos;s RFQs across all workspaces. View, publish, close, reopen, or delete RFQs from the list; buyers and suppliers manage proposals in their own workspace.</p></div>
-                    <span className="workspace-eyebrow">{adminRfqsTotal} RFQs</span>
+                    <div><p className="workspace-eyebrow">Sourcing oversight</p><h2>Marketplace RFQs</h2><p>Every buyer&apos;s RFQs across all workspaces. Archive RFQs to hide them from this list, then restore them from Archived; buyers and suppliers manage proposals in their own workspace.</p></div>
+                    <span className="workspace-eyebrow">{adminRfqsTotal} {adminRfqStatusFilter === 'ARCHIVED' ? 'archived RFQs' : 'RFQs'}</span>
                   </div>
                   <div className="filter-row">
                     <select className="input-control" value={adminRfqStatusFilter} onChange={(event) => setAdminRfqStatusFilter(event.target.value)} aria-label="Filter RFQs by status">
-                      <option value="ALL">All statuses{Object.keys(adminRfqsCounts).length ? ` (${Object.values(adminRfqsCounts).reduce((sum, value) => sum + value, 0)})` : ''}</option>
+                      <option value="ALL">All active RFQs{Object.keys(adminRfqsCounts).length ? ` (${Object.entries(adminRfqsCounts).reduce((sum, [status, value]) => status === 'ARCHIVED' ? sum : sum + value, 0)})` : ''}</option>
                       <option value="DRAFT">Drafts{adminRfqsCounts.DRAFT ? ` (${adminRfqsCounts.DRAFT})` : ''}</option>
                       <option value="OPEN">Open{adminRfqsCounts.OPEN ? ` (${adminRfqsCounts.OPEN})` : ''}</option>
                       <option value="CLOSED">Closed{adminRfqsCounts.CLOSED ? ` (${adminRfqsCounts.CLOSED})` : ''}</option>
                       <option value="AWARDED">Awarded{adminRfqsCounts.AWARDED ? ` (${adminRfqsCounts.AWARDED})` : ''}</option>
                       <option value="EXPIRED">Expired{adminRfqsCounts.EXPIRED ? ` (${adminRfqsCounts.EXPIRED})` : ''}</option>
+                      <option value="ARCHIVED">Archived ({adminRfqsCounts.ARCHIVED ?? 0})</option>
                     </select>
                     <span className="workspace-eyebrow" aria-live="polite">{adminRfqsLoading ? 'Loading…' : 'Newest first'}</span>
                   </div>
-                  <section className="workspace-panel quote-list-panel">
+                  <section className="workspace-panel quote-list-panel rfq-list-panel">
                     <div className="table-scroll">
                       <table className="data-table">
                         <thead><tr><th>RFQ</th><th>Buyer</th><th>Category</th><th>Status</th><th>Invites</th><th>Proposals</th><th>Deadline</th><th>Created</th><th>Actions</th></tr></thead>
                         <tbody>
                           {adminRfqs.map((rfq) => {
-                            const actions = ADMIN_RFQ_ACTIONS[rfq.status] ?? []
+                            const actions = getAdminRfqActions(rfq)
                             const buyer = rfq.guestRequest
                               ? `Guest buyer${rfq.guestRequest.name ? ` · ${rfq.guestRequest.name}` : ''}`
                               : rfq.organisation?.name ?? 'Unnamed workspace'
@@ -1641,7 +1720,7 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
                                 <td><button type="button" className="dashboard-text-link" onClick={() => void openAdminRfq(rfq.id)}><strong>{rfq.title || 'Untitled RFQ'}</strong></button><small>{rfq.lineItemCount} line items</small></td>
                                 <td>{buyer}{rfq.guestRequest?.phone ? <small>{rfq.guestRequest.phone}</small> : null}</td>
                                 <td>{rfq.category || '—'}</td>
-                                <td><span className={`rfq-status status-${rfq.status.toLowerCase()}`}>{rfq.status}</span></td>
+                                <td><div className="rfq-status-group"><span className={`rfq-status status-${rfq.status.toLowerCase()}`}>{rfq.status}</span>{rfq.archivedAt && <span className="rfq-status status-archived">Archived</span>}</div></td>
                                 <td>{rfq.invitationCount}</td>
                                 <td>{rfq.proposalCount}</td>
                                 <td>{rfq.deadline ? new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium' }).format(new Date(rfq.deadline)) : '—'}</td>
@@ -1651,13 +1730,13 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
                                     <button type="button" className="quiet-button" onClick={() => void openAdminRfq(rfq.id)}>View</button>
                                     {actions.map((action) => (
                                       <button
-                                        key={action.type === 'status' ? action.status : 'delete'}
+                                        key={action.type === 'status' ? action.status : action.type}
                                         type="button"
                                         className={`quiet-button${action.type === 'delete' || (action.type === 'status' && action.status === 'CLOSED') ? ' danger-button' : ''}`}
                                         disabled={adminRfqActionId === rfq.id}
-                                        onClick={() => void (action.type === 'delete' ? deleteAdminRfq(rfq) : updateAdminRfqStatus(rfq, action.status))}
+                                        onClick={() => void runAdminRfqAction(rfq, action)}
                                       >
-                                        {adminRfqActionId === rfq.id ? action.busyLabel : action.label}
+                                        {adminRfqActionId === rfq.id && adminRfqActionKey === getAdminRfqActionKey(action) ? action.busyLabel : action.label}
                                       </button>
                                     ))}
                                   </div>
@@ -1668,7 +1747,7 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
                         </tbody>
                       </table>
                     </div>
-                    {!adminRfqs.length && !adminRfqsLoading && <div className="panel-empty"><h3>No RFQs</h3><p>RFQs matching these filters will appear here.</p></div>}
+                    {!adminRfqs.length && !adminRfqsLoading && <div className="panel-empty"><h3>{adminRfqStatusFilter === 'ARCHIVED' ? 'No archived RFQs' : 'No RFQs'}</h3><p>{adminRfqStatusFilter === 'ARCHIVED' ? 'Archived RFQs will appear here and can be restored at any time.' : 'RFQs matching these filters will appear here.'}</p></div>}
                     {adminRfqsHasMore && <div className="load-more-row"><button type="button" className="quiet-button" disabled={adminRfqsLoading} onClick={() => void loadAdminRfqs(adminRfqPage + 1, true)}>{adminRfqsLoading ? 'Loading…' : `Load more (${adminRfqs.length} of ${adminRfqsTotal})`}</button></div>}
                   </section>
                 </>

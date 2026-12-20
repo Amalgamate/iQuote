@@ -358,6 +358,7 @@ describe('Marketplace RFQ creation and management', { skip: !TEST_DB && 'No DATA
     expect(supplierAList.body.invitations.map((invitation: { id: string }) => invitation.id)).toContain(invitationA.id)
     expect(supplierAList.body.invitations.map((invitation: { id: string }) => invitation.id)).not.toContain(invitationB.id)
     expect(supplierBList.body.invitations.map((invitation: { id: string }) => invitation.id)).toContain(invitationB.id)
+    expect(supplierAList.body.invitations.find((invitation: { id: string }) => invitation.id === invitationA.id).proposal).toBeNull()
     expect(supplierAList.body.invitations[0].rfq.lineItemCount).toBe(1)
     expect(supplierAList.body.invitations[0].rfq).not.toHaveProperty('organisation')
 
@@ -612,6 +613,28 @@ describe('Marketplace proposals, awards, and purchase orders', { skip: !TEST_DB 
       .set('Cookie', supplierP.cookie)
       .send(proposalBody())
     expect(submitResponse.status).toBe(201)
+    const applications = await request(app)
+      .get('/api/marketplace/supplier/applications')
+      .set('Cookie', supplierP.cookie)
+      .query({ status: 'SUBMITTED' })
+    expect(applications.status).toBe(200)
+    expect(applications.body).toMatchObject({ totalCount: 1, page: 1, hasMore: false })
+    expect(applications.body.applications[0]).toMatchObject({
+      status: 'SUBMITTED',
+      rfq: { id: rfqId },
+    })
+    expect(applications.body.applications[0]).not.toHaveProperty('lineItems')
+
+    const otherSupplierApplications = await request(app)
+      .get('/api/marketplace/supplier/applications')
+      .set('Cookie', supplierQ.cookie)
+    expect(otherSupplierApplications.status).toBe(200)
+    expect(otherSupplierApplications.body.totalCount).toBe(0)
+
+    const updatedInvitationList = await request(app)
+      .get('/api/marketplace/invitations')
+      .set('Cookie', supplierP.cookie)
+    expect(updatedInvitationList.body.invitations.find((invitation: { id: string }) => invitation.id === invitationIds[supplierP.organisationId]).proposal.status).toBe('SUBMITTED')
 
     // supplierQ tries to access supplierP's invitation proposal — 404
     const crossAccess = await request(app)
