@@ -136,6 +136,63 @@ type MarketplaceAdminDispute = {
 }
 type MarketplaceDisputesResponse = { disputes: MarketplaceAdminDispute[]; totalCount: number; hasMore: boolean }
 
+type AdminRfq = {
+  id: string
+  organisationId: string
+  title: string
+  description: string | null
+  category: string
+  location: string | null
+  currency: string
+  budgetAmount: string | number | null
+  deadline: string | null
+  status: 'DRAFT' | 'OPEN' | 'CLOSED' | 'AWARDED' | 'EXPIRED'
+  createdAt: string
+  updatedAt: string
+  lineItemCount: number
+  invitationCount: number
+  proposalCount: number
+  organisation: { id: string; name: string | null; subdomain: string | null } | null
+  guestRequest: { id: string; name: string | null; email: string | null; phone: string | null; source: string } | null
+}
+type AdminRfqDetail = AdminRfq & {
+  lineItems: Array<{ id: string; description: string; quantity: string | number; unit: string | null }>
+  invitations: Array<{
+    id: string
+    status: string
+    supplierOrgId: string
+    supplierName: string | null
+    proposal: { id: string; status: string; total: string | number; currency: string; submittedAt: string | null } | null
+  }>
+}
+type AdminRfqsResponse = { rfqs: AdminRfq[]; totalCount: number; counts: Record<string, number>; page: number; limit: number; hasMore: boolean }
+
+type AdminRequestRow = {
+  id: string
+  kind: 'BOOKSHOP' | 'SCOPE'
+  scope: string
+  reference: string
+  requester: string
+  phone: string
+  detail: string | null
+  location: string
+  context: string | null
+  status: 'NEW' | 'REVIEWING' | 'QUOTED' | 'CLOSED'
+  source: string
+  hasAttachment: boolean
+  createdAt: string
+  organisationId: string
+  organisationName: string | null
+  organisationSubdomain: string | null
+}
+type AdminRequestsResponse = { requests: AdminRequestRow[]; totalCount: number; page: number; limit: number; hasMore: boolean }
+
+const ADMIN_REQUEST_STATUSES = ['NEW', 'REVIEWING', 'QUOTED', 'CLOSED'] as const
+const ADMIN_RFQ_ACTIONS: Record<string, Array<{ status: 'OPEN' | 'CLOSED'; label: string; busyLabel: string }>> = {
+  DRAFT: [{ status: 'OPEN', label: 'Publish', busyLabel: 'Publishing…' }],
+  OPEN: [{ status: 'CLOSED', label: 'Close', busyLabel: 'Closing…' }],
+}
+
 type SuperadminPage = 'revenue' | 'workspaces' | 'accounts' | 'settings' | 'reports' | 'marketplace'
 type PlatformSettingsSection = 'operations' | 'billing' | 'industry' | 'communications' | 'system'
 type PlatformWhatsAppState = { status: 'DISCONNECTED' | 'CONNECTING' | 'CONNECTED' | 'RECONNECTING'; phoneNumber: string | null; connectedAt: string | null; lastError: string | null; qrImage: string | null; encryptionReady: boolean }
@@ -273,7 +330,26 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
   const [marketplaceRoleFilter, setMarketplaceRoleFilter] = useState('ALL')
   const [marketplacePage, setMarketplacePage] = useState(1)
   const [marketplaceActionId, setMarketplaceActionId] = useState('')
-  const [marketplaceAdminTab, setMarketplaceAdminTab] = useState<'profiles' | 'disputes' | 'commercial'>('profiles')
+  const [marketplaceAdminTab, setMarketplaceAdminTab] = useState<'profiles' | 'disputes' | 'rfqs' | 'requests' | 'commercial'>('profiles')
+  const [adminRfqs, setAdminRfqs] = useState<AdminRfq[]>([])
+  const [adminRfqsTotal, setAdminRfqsTotal] = useState(0)
+  const [adminRfqsHasMore, setAdminRfqsHasMore] = useState(false)
+  const [adminRfqsCounts, setAdminRfqsCounts] = useState<Record<string, number>>({})
+  const [adminRfqsLoading, setAdminRfqsLoading] = useState(false)
+  const [adminRfqStatusFilter, setAdminRfqStatusFilter] = useState('ALL')
+  const [adminRfqPage, setAdminRfqPage] = useState(1)
+  const [adminRfqActionId, setAdminRfqActionId] = useState('')
+  const [adminRfqDetail, setAdminRfqDetail] = useState<AdminRfqDetail | null>(null)
+  const [adminRfqDetailLoading, setAdminRfqDetailLoading] = useState(false)
+  const [adminRequests, setAdminRequests] = useState<AdminRequestRow[]>([])
+  const [adminRequestsTotal, setAdminRequestsTotal] = useState(0)
+  const [adminRequestsHasMore, setAdminRequestsHasMore] = useState(false)
+  const [adminRequestsLoading, setAdminRequestsLoading] = useState(false)
+  const [adminRequestKindFilter, setAdminRequestKindFilter] = useState('ALL')
+  const [adminRequestStatusFilter, setAdminRequestStatusFilter] = useState('ALL')
+  const [adminRequestPage, setAdminRequestPage] = useState(1)
+  const [adminRequestActionKey, setAdminRequestActionKey] = useState('')
+  const [adminRequestMessage, setAdminRequestMessage] = useState('')
   const [marketplaceDisputes, setMarketplaceDisputes] = useState<MarketplaceAdminDispute[]>([])
   const [marketplaceDisputesTotal, setMarketplaceDisputesTotal] = useState(0)
   const [marketplaceDisputesHasMore, setMarketplaceDisputesHasMore] = useState(false)
@@ -404,6 +480,114 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
       setError(err instanceof Error ? err.message : 'Could not update this dispute.')
     } finally {
       setMarketplaceDisputeActionId('')
+    }
+  }
+
+  const loadAdminRfqs = async (page = 1, append = false) => {
+    setAdminRfqsLoading(true)
+    try {
+      const query = new URLSearchParams({ page: String(page), limit: '25' })
+      if (adminRfqStatusFilter !== 'ALL') query.set('status', adminRfqStatusFilter)
+      const result = await apiRequest<AdminRfqsResponse>(`/api/superadmin/marketplace/rfqs?${query}`)
+      setAdminRfqs((current) => append ? [...current, ...result.rfqs] : result.rfqs)
+      setAdminRfqsTotal(result.totalCount)
+      if (result.counts) setAdminRfqsCounts(result.counts)
+      setAdminRfqsHasMore(result.hasMore)
+      setAdminRfqPage(page)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load RFQs.')
+    } finally {
+      setAdminRfqsLoading(false)
+    }
+  }
+
+  // Per-status totals must cover every status even while a filter is active,
+  // so they come from an unfiltered request rather than the filtered list above.
+  const loadAdminRfqCounts = async () => {
+    try {
+      const query = new URLSearchParams({ page: '1', limit: '1' })
+      const result = await apiRequest<AdminRfqsResponse>(`/api/superadmin/marketplace/rfqs?${query}`)
+      if (result.counts) setAdminRfqsCounts(result.counts)
+    } catch {
+      /* Totals are a convenience; the filtered list already reports its own count. */
+    }
+  }
+
+  const openAdminRfq = async (rfqId: string) => {
+    setAdminRfqDetailLoading(true)
+    setAdminRfqDetail(null)
+    setError('')
+    try {
+      const result = await apiRequest<{ rfq: AdminRfqDetail }>(`/api/superadmin/marketplace/rfqs/${encodeURIComponent(rfqId)}`)
+      setAdminRfqDetail(result.rfq)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load this RFQ.')
+    } finally {
+      setAdminRfqDetailLoading(false)
+    }
+  }
+
+  const updateAdminRfqStatus = async (rfq: AdminRfq, status: 'OPEN' | 'CLOSED') => {
+    setAdminRfqActionId(rfq.id)
+    setError('')
+    try {
+      const result = await apiRequest<{ rfq: AdminRfq }>(`/api/superadmin/marketplace/rfqs/${encodeURIComponent(rfq.id)}/status`, {
+        method: 'POST',
+        body: JSON.stringify({ status }),
+      })
+      setAdminRfqs((current) => current.map((item) => item.id === rfq.id ? { ...item, ...result.rfq } : item))
+      setAdminRfqDetail((current) => current && current.id === rfq.id ? { ...current, ...result.rfq } : current)
+      if (adminRfqStatusFilter !== 'ALL' && status !== adminRfqStatusFilter) {
+        await loadAdminRfqs(1)
+      }
+      // Refresh status totals without disturbing the page the admin is looking at.
+      void loadAdminRfqCounts()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update this RFQ.')
+    } finally {
+      setAdminRfqActionId('')
+    }
+  }
+
+  const loadAdminRequests = async (page = 1, append = false) => {
+    setAdminRequestsLoading(true)
+    try {
+      const query = new URLSearchParams({ page: String(page), limit: '25' })
+      if (adminRequestKindFilter !== 'ALL') query.set('kind', adminRequestKindFilter)
+      if (adminRequestStatusFilter !== 'ALL') query.set('status', adminRequestStatusFilter)
+      const result = await apiRequest<AdminRequestsResponse>(`/api/superadmin/requests?${query}`)
+      setAdminRequests((current) => append ? [...current, ...result.requests] : result.requests)
+      setAdminRequestsTotal(result.totalCount)
+      setAdminRequestsHasMore(result.hasMore)
+      setAdminRequestPage(page)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load requests.')
+    } finally {
+      setAdminRequestsLoading(false)
+    }
+  }
+
+  const updateAdminRequestStatus = async (request: AdminRequestRow, status: AdminRequestRow['status']) => {
+    const key = `${request.kind}:${request.id}`
+    setAdminRequestActionKey(key)
+    setAdminRequestMessage('')
+    setError('')
+    try {
+      await apiRequest(`/api/superadmin/requests/${request.kind.toLowerCase()}/${encodeURIComponent(request.id)}/status`, {
+        method: 'POST',
+        body: JSON.stringify({ status }),
+      })
+      setAdminRequests((current) => current.map((item) => item.kind === request.kind && item.id === request.id ? { ...item, status } : item))
+      setAdminRequestMessage(`${request.reference} moved to ${status.replaceAll('_', ' ').toLowerCase()}.`)
+      if (adminRequestStatusFilter !== 'ALL' && status !== adminRequestStatusFilter) {
+        await loadAdminRequests(1)
+      }
+    } catch (err) {
+      // Put the row's picker back to the stored status; re-render from the server list.
+      await loadAdminRequests(adminRequestPage)
+      setError(err instanceof Error ? err.message : 'Could not update this request.')
+    } finally {
+      setAdminRequestActionKey('')
     }
   }
 
@@ -613,6 +797,8 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
       if (page === 'revenue') await loadPlatformRevenue()
       if (page === 'marketplace' && marketplaceAdminTab === 'profiles') await loadMarketplaceProfiles(marketplacePage)
       if (page === 'marketplace' && marketplaceAdminTab === 'disputes') await loadMarketplaceDisputes(marketplaceDisputePage)
+      if (page === 'marketplace' && marketplaceAdminTab === 'rfqs') { await loadAdminRfqs(adminRfqPage); await loadAdminRfqCounts() }
+      if (page === 'marketplace' && marketplaceAdminTab === 'requests') await loadAdminRequests(adminRequestPage)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to refresh data.')
     } finally {
@@ -627,6 +813,8 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
       await loadAll()
       if (page === 'marketplace' && marketplaceAdminTab === 'profiles') await loadMarketplaceProfiles(1)
       if (page === 'marketplace' && marketplaceAdminTab === 'disputes') await loadMarketplaceDisputes(1)
+      if (page === 'marketplace' && marketplaceAdminTab === 'rfqs') await loadAdminRfqs(1)
+      if (page === 'marketplace' && marketplaceAdminTab === 'requests') await loadAdminRequests(1)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load dashboard data.')
     } finally {
@@ -833,10 +1021,12 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
     if (marketplaceAdminTab === 'commercial') return
     const timer = window.setTimeout(() => {
       if (marketplaceAdminTab === 'profiles') void loadMarketplaceProfiles(1)
-      else void loadMarketplaceDisputes(1)
+      else if (marketplaceAdminTab === 'disputes') void loadMarketplaceDisputes(1)
+      else if (marketplaceAdminTab === 'rfqs') { void loadAdminRfqs(1); void loadAdminRfqCounts() }
+      else if (marketplaceAdminTab === 'requests') void loadAdminRequests(1)
     }, 150)
     return () => window.clearTimeout(timer)
-  }, [page, marketplaceAdminTab, marketplaceStatusFilter, marketplaceRoleFilter, marketplaceDisputeStatusFilter])
+  }, [page, marketplaceAdminTab, marketplaceStatusFilter, marketplaceRoleFilter, marketplaceDisputeStatusFilter, adminRfqStatusFilter, adminRequestKindFilter, adminRequestStatusFilter])
 
   useEffect(() => {
     if (page === 'settings' && settingsSection === 'billing') void loadPlanPrices()
@@ -864,7 +1054,7 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
     try { localStorage.removeItem('iquote-superadmin-workspace-columns') } catch { /* The default view remains active for this session. */ }
   }
 
-  const heading = page === 'revenue' ? 'Dashboard' : page === 'workspaces' ? 'Workspace Management' : page === 'accounts' ? 'Users & devices' : page === 'settings' ? 'Platform Settings' : page === 'marketplace' ? (marketplaceAdminTab === 'disputes' ? 'Marketplace disputes' : 'Marketplace profiles') : 'Subscriber Reports'
+  const heading = page === 'revenue' ? 'Dashboard' : page === 'workspaces' ? 'Workspace Management' : page === 'accounts' ? 'Users & devices' : page === 'settings' ? 'Platform Settings' : page === 'marketplace' ? (marketplaceAdminTab === 'disputes' ? 'Marketplace disputes' : marketplaceAdminTab === 'rfqs' ? 'RFQs & requests' : marketplaceAdminTab === 'requests' ? 'RFQs & requests' : 'Marketplace profiles') : 'Subscriber Reports'
 
   const openSecurity = async () => {
     setPage('settings')
@@ -1142,6 +1332,8 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
             <div className="filter-row marketplace-admin-tabs" role="tablist" aria-label="Marketplace administration">
               <button type="button" role="tab" aria-selected={marketplaceAdminTab === 'profiles'} className={`quiet-button${marketplaceAdminTab === 'profiles' ? ' active' : ''}`} onClick={() => setMarketplaceAdminTab('profiles')}>Profile review</button>
               <button type="button" role="tab" aria-selected={marketplaceAdminTab === 'disputes'} className={`quiet-button${marketplaceAdminTab === 'disputes' ? ' active' : ''}`} onClick={() => { setSelectedMarketplaceDisputeId(''); setMarketplaceAdminTab('disputes') }}>Disputes</button>
+              <button type="button" role="tab" aria-selected={marketplaceAdminTab === 'rfqs'} className={`quiet-button${marketplaceAdminTab === 'rfqs' ? ' active' : ''}`} onClick={() => { setAdminRfqDetail(null); setMarketplaceAdminTab('rfqs') }}>Marketplace RFQs</button>
+              <button type="button" role="tab" aria-selected={marketplaceAdminTab === 'requests'} className={`quiet-button${marketplaceAdminTab === 'requests' ? ' active' : ''}`} onClick={() => { setAdminRequestMessage(''); setMarketplaceAdminTab('requests') }}>Shop & scope requests</button>
               <button type="button" role="tab" aria-selected={marketplaceAdminTab === 'commercial'} className={`quiet-button${marketplaceAdminTab === 'commercial' ? ' active' : ''}`} onClick={() => setMarketplaceAdminTab('commercial')}>Commercial tools</button>
             </div>
             {marketplaceAdminTab === 'profiles' ? <>
@@ -1307,6 +1499,198 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
                   </>
                 )
               })()}
+            </> : marketplaceAdminTab === 'rfqs' ? <>
+              {adminRfqDetail || adminRfqDetailLoading ? (() => {
+                const detail = adminRfqDetail
+                if (!detail) {
+                  return <section className="workspace-panel quote-list-panel"><div className="panel-empty"><h3>Loading RFQ…</h3></div></section>
+                }
+                const actions = ADMIN_RFQ_ACTIONS[detail.status] ?? []
+                const buyerLabel = detail.guestRequest
+                  ? `Guest buyer${detail.guestRequest.name ? ` · ${detail.guestRequest.name}` : ''}${detail.guestRequest.email ? ` · ${detail.guestRequest.email}` : ''}${detail.guestRequest.phone ? ` · ${detail.guestRequest.phone}` : ''}`
+                  : detail.organisation?.name ?? 'Unnamed workspace'
+                return (
+                  <>
+                    <div className="list-toolbar">
+                      <div>
+                        <button type="button" className="dashboard-text-link" onClick={() => setAdminRfqDetail(null)}>← All RFQs</button>
+                        <h2>{detail.title || 'Untitled RFQ'}</h2>
+                        <p>{buyerLabel} · {detail.category || 'No category'}{detail.location ? ` · ${detail.location}` : ''}</p>
+                      </div>
+                      <span className={`rfq-status status-${detail.status.toLowerCase()}`}>{detail.status}</span>
+                    </div>
+                    <section className="workspace-panel po-admin-dispute-detail">
+                      <dl className="rfq-detail-facts">
+                        <div><dt>Buyer workspace</dt><dd>{detail.organisation?.name ?? 'Unnamed workspace'}{detail.organisation?.subdomain ? ` (${detail.organisation.subdomain})` : ''}{detail.guestRequest ? ' · guest sourcing request' : ''}</dd></div>
+                        <div><dt>Line items</dt><dd>{detail.lineItemCount}</dd></div>
+                        <div><dt>Invitations</dt><dd>{detail.invitationCount}</dd></div>
+                        <div><dt>Proposals</dt><dd>{detail.proposalCount}</dd></div>
+                        <div><dt>Deadline</dt><dd>{detail.deadline ? new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(detail.deadline)) : '—'}</dd></div>
+                        <div><dt>Created</dt><dd>{new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(detail.createdAt))}</dd></div>
+                        <div><dt>Budget</dt><dd>{detail.budgetAmount !== null && detail.budgetAmount !== undefined ? formatMoney(Number(detail.budgetAmount), detail.currency) : 'Not disclosed'}</dd></div>
+                      </dl>
+                      {detail.description && <div className="rfq-detail-description"><h3>Description</h3><p>{detail.description}</p></div>}
+                      {actions.length > 0 && (
+                        <div className="rfq-detail-actions">
+                          {actions.map((action) => (
+                            <button
+                              key={action.status}
+                              type="button"
+                              className={action.status === 'CLOSED' ? 'button button-secondary' : 'button button-primary'}
+                              disabled={adminRfqActionId === detail.id}
+                              onClick={() => void updateAdminRfqStatus(detail, action.status)}
+                            >
+                              {adminRfqActionId === detail.id ? action.busyLabel : action.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="rfq-detail-description">
+                        <h3>Line items</h3>
+                        {detail.lineItems.length ? (
+                          <ul>
+                            {detail.lineItems.map((line) => (
+                              <li key={line.id}>{line.description} — {line.quantity}{line.unit ? ` ${line.unit}` : ''}</li>
+                            ))}
+                          </ul>
+                        ) : <p>No line items.</p>}
+                      </div>
+                      <div className="rfq-detail-description">
+                        <h3>Invitations &amp; proposals</h3>
+                        {detail.invitations.length ? (
+                          <ul>
+                            {detail.invitations.map((invitation) => (
+                              <li key={invitation.id}>
+                                {invitation.supplierName ?? invitation.supplierOrgId} · {invitation.status}
+                                {invitation.proposal ? ` · proposal ${invitation.proposal.status} · ${formatMoney(Number(invitation.proposal.total), invitation.proposal.currency)}` : ''}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : <p>No suppliers have been invited yet.</p>}
+                      </div>
+                    </section>
+                  </>
+                )
+              })() : (
+                <>
+                  <div className="list-toolbar">
+                    <div><p className="workspace-eyebrow">Sourcing oversight</p><h2>Marketplace RFQs</h2><p>Every buyer&apos;s RFQs across all workspaces. Publish drafts or close open RFQs; buyers and suppliers manage proposals in their own workspace.</p></div>
+                    <span className="workspace-eyebrow">{adminRfqsTotal} RFQs</span>
+                  </div>
+                  <div className="filter-row">
+                    <select className="input-control" value={adminRfqStatusFilter} onChange={(event) => setAdminRfqStatusFilter(event.target.value)} aria-label="Filter RFQs by status">
+                      <option value="ALL">All statuses{Object.keys(adminRfqsCounts).length ? ` (${Object.values(adminRfqsCounts).reduce((sum, value) => sum + value, 0)})` : ''}</option>
+                      <option value="DRAFT">Drafts{adminRfqsCounts.DRAFT ? ` (${adminRfqsCounts.DRAFT})` : ''}</option>
+                      <option value="OPEN">Open{adminRfqsCounts.OPEN ? ` (${adminRfqsCounts.OPEN})` : ''}</option>
+                      <option value="CLOSED">Closed{adminRfqsCounts.CLOSED ? ` (${adminRfqsCounts.CLOSED})` : ''}</option>
+                      <option value="AWARDED">Awarded{adminRfqsCounts.AWARDED ? ` (${adminRfqsCounts.AWARDED})` : ''}</option>
+                      <option value="EXPIRED">Expired{adminRfqsCounts.EXPIRED ? ` (${adminRfqsCounts.EXPIRED})` : ''}</option>
+                    </select>
+                    <span className="workspace-eyebrow" aria-live="polite">{adminRfqsLoading ? 'Loading…' : 'Newest first'}</span>
+                  </div>
+                  <section className="workspace-panel quote-list-panel">
+                    <div className="table-scroll">
+                      <table className="data-table">
+                        <thead><tr><th>RFQ</th><th>Buyer</th><th>Category</th><th>Status</th><th>Invites</th><th>Proposals</th><th>Deadline</th><th>Created</th><th>Actions</th></tr></thead>
+                        <tbody>
+                          {adminRfqs.map((rfq) => {
+                            const actions = ADMIN_RFQ_ACTIONS[rfq.status] ?? []
+                            const buyer = rfq.guestRequest
+                              ? `Guest buyer${rfq.guestRequest.name ? ` · ${rfq.guestRequest.name}` : ''}`
+                              : rfq.organisation?.name ?? 'Unnamed workspace'
+                            return (
+                              <tr key={rfq.id}>
+                                <td><button type="button" className="dashboard-text-link" onClick={() => void openAdminRfq(rfq.id)}><strong>{rfq.title || 'Untitled RFQ'}</strong></button><small>{rfq.lineItemCount} line items</small></td>
+                                <td>{buyer}{rfq.guestRequest?.phone ? <small>{rfq.guestRequest.phone}</small> : null}</td>
+                                <td>{rfq.category || '—'}</td>
+                                <td><span className={`rfq-status status-${rfq.status.toLowerCase()}`}>{rfq.status}</span></td>
+                                <td>{rfq.invitationCount}</td>
+                                <td>{rfq.proposalCount}</td>
+                                <td>{rfq.deadline ? new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium' }).format(new Date(rfq.deadline)) : '—'}</td>
+                                <td>{new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium' }).format(new Date(rfq.createdAt))}</td>
+                                <td>
+                                  <div className="table-action-group">
+                                    <button type="button" className="quiet-button" onClick={() => void openAdminRfq(rfq.id)}>View</button>
+                                    {actions.map((action) => (
+                                      <button key={action.status} type="button" className={`quiet-button${action.status === 'CLOSED' ? ' danger-button' : ''}`} disabled={adminRfqActionId === rfq.id} onClick={() => void updateAdminRfqStatus(rfq, action.status)}>
+                                        {adminRfqActionId === rfq.id ? action.busyLabel : action.label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </td>
+                              </tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                    {!adminRfqs.length && !adminRfqsLoading && <div className="panel-empty"><h3>No RFQs</h3><p>RFQs matching these filters will appear here.</p></div>}
+                    {adminRfqsHasMore && <div className="load-more-row"><button type="button" className="quiet-button" disabled={adminRfqsLoading} onClick={() => void loadAdminRfqs(adminRfqPage + 1, true)}>{adminRfqsLoading ? 'Loading…' : `Load more (${adminRfqs.length} of ${adminRfqsTotal})`}</button></div>}
+                  </section>
+                </>
+              )}
+            </> : marketplaceAdminTab === 'requests' ? <>
+              <div className="list-toolbar">
+                <div><p className="workspace-eyebrow">Sourcing oversight</p><h2>Shop &amp; scope requests</h2><p>Bookshop lists and scope job requests submitted through supplier request forms, across every workspace. Moving a status here also updates the request in the supplier&apos;s Inbox.</p></div>
+                <span className="workspace-eyebrow">{adminRequestsTotal} requests</span>
+              </div>
+              <div className="filter-row">
+                <select className="input-control" value={adminRequestKindFilter} onChange={(event) => setAdminRequestKindFilter(event.target.value)} aria-label="Filter requests by kind">
+                  <option value="ALL">All request types</option>
+                  <option value="BOOKSHOP">Bookshop lists</option>
+                  <option value="SCOPE">Scope requests</option>
+                </select>
+                <select className="input-control" value={adminRequestStatusFilter} onChange={(event) => setAdminRequestStatusFilter(event.target.value)} aria-label="Filter requests by status">
+                  <option value="ALL">All statuses</option>
+                  <option value="NEW">New</option>
+                  <option value="REVIEWING">Reviewing</option>
+                  <option value="QUOTED">Quoted</option>
+                  <option value="CLOSED">Closed</option>
+                </select>
+                <span className="workspace-eyebrow" aria-live="polite">{adminRequestsLoading ? 'Loading…' : adminRequestMessage || 'Newest first'}</span>
+              </div>
+              <section className="workspace-panel quote-list-panel">
+                <div className="table-scroll">
+                  <table className="data-table">
+                    <thead><tr><th>Request</th><th>Supplier workspace</th><th>Requester</th><th>Details</th><th>Status</th><th>Received</th><th>Set status</th></tr></thead>
+                    <tbody>
+                      {adminRequests.map((request) => {
+                        const actionKey = `${request.kind}:${request.id}`
+                        const busy = adminRequestActionKey === actionKey
+                        return (
+                          <tr key={actionKey}>
+                            <td><strong>{request.reference}</strong><small>{request.kind === 'BOOKSHOP' ? 'Bookshop list' : `Scope: ${request.scope}`}{request.source ? ` · ${request.source}` : ''}</small></td>
+                            <td>{request.organisationName ?? 'Unnamed workspace'}{request.organisationSubdomain ? <small>{request.organisationSubdomain}</small> : null}</td>
+                            <td>{request.requester}<small>{request.phone}</small></td>
+                            <td>{request.context ? <strong>{request.context}</strong> : null}{request.location ? <small>{request.location}</small> : null}{request.detail ? <small>{request.detail.length > 140 ? `${request.detail.slice(0, 140)}…` : request.detail}</small> : null}</td>
+                            <td><span className={`status-badge status-${request.status.toLowerCase()}`}>{request.status.replaceAll('_', ' ')}</span></td>
+                            <td>{new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium' }).format(new Date(request.createdAt))}</td>
+                            <td>
+                              <select
+                                className="input-control"
+                                aria-label={`Status for ${request.reference}`}
+                                value={request.status}
+                                disabled={busy}
+                                onChange={(event) => {
+                                  const next = event.target.value as AdminRequestRow['status']
+                                  const key = `${request.kind}:${request.id}`
+                                  if (next === request.status || adminRequestActionKey === key) return
+                                  setAdminRequests((current) => current.map((item) => item.kind === request.kind && item.id === request.id ? { ...item, status: next } : item))
+                                  void updateAdminRequestStatus(request, next)
+                                }}
+                              >
+                                {ADMIN_REQUEST_STATUSES.map((status) => <option key={status} value={status}>{status.replaceAll('_', ' ')}</option>)}
+                              </select>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                {!adminRequests.length && !adminRequestsLoading && <div className="panel-empty"><h3>No requests</h3><p>Bookshop and scope requests matching these filters will appear here.</p></div>}
+                {adminRequestsHasMore && <div className="load-more-row"><button type="button" className="quiet-button" disabled={adminRequestsLoading} onClick={() => void loadAdminRequests(adminRequestPage + 1, true)}>{adminRequestsLoading ? 'Loading…' : `Load more (${adminRequests.length} of ${adminRequestsTotal})`}</button></div>}
+              </section>
             </> : <MarketplaceCommercialAdmin />}
           </section>
         )}

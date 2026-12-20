@@ -11283,6 +11283,280 @@ app.post('/api/superadmin/marketplace/disputes/:id/status', requireSuperadmin, a
   res.json({ dispute })
 })
 
+// ---- Superadmin RFQ & request oversight ----
+// Request forms (bookshop lists, scope jobs) and marketplace RFQs live in different
+// tables; super-admins get one place to see and move all of them. Scoped actions
+// mirror what each workspace can already do, with every change written to the
+// super-admin audit log.
+const REQUEST_OVERSIGHT_STATUSES = ['NEW', 'REVIEWING', 'QUOTED', 'CLOSED'] as const
+
+app.get('/api/superadmin/marketplace/rfqs', requireSuperadmin, async (req, res) => {
+  const status = req.query.status === undefined || req.query.status === '' ? undefined : String(req.query.status).toUpperCase()
+  if (status && status !== 'ALL' && !rfqStatuses.includes(status)) {
+    return res.status(400).json({ message: 'Invalid RFQ status filter.' })
+  }
+  const pageValue = Number(req.query.page ?? 1)
+  const limitValue = Number(req.query.limit ?? 25)
+  if (!Number.isInteger(pageValue) || pageValue < 1 || !Number.isInteger(limitValue) || limitValue < 1) {
+    return res.status(400).json({ message: 'Page and limit must be positive integers.' })
+  }
+  const page = pageValue
+  const limit = Math.min(limitValue, 100)
+  const where = status && status !== 'ALL' ? { status } : {}
+  const [rows, totalCount, grouped] = await Promise.all([
+    prisma.rFQ.findMany({
+      where,
+      orderBy: [{ createdAt: 'desc' }],
+      skip: (page - 1) * limit,
+      take: limit,
+      include: {
+        organisation: { select: { id: true, name: true, subdomain: true } },
+        guestRequest: { select: { id: true, name: true, email: true, phone: true, source: true } },
+        _count: { select: { lineItems: true, invitations: true, proposals: true } },
+      },
+    }),
+    prisma.rFQ.count({ where }),
+    prisma.rFQ.groupBy({ by: ['status'], _count: { _all: true } }),
+  ])
+  const counts: Record<string, number> = {}
+  for (const item of grouped) counts[item.status] = item._count._all
+  const rfqs = rows.map(({ _count, ...rfq }) => ({
+    ...rfq,
+    lineItemCount: _count.lineItems,
+    invitationCount: _count.invitations,
+    proposalCount: _count.proposals,
+  }))
+  res.json({ rfqs, totalCount, counts, page, limit, hasMore: page * limit < totalCount })
+})
+
+app.get('/api/superadmin/marketplace/rfqs/:id', requireSuperadmin, async (req, res) => {
+  const rfq = await prisma.rFQ.findUnique({
+    where: { id: String(req.params.id) },
+    include: {
+      organisation: { select: { id: true, name: true, subdomain: true } },
+      guestRequest: { select: { id: true, name: true, email: true, phone: true, source: true } },
+      lineItems: { orderBy: { sortPosition: 'asc' } },
+      invitations: {
+        orderBy: { createdAt: 'desc' },
+        include: {
+          supplierOrganisation: { select: { id: true, name: true } },
+          proposal: { select: { id: true, status: true, total: true, currency: true, submittedAt: true } },
+        },
+      },
+      _count: { select: { lineItems: true, invitations: true, proposals: true } },
+    },
+  })
+  if (!rfq) return res.status(404).json({ message: 'RFQ not found.' })
+  const { _count, invitations, ...record } = rfq
+  res.json({
+    rfq: {
+      ...record,
+      invitations: invitations.map((invitation) => ({
+        ...invitation,
+        supplierName: invitation.supplierOrganisation?.name ?? null,
+      })),
+      lineItemCount: _count.lineItems,
+      invitationCount: _count.invitations,
+      proposalCount: _count.proposals,
+    },
+  })
+})
+
+app.post('/api/superadmin/marketplace/rfqs/:id/status', requireSuperadmin, async (req, res) => {
+  const actor = getRequestUser(req)
+  if (!actor) return res.status(401).json({ message: 'Unauthorized' })
+  const id = String(req.params.id)
+  const status = String(req.body?.status ?? '').toUpperCase()
+  if (status !== 'OPEN' && status !== 'CLOSED') {
+    return res.status(400).json({ message: 'Choose OPEN (publish a draft) or CLOSED.' })
+  }
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "RFQ" WHERE "id" = ${id} FOR UPDATE`
+    const existing = await tx.rFQ.findUnique({
+      where: { id },
+      select: {
+        id: true, status: true, title: true, category: true, organisationId: true,
+        organisation: { select: { name: true } },
+        lineItems: { select: { id: true } },
+        requisitions: { select: { id: true, budgetId: true, estimatedAmount: true, budget: { select: { id: true, spentAmount: true } } } },
+      },
+    })
+    if (!existing) return { error: { status: 404, message: 'RFQ not found.' } as const }
+    if (status === 'OPEN') {
+      if (existing.status !== 'DRAFT') return { error: { status: 409, message: 'Only draft RFQs can be published.' } as const }
+      if (!existing.title.trim() || !existing.category.trim() || existing.lineItems.length < 1) {
+        return { error: { status: 400, message: 'Add a title, category, and at least one line item before publishing.' } as const }
+      }
+      const updated = await tx.rFQ.updateMany({ where: { id, status: 'DRAFT' }, data: { status: 'OPEN' } })
+      if (!updated.count) return { error: { status: 409, message: 'This RFQ is no longer a draft.' } as const }
+    } else {
+      if (existing.status !== 'OPEN') return { error: { status: 409, message: 'Only open RFQs can be closed.' } as const }
+      const proposalCount = await tx.marketplaceProposal.count({ where: { rfqId: id, status: { not: 'WITHDRAWN' } } })
+      const updated = await tx.rFQ.updateMany({ where: { id, status: 'OPEN' }, data: { status: 'CLOSED' } })
+      if (!updated.count) return { error: { status: 409, message: 'This RFQ is no longer open.' } as const }
+      if (existing.category.toLowerCase() === 'procurement') {
+        for (const requisition of existing.requisitions) {
+          if (!requisition.budgetId || !requisition.budget || !requisition.estimatedAmount) continue
+          const priorRefund = await tx.procurementBudgetTransaction.findFirst({ where: { rfqId: id, requisitionId: requisition.id, type: 'REFUND' }, select: { id: true } })
+          if (priorRefund) continue
+          const amount = Number(requisition.estimatedAmount)
+          const currentBudget = await tx.procurementBudget.findUnique({ where: { id: requisition.budget.id }, select: { spentAmount: true } })
+          if (!currentBudget) continue
+          await tx.procurementBudget.update({ where: { id: requisition.budget.id }, data: { spentAmount: Math.max(0, roundMoney(Number(currentBudget.spentAmount) - amount)), status: 'ACTIVE' } })
+          await tx.procurementBudgetTransaction.create({ data: { budgetId: requisition.budget.id, requisitionId: requisition.id, rfqId: id, type: 'REFUND', amount, description: `Budget refunded for cancelled procurement RFQ ${id}.` } })
+        }
+      }
+      if (proposalCount === 0) {
+        const accepted = await tx.rFQInvitation.findMany({ where: { rfqId: id, status: 'ACCEPTED' }, select: { id: true, supplierOrgId: true } })
+        for (const invitation of accepted) {
+          const [deduction, refund] = await Promise.all([
+            tx.leadCreditTransaction.findFirst({ where: { invitationId: invitation.id, type: 'DEDUCTION' } }),
+            tx.leadCreditTransaction.findFirst({ where: { invitationId: invitation.id, type: 'REFUND' } }),
+          ])
+          if (!deduction || refund) continue
+          const credit = await tx.leadCredit.upsert({
+            where: { organisationId: invitation.supplierOrgId },
+            create: { organisationId: invitation.supplierOrgId, balance: 1 },
+            update: { balance: { increment: 1 } },
+          })
+          await tx.leadCreditTransaction.create({
+            data: {
+              organisationId: invitation.supplierOrgId,
+              leadCreditId: credit.id,
+              type: 'REFUND',
+              amount: 1,
+              invitationId: invitation.id,
+              rfqId: id,
+              description: 'Lead credit refunded because the RFQ was closed before receiving proposals.',
+            },
+          })
+        }
+      }
+    }
+    await writeSuperadminAudit(
+      req, actor, 'MARKETPLACE_RFQ_STATUS_UPDATED', 'RFQ', id,
+      `${status === 'OPEN' ? 'Published' : 'Closed'} RFQ "${existing.title}" for ${existing.organisation?.name ?? existing.organisationId}.`,
+      { from: existing.status, to: status }, tx,
+    )
+    const rfq = await tx.rFQ.findUnique({
+      where: { id },
+      include: {
+        organisation: { select: { id: true, name: true, subdomain: true } },
+        _count: { select: { lineItems: true, invitations: true, proposals: true } },
+      },
+    })
+    return { rfq }
+  })
+  if ('error' in result && result.error) {
+    const { status: errorStatus, ...body } = result.error
+    return res.status(errorStatus).json(body)
+  }
+  if (!result.rfq) return res.status(404).json({ message: 'RFQ not found.' })
+  const { _count, ...record } = result.rfq
+  res.json({ rfq: { ...record, lineItemCount: _count.lineItems, invitationCount: _count.invitations, proposalCount: _count.proposals } })
+})
+
+// Request-form enquiries (bookshop lists + any scope) across every workspace.
+app.get('/api/superadmin/requests', requireSuperadmin, async (req, res) => {
+  const kind = req.query.kind === undefined || req.query.kind === '' ? undefined : String(req.query.kind).toUpperCase()
+  const status = req.query.status === undefined || req.query.status === '' ? undefined : String(req.query.status).toUpperCase()
+  if (kind && kind !== 'ALL' && !['BOOKSHOP', 'SCOPE'].includes(kind)) return res.status(400).json({ message: 'Invalid request kind filter.' })
+  if (status && status !== 'ALL' && !(REQUEST_OVERSIGHT_STATUSES as readonly string[]).includes(status)) {
+    return res.status(400).json({ message: 'Invalid request status filter.' })
+  }
+  const pageValue = Number(req.query.page ?? 1)
+  const limitValue = Number(req.query.limit ?? 25)
+  if (!Number.isInteger(pageValue) || pageValue < 1 || !Number.isInteger(limitValue) || limitValue < 1) {
+    return res.status(400).json({ message: 'Page and limit must be positive integers.' })
+  }
+  const page = pageValue
+  const limit = Math.min(limitValue, 100)
+  const statusWhere = status && status !== 'ALL' ? { status } : {}
+  const wantBookshop = !kind || kind === 'ALL' || kind === 'BOOKSHOP'
+  const wantScope = !kind || kind === 'ALL' || kind === 'SCOPE'
+  const fetchLimit = Math.min(500, page * limit + limit)
+  const [bookshopRows, scopeRows, bookshopCount, scopeCount] = await Promise.all([
+    wantBookshop ? prisma.bookshopEnquiry.findMany({ where: statusWhere, orderBy: { createdAt: 'desc' }, take: fetchLimit }) : Promise.resolve([]),
+    wantScope ? prisma.scopeEnquiry.findMany({ where: statusWhere, orderBy: { createdAt: 'desc' }, take: fetchLimit }) : Promise.resolve([]),
+    wantBookshop ? prisma.bookshopEnquiry.count({ where: statusWhere }) : Promise.resolve(0),
+    wantScope ? prisma.scopeEnquiry.count({ where: statusWhere }) : Promise.resolve(0),
+  ])
+  const organisationIds = [...new Set([...bookshopRows.map((row) => row.bookshopOrgId), ...scopeRows.map((row) => row.organisationId)])]
+  const organisations = organisationIds.length
+    ? await prisma.organisation.findMany({ where: { id: { in: organisationIds } }, select: { id: true, name: true, subdomain: true } })
+    : []
+  const organisationById = new Map(organisations.map((organisation) => [organisation.id, organisation]))
+  const requests = [
+    ...bookshopRows.map((row) => ({
+      id: row.id,
+      kind: 'BOOKSHOP' as const,
+      scope: 'bookshop',
+      reference: row.reference,
+      requester: row.parentName,
+      phone: row.phone,
+      detail: row.instructions,
+      location: row.location,
+      context: [row.schoolName, row.grade].filter(Boolean).join(' · ') || null,
+      status: row.status,
+      source: row.source,
+      hasAttachment: Boolean(row.attachmentUrl),
+      createdAt: row.createdAt,
+      organisationId: row.bookshopOrgId,
+      organisationName: organisationById.get(row.bookshopOrgId)?.name ?? null,
+      organisationSubdomain: organisationById.get(row.bookshopOrgId)?.subdomain ?? null,
+    })),
+    ...scopeRows.map((row) => ({
+      id: row.id,
+      kind: 'SCOPE' as const,
+      scope: row.scope,
+      reference: row.reference,
+      requester: row.contactName,
+      phone: row.phone,
+      detail: row.detail,
+      location: row.location,
+      context: [row.eventDate, row.extra].filter(Boolean).join(' · ') || null,
+      status: row.status,
+      source: row.source,
+      hasAttachment: Boolean(row.attachmentUrl),
+      createdAt: row.createdAt,
+      organisationId: row.organisationId,
+      organisationName: organisationById.get(row.organisationId)?.name ?? null,
+      organisationSubdomain: organisationById.get(row.organisationId)?.subdomain ?? null,
+    })),
+  ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+  const totalCount = bookshopCount + scopeCount
+  const paged = requests.slice((page - 1) * limit, page * limit)
+  res.json({ requests: paged, totalCount, page, limit, hasMore: page * limit < totalCount })
+})
+
+app.post('/api/superadmin/requests/:kind/:id/status', requireSuperadmin, async (req, res) => {
+  const actor = getRequestUser(req)
+  if (!actor) return res.status(401).json({ message: 'Unauthorized' })
+  const kind = String(req.params.kind ?? '').toUpperCase()
+  const id = String(req.params.id ?? '')
+  const status = String(req.body?.status ?? '').toUpperCase()
+  if (!['BOOKSHOP', 'SCOPE'].includes(kind)) return res.status(400).json({ message: 'Unknown request kind.' })
+  if (!(REQUEST_OVERSIGHT_STATUSES as readonly string[]).includes(status)) return res.status(400).json({ message: 'Choose a valid request status.' })
+  if (kind === 'BOOKSHOP') {
+    const existing = await prisma.bookshopEnquiry.findUnique({ where: { id } })
+    if (!existing) return res.status(404).json({ message: 'Request not found.' })
+    const updated = await prisma.$transaction(async (tx) => {
+      const row = await tx.bookshopEnquiry.update({ where: { id }, data: { status } })
+      await writeSuperadminAudit(req, actor, 'REQUEST_STATUS_UPDATED', 'BOOKSHOP_ENQUIRY', id, `Changed bookshop request ${existing.reference} status to ${status}.`, { kind, from: existing.status, to: status, organisationId: existing.bookshopOrgId }, tx)
+      return row
+    })
+    return res.json({ request: { id: updated.id, kind, status: updated.status } })
+  }
+  const existing = await prisma.scopeEnquiry.findUnique({ where: { id } })
+  if (!existing) return res.status(404).json({ message: 'Request not found.' })
+  const updated = await prisma.$transaction(async (tx) => {
+    const row = await tx.scopeEnquiry.update({ where: { id }, data: { status } })
+    await writeSuperadminAudit(req, actor, 'REQUEST_STATUS_UPDATED', 'SCOPE_ENQUIRY', id, `Changed ${existing.scope} request ${existing.reference} status to ${status}.`, { kind, from: existing.status, to: status, organisationId: existing.organisationId }, tx)
+    return row
+  })
+  return res.json({ request: { id: updated.id, kind, status: updated.status } })
+})
+
 // POST /api/purchase-orders/:id/acknowledge — supplier acknowledges a PO
 app.post('/api/purchase-orders/:id/acknowledge', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
