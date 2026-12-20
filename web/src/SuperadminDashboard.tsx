@@ -188,9 +188,30 @@ type AdminRequestRow = {
 type AdminRequestsResponse = { requests: AdminRequestRow[]; totalCount: number; page: number; limit: number; hasMore: boolean }
 
 const ADMIN_REQUEST_STATUSES = ['NEW', 'REVIEWING', 'QUOTED', 'CLOSED'] as const
-const ADMIN_RFQ_ACTIONS: Record<string, Array<{ status: 'OPEN' | 'CLOSED'; label: string; busyLabel: string }>> = {
-  DRAFT: [{ status: 'OPEN', label: 'Publish', busyLabel: 'Publishing…' }],
-  OPEN: [{ status: 'CLOSED', label: 'Close', busyLabel: 'Closing…' }],
+type AdminRfqAction =
+  | { type: 'status'; status: 'OPEN' | 'CLOSED'; label: string; busyLabel: string }
+  | { type: 'delete'; label: string; busyLabel: string }
+
+const ADMIN_RFQ_ACTIONS: Record<string, AdminRfqAction[]> = {
+  DRAFT: [
+    { type: 'status', status: 'OPEN', label: 'Publish', busyLabel: 'Publishing…' },
+    { type: 'delete', label: 'Delete', busyLabel: 'Deleting…' },
+  ],
+  OPEN: [
+    { type: 'status', status: 'CLOSED', label: 'Close', busyLabel: 'Closing…' },
+    { type: 'delete', label: 'Delete', busyLabel: 'Deleting…' },
+  ],
+  CLOSED: [
+    { type: 'status', status: 'OPEN', label: 'Reopen', busyLabel: 'Reopening…' },
+    { type: 'delete', label: 'Delete', busyLabel: 'Deleting…' },
+  ],
+  EXPIRED: [
+    { type: 'status', status: 'OPEN', label: 'Reopen', busyLabel: 'Reopening…' },
+    { type: 'delete', label: 'Delete', busyLabel: 'Deleting…' },
+  ],
+  AWARDED: [
+    { type: 'delete', label: 'Delete', busyLabel: 'Deleting…' },
+  ],
 }
 
 type SuperadminPage = 'revenue' | 'workspaces' | 'accounts' | 'settings' | 'reports' | 'marketplace'
@@ -544,6 +565,23 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
       void loadAdminRfqCounts()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update this RFQ.')
+    } finally {
+      setAdminRfqActionId('')
+    }
+  }
+
+  const deleteAdminRfq = async (rfq: AdminRfq) => {
+    if (!window.confirm(`Permanently delete RFQ "${rfq.title || 'Untitled RFQ'}"? This cannot be undone.`)) return
+    setAdminRfqActionId(rfq.id)
+    setError('')
+    try {
+      await apiRequest<{ ok: boolean }>(`/api/superadmin/marketplace/rfqs/${encodeURIComponent(rfq.id)}`, { method: 'DELETE' })
+      setAdminRfqs((current) => current.filter((item) => item.id !== rfq.id))
+      setAdminRfqDetail((current) => current && current.id === rfq.id ? null : current)
+      setAdminRfqsTotal((count) => Math.max(0, count - 1))
+      void loadAdminRfqCounts()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete this RFQ.')
     } finally {
       setAdminRfqActionId('')
     }
@@ -1534,11 +1572,11 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
                         <div className="rfq-detail-actions">
                           {actions.map((action) => (
                             <button
-                              key={action.status}
+                              key={action.type === 'status' ? action.status : 'delete'}
                               type="button"
-                              className={action.status === 'CLOSED' ? 'button button-secondary' : 'button button-primary'}
+                              className={action.type === 'delete' ? 'button button-secondary danger-button' : action.status === 'CLOSED' ? 'button button-secondary' : 'button button-primary'}
                               disabled={adminRfqActionId === detail.id}
-                              onClick={() => void updateAdminRfqStatus(detail, action.status)}
+                              onClick={() => void (action.type === 'delete' ? deleteAdminRfq(detail) : updateAdminRfqStatus(detail, action.status))}
                             >
                               {adminRfqActionId === detail.id ? action.busyLabel : action.label}
                             </button>
@@ -1608,11 +1646,17 @@ export default function SuperadminDashboard({ user, onLogout }: { user: User; on
                                 <td>{rfq.proposalCount}</td>
                                 <td>{rfq.deadline ? new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium' }).format(new Date(rfq.deadline)) : '—'}</td>
                                 <td>{new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium' }).format(new Date(rfq.createdAt))}</td>
-                                <td>
-                                  <div className="table-action-group">
+                                <td className="rfq-row-actions">
+                                  <div className="rfq-hover-actions">
                                     <button type="button" className="quiet-button" onClick={() => void openAdminRfq(rfq.id)}>View</button>
                                     {actions.map((action) => (
-                                      <button key={action.status} type="button" className={`quiet-button${action.status === 'CLOSED' ? ' danger-button' : ''}`} disabled={adminRfqActionId === rfq.id} onClick={() => void updateAdminRfqStatus(rfq, action.status)}>
+                                      <button
+                                        key={action.type === 'status' ? action.status : 'delete'}
+                                        type="button"
+                                        className={`quiet-button${action.type === 'delete' || (action.type === 'status' && action.status === 'CLOSED') ? ' danger-button' : ''}`}
+                                        disabled={adminRfqActionId === rfq.id}
+                                        onClick={() => void (action.type === 'delete' ? deleteAdminRfq(rfq) : updateAdminRfqStatus(rfq, action.status))}
+                                      >
                                         {adminRfqActionId === rfq.id ? action.busyLabel : action.label}
                                       </button>
                                     ))}

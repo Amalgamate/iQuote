@@ -31,6 +31,7 @@ describe('Superadmin RFQ & request oversight', { skip: !TEST_DB && 'No DATABASE_
   let organisationId!: string
   let draftRfqId!: string
   let openRfqId!: string
+  let deleteRfqId!: string
   let bookshopId!: string
   let scopeId!: string
 
@@ -102,6 +103,17 @@ describe('Superadmin RFQ & request oversight', { skip: !TEST_DB && 'No DATABASE_
     })
     openRfqId = open.id
     rfqIds.push(open.id)
+    const deletable = await prisma.rFQ.create({
+      data: {
+        organisationId,
+        title: `Oversight delete ${testId}`,
+        category: 'Printing',
+        status: 'DRAFT',
+        lineItems: { create: [{ description: 'Stickers', quantity: 100, unit: 'pieces' }] },
+      },
+    })
+    deleteRfqId = deletable.id
+    rfqIds.push(deletable.id)
 
     const bookshop = await prisma.bookshopEnquiry.create({
       data: {
@@ -202,6 +214,42 @@ describe('Superadmin RFQ & request oversight', { skip: !TEST_DB && 'No DATABASE_
 
     const audits = await prisma.superadminAuditEvent.findMany({ where: { actorId: adminId, action: 'MARKETPLACE_RFQ_STATUS_UPDATED' } })
     expect(audits.map((event) => event.targetId).sort()).toEqual([draftRfqId, openRfqId].sort())
+  })
+
+  it('reopens a closed RFQ and refuses to reopen an awarded one', async () => {
+    const reopened = await request(app)
+      .post(`/api/superadmin/marketplace/rfqs/${openRfqId}/status`)
+      .set('Cookie', adminCookie)
+      .send({ status: 'OPEN' })
+      .expect(200)
+    expect(reopened.body.rfq.status).toBe('OPEN')
+
+    const awarded = await prisma.rFQ.create({
+      data: {
+        organisationId,
+        title: `Oversight awarded ${testId}`,
+        category: 'Printing',
+        status: 'AWARDED',
+        lineItems: { create: [{ description: 'Trophies', quantity: 3, unit: 'pieces' }] },
+      },
+    })
+    rfqIds.push(awarded.id)
+    await request(app).post(`/api/superadmin/marketplace/rfqs/${awarded.id}/status`).set('Cookie', adminCookie).send({ status: 'OPEN' }).expect(409)
+    await prisma.rFQ.deleteMany({ where: { id: awarded.id } })
+    rfqIds.splice(rfqIds.indexOf(awarded.id), 1)
+  })
+
+  it('deletes an RFQ and blocks non-superadmins and missing RFQs', async () => {
+    await request(app).delete(`/api/superadmin/marketplace/rfqs/${deleteRfqId}`).set('Cookie', ownerCookie).expect(403)
+    await request(app).delete('/api/superadmin/marketplace/rfqs/does-not-exist').set('Cookie', adminCookie).expect(404)
+
+    await request(app).delete(`/api/superadmin/marketplace/rfqs/${deleteRfqId}`).set('Cookie', adminCookie).expect(200)
+    const gone = await prisma.rFQ.findUnique({ where: { id: deleteRfqId } })
+    expect(gone).toBeNull()
+    rfqIds.splice(rfqIds.indexOf(deleteRfqId), 1)
+
+    const audits = await prisma.superadminAuditEvent.findMany({ where: { actorId: adminId, action: 'MARKETPLACE_RFQ_DELETED' } })
+    expect(audits.some((event) => event.targetId === deleteRfqId)).toBe(true)
   })
 
   it('lists bookshop and scope requests together with owner workspace names', async () => {

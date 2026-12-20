@@ -11518,7 +11518,7 @@ app.post('/api/superadmin/marketplace/rfqs/:id/status', requireSuperadmin, async
   const id = String(req.params.id)
   const status = String(req.body?.status ?? '').toUpperCase()
   if (status !== 'OPEN' && status !== 'CLOSED') {
-    return res.status(400).json({ message: 'Choose OPEN (publish a draft) or CLOSED.' })
+    return res.status(400).json({ message: 'Choose OPEN (publish or reopen) or CLOSED.' })
   }
   const result = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "RFQ" WHERE "id" = ${id} FOR UPDATE`
@@ -11533,12 +11533,16 @@ app.post('/api/superadmin/marketplace/rfqs/:id/status', requireSuperadmin, async
     })
     if (!existing) return { error: { status: 404, message: 'RFQ not found.' } as const }
     if (status === 'OPEN') {
-      if (existing.status !== 'DRAFT') return { error: { status: 409, message: 'Only draft RFQs can be published.' } as const }
-      if (!existing.title.trim() || !existing.category.trim() || existing.lineItems.length < 1) {
+      if (existing.status === 'OPEN') return { error: { status: 409, message: 'This RFQ is already open.' } as const }
+      if (existing.status === 'AWARDED') return { error: { status: 409, message: 'An awarded RFQ cannot be reopened.' } as const }
+      if (existing.status === 'DRAFT' && (!existing.title.trim() || !existing.category.trim() || existing.lineItems.length < 1)) {
         return { error: { status: 400, message: 'Add a title, category, and at least one line item before publishing.' } as const }
       }
-      const updated = await tx.rFQ.updateMany({ where: { id, status: 'DRAFT' }, data: { status: 'OPEN' } })
-      if (!updated.count) return { error: { status: 409, message: 'This RFQ is no longer a draft.' } as const }
+      const updated = await tx.rFQ.updateMany({
+        where: { id, status: { in: existing.status === 'DRAFT' ? ['DRAFT'] : ['CLOSED', 'EXPIRED'] } },
+        data: { status: 'OPEN', updatedAt: new Date() },
+      })
+      if (!updated.count) return { error: { status: 409, message: 'This RFQ can no longer be opened.' } as const }
     } else {
       if (existing.status !== 'OPEN') return { error: { status: 409, message: 'Only open RFQs can be closed.' } as const }
       const proposalCount = await tx.marketplaceProposal.count({ where: { rfqId: id, status: { not: 'WITHDRAWN' } } })
@@ -11583,9 +11587,10 @@ app.post('/api/superadmin/marketplace/rfqs/:id/status', requireSuperadmin, async
         }
       }
     }
+    const actionLabel = status === 'OPEN' ? (existing.status === 'DRAFT' ? 'Published' : 'Reopened') : 'Closed'
     await writeSuperadminAudit(
       req, actor, 'MARKETPLACE_RFQ_STATUS_UPDATED', 'RFQ', id,
-      `${status === 'OPEN' ? 'Published' : 'Closed'} RFQ "${existing.title}" for ${existing.organisation?.name ?? existing.organisationId}.`,
+      `${actionLabel} RFQ "${existing.title}" for ${existing.organisation?.name ?? existing.organisationId}.`,
       { from: existing.status, to: status }, tx,
     )
     const rfq = await tx.rFQ.findUnique({
@@ -11604,6 +11609,39 @@ app.post('/api/superadmin/marketplace/rfqs/:id/status', requireSuperadmin, async
   if (!result.rfq) return res.status(404).json({ message: 'RFQ not found.' })
   const { _count, ...record } = result.rfq
   res.json({ rfq: { ...record, lineItemCount: _count.lineItems, invitationCount: _count.invitations, proposalCount: _count.proposals } })
+})
+
+app.delete('/api/superadmin/marketplace/rfqs/:id', requireSuperadmin, async (req, res) => {
+  const actor = getRequestUser(req)
+  if (!actor) return res.status(401).json({ message: 'Unauthorized' })
+  const id = String(req.params.id)
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "RFQ" WHERE "id" = ${id} FOR UPDATE`
+    const existing = await tx.rFQ.findUnique({
+      where: { id },
+      select: {
+        id: true, status: true, title: true, organisationId: true,
+        organisation: { select: { name: true } },
+        _count: { select: { purchaseOrders: true } },
+      },
+    })
+    if (!existing) return { error: { status: 404, message: 'RFQ not found.' } as const }
+    if (existing._count.purchaseOrders > 0) {
+      return { error: { status: 409, message: 'This RFQ has linked purchase orders and cannot be deleted.' } as const }
+    }
+    await tx.rFQ.delete({ where: { id } })
+    await writeSuperadminAudit(
+      req, actor, 'MARKETPLACE_RFQ_DELETED', 'RFQ', id,
+      `Deleted RFQ "${existing.title}" for ${existing.organisation?.name ?? existing.organisationId}.`,
+      { status: existing.status }, tx,
+    )
+    return { ok: true }
+  })
+  if ('error' in result && result.error) {
+    const { status: errorStatus, ...body } = result.error
+    return res.status(errorStatus).json(body)
+  }
+  res.json({ ok: true })
 })
 
 // Request-form enquiries (bookshop lists + any scope) across every workspace.
