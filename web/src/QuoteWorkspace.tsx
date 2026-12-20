@@ -20,6 +20,9 @@ import ReportsPanel from './ReportsPanel'
 import TeamPanel from './TeamPanel'
 import SuppliersPanel from './SuppliersPanel'
 import MarketplaceSetup, { type MarketplaceProfile } from './MarketplaceSetup'
+import MarketplaceOverview from './MarketplaceOverview'
+import MarketplaceSettings from './MarketplaceSettings'
+import { isMarketplacePage, marketplacePageAvailableForRole, marketplaceSectionsForRole, type MarketplacePage, type MarketplaceSectionPage } from './MarketplaceNavigation'
 import RFQPanel from './RFQPanel'
 import SupplierInbox from './SupplierInbox'
 import SupplierApplications from './SupplierApplications'
@@ -30,13 +33,12 @@ import RestockingPanel from './RestockingPanel'
 import BookshopEnquiriesPanel, { type BookshopEnquiry } from './BookshopEnquiriesPanel'
 import ScopeEnquiriesPanel, { type ScopeEnquiry } from './ScopeEnquiriesPanel'
 import { SCOPE_META, scopeMetaForBusiness } from './scopeMeta'
-import CatalogueQrPanel from './CatalogueQrPanel'
-import BooklistEnquiryQrPanel from './BooklistEnquiryQrPanel'
 import DataTransferPanel from './DataTransferPanel'
 import CategoryPicker from './CategoryPicker'
 import WorkspaceAssistant, { type DraftProposal } from './WorkspaceAssistant'
 import ContactsModule from './ContactsModule'
 import InboxModule from './InboxModule'
+import { inboxChannelForPage, inboxChannelForTarget, inboxPageForChannel, isInboxPage, INBOX_NAV_ITEMS, type InboxOpenTarget, type InboxPage } from './InboxNavigation'
 import { WorkspaceTabBar, WorkspaceMoreSheet, assertPrimaryMatchesGroups } from './WorkspaceMobileNav'
 import './Workspace.css'
 import googlePlayBadge from './assets/google-play-badge.svg'
@@ -133,7 +135,7 @@ type AiDraftResponse = {
   questions: string[]
   warnings: string[]
 }
-type Page = 'dashboard' | 'quotes' | 'contacts' | 'inbox' | 'services' | 'jobs' | 'invoices' | 'delivery-notes' | 'receipts' | 'profit-loss' | 'expenses' | 'chart-of-accounts' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation' | 'suppliers' | 'marketplace' | 'procurement' | 'price-lists' | 'restocking' | 'booklist-requests' | 'scope-requests'
+type Page = 'dashboard' | 'quotes' | 'contacts' | InboxPage | 'services' | 'jobs' | 'invoices' | 'delivery-notes' | 'receipts' | 'profit-loss' | 'expenses' | 'chart-of-accounts' | 'reports' | 'team' | 'settings' | 'editor' | 'conversation' | 'suppliers' | MarketplacePage | 'procurement' | 'price-lists' | 'restocking' | 'booklist-requests' | 'scope-requests'
 type ChartRange = '7D' | '30D' | '90D' | '1Y'
 type CustomerForm = { id: string; name: string; phone: string; email: string }
 type EmailSettings = { provider: 'PLATFORM' | 'CUSTOM'; senderName: string; senderEmail: string; customDomain: string; domainStatus: string; domainRecords: unknown[] | null; apiKeySet: boolean; encryptionReady: boolean; platformSenderAvailable: boolean }
@@ -571,9 +573,9 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   const growthFeaturesEnabled = business?.subscription?.plan === 'GROWTH' || business?.subscription?.plan === 'TEAM' || business?.subscription?.status === 'TRIALING'
   const [marketplaceProfile, setMarketplaceProfile] = useState<MarketplaceProfile | null>(null)
   const [marketplaceLoading, setMarketplaceLoading] = useState(false)
+  const marketplaceProfileLoaded = useRef(false)
   const [enterpriseSummary, setEnterpriseSummary] = useState<EnterpriseSummary | null>(null)
   const [marketplaceSetupOpen, setMarketplaceSetupOpen] = useState(false)
-  const [marketplaceTab, setMarketplaceTab] = useState<'rfqs' | 'applications' | 'inbox' | 'listings' | 'purchase-orders'>('rfqs')
   const [trialUsage, setTrialUsage] = useState<TrialUsage | null>(null)
   const [businessForm, setBusinessForm] = useState(emptyBusiness)
   const [industryTypes, setIndustryTypes] = useState<IndustryTypeOption[]>([])
@@ -584,9 +586,9 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   // The assistant's panel is opened from the More sheet on a phone (its floating
   // launcher is hidden there, see WorkspaceAssistant.css), so the state lives here.
   const [assistantOpen, setAssistantOpen] = useState(false)
-  // The request the user wants to open in the Inbox. Set when they click a
-  // request in the Booklist/Scope requests list.
-  const [inboxEnquiryId, setInboxEnquiryId] = useState<string | null>(null)
+  // A notification or request-list action can target a specific Inbox thread.
+  const [inboxOpenTarget, setInboxOpenTarget] = useState<InboxOpenTarget | null>(null)
+  const clearInboxOpenTarget = useCallback(() => setInboxOpenTarget(null), [])
   const savedBusinessType = businessForm.businessType?.trim() ?? ''
   const savedBusinessTypeIsListed = industryTypes.some((option) => option.name === savedBusinessType)
   const industryTypeOptions = savedBusinessType && !savedBusinessTypeIsListed
@@ -671,6 +673,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   // Unread messages across every inbox channel. This is what the sidebar
   // badge shows, so it always agrees with the Inbox header.
   const [inboxUnreadCount, setInboxUnreadCount] = useState(0)
+  const [inboxChannelStatuses, setInboxChannelStatuses] = useState<Record<string, string>>({ FACEBOOK: 'NOT_CONNECTED', INSTAGRAM: 'NOT_CONNECTED' })
   // Live events raise a popup and a chime; the inbox badge is driven by the
   // same stream so a new message is visible immediately.
   const [liveToasts, setLiveToasts] = useState<Toast[]>([])
@@ -833,16 +836,14 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
   }, [page, quotesPage, search, quoteStatusFilter])
 
   useEffect(() => {
-    if (page !== 'marketplace') return
+    if (!isMarketplacePage(page) || marketplaceProfileLoaded.current) return
     let cancelled = false
     setMarketplaceLoading(true)
     apiRequest<{ profile: MarketplaceProfile | null }>('/api/marketplace/profile')
       .then((response) => {
         if (!cancelled) {
           setMarketplaceProfile(response.profile)
-          if (response.profile?.role === 'SUPPLIER') {
-            setMarketplaceTab((current) => current === 'rfqs' ? 'applications' : current)
-          }
+          marketplaceProfileLoaded.current = true
         }
       })
       .catch((requestError) => {
@@ -2154,29 +2155,27 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
     setSearch('')
   }
   // Open a request inside the Inbox, where the conversation lives.
-  const openEnquiryInInbox = (enquiryId: string) => {
-    setInboxEnquiryId(enquiryId)
-    changePage('inbox')
+  const openInbox = (target: InboxOpenTarget | null = null) => {
+    setInboxOpenTarget(target)
+    changePage(target ? inboxPageForChannel(inboxChannelForTarget(target)) : 'inbox')
   }
-  const selectMarketplaceTab = (tab: 'rfqs' | 'applications' | 'inbox' | 'listings' | 'purchase-orders') => {
-    setMarketplaceTab(tab)
-    changePage('marketplace')
+  const openEnquiryInInbox = (enquiryId: string) => {
+    openInbox({ kind: 'enquiry', enquiryId })
+  }
+  const selectMarketplacePage = (destination: MarketplaceSectionPage) => {
+    changePage(destination)
   }
   const handleMarketplaceProfileSaved = (profile: MarketplaceProfile) => {
     setMarketplaceProfile(profile)
-    setMarketplaceTab((current) => {
-      const isSupplier = profile.role === 'SUPPLIER' || profile.role === 'BOTH'
-      const isBuyer = profile.role === 'BUYER' || profile.role === 'BOTH'
-      if (current === 'applications' || current === 'inbox' || current === 'listings') return isSupplier ? current : 'rfqs'
-      if (current === 'rfqs') return isBuyer ? current : 'applications'
-      return current
-    })
+    marketplaceProfileLoaded.current = true
+    if (page === 'marketplace-rfqs' && profile.role === 'SUPPLIER') changePage('marketplace-applications')
+    if (['marketplace-applications', 'marketplace-invitations', 'marketplace-listings'].includes(page) && profile.role === 'BUYER') changePage('marketplace-rfqs')
   }
   const openApprovedQuotes = () => {
     changePage('quotes')
     setQuoteStatusFilter('APPROVED')
   }
-  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'booklist-requests' ? 'Booklist requests' : page === 'scope-requests' ? `${currentScope.label} requests` : page === 'contacts' || page === 'inbox' ? 'Operations Desk' : page === 'services' || page === 'price-lists' ? 'Catalogue & pricing' : page === 'jobs' ? 'Projects' : page === 'invoices' ? 'Invoices' : page === 'delivery-notes' ? 'Delivery notes' : page === 'receipts' ? 'Receipts' : page === 'profit-loss' ? 'Profit & loss' : page === 'expenses' ? 'Expenses' : page === 'chart-of-accounts' ? 'Chart of accounts' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : page === 'marketplace' ? 'Marketplace' : page === 'procurement' ? 'Procurement' : page === 'restocking' ? 'Restocking' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
+  const heading = page === 'dashboard' ? 'Overview' : page === 'quotes' ? 'Quotes' : page === 'booklist-requests' ? 'Booklist requests' : page === 'scope-requests' ? `${currentScope.label} requests` : page === 'contacts' || isInboxPage(page) ? 'Operations Desk' : page === 'services' || page === 'price-lists' ? 'Catalogue & pricing' : page === 'jobs' ? 'Projects' : page === 'invoices' ? 'Invoices' : page === 'delivery-notes' ? 'Delivery notes' : page === 'receipts' ? 'Receipts' : page === 'profit-loss' ? 'Profit & loss' : page === 'expenses' ? 'Expenses' : page === 'chart-of-accounts' ? 'Chart of accounts' : page === 'reports' ? 'Reports' : page === 'team' ? 'Team' : page === 'settings' ? 'Settings' : page === 'suppliers' ? 'Suppliers' : isMarketplacePage(page) ? 'Marketplace' : page === 'procurement' ? 'Procurement' : page === 'restocking' ? 'Restocking' : page === 'conversation' ? 'Quote conversation' : 'Quote editor'
 
   /*
    * One nav definition, three consumers: the desktop sidebar, the mobile tab bar
@@ -2241,25 +2240,29 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
   const renderWorkspaceNavItem = (item: { key: Page; label: string; glyph: string; module?: string }) => {
     if (item.key === 'marketplace') {
-      const marketplaceSections = [
-        ...((marketplaceProfile?.role === 'BUYER' || marketplaceProfile?.role === 'BOTH') ? [{ key: 'rfqs' as const, label: 'RFQs' }] : []),
-        ...((marketplaceProfile?.role === 'SUPPLIER' || marketplaceProfile?.role === 'BOTH') ? [
-          { key: 'applications' as const, label: 'My applications' },
-          { key: 'inbox' as const, label: 'RFQ invitations' },
-          { key: 'listings' as const, label: 'My listings' },
-        ] : []),
-        { key: 'purchase-orders' as const, label: 'Purchase Orders' },
-      ]
+      const marketplaceSections = marketplaceProfile ? marketplaceSectionsForRole(marketplaceProfile.role) : []
       return <div className="sidebar-nested-group" key={item.key}>
-        <button type="button" className={`app-nav-item ${page === 'marketplace' ? 'active' : ''}`} onClick={() => changePage('marketplace')}><span className="nav-icon nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span></button>
-        {page === 'marketplace' && marketplaceProfile && marketplaceSections.map((section) => (
-          <button key={section.key} type="button" className={`app-nav-item sidebar-nested-item ${marketplaceTab === section.key ? 'active' : ''}`} aria-current={marketplaceTab === section.key ? 'page' : undefined} onClick={() => selectMarketplaceTab(section.key)}>
+        <button type="button" className={`app-nav-item ${isMarketplacePage(page) ? 'active' : ''}`} onClick={() => changePage('marketplace')}><span className="nav-icon nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span></button>
+        {isMarketplacePage(page) && marketplaceSections.map((section) => (
+          <button key={section.key} type="button" className={`app-nav-item sidebar-nested-item ${page === section.key ? 'active' : ''}`} aria-current={page === section.key ? 'page' : undefined} onClick={() => selectMarketplacePage(section.key)}>
             <span>{section.label}</span>
           </button>
         ))}
       </div>
     }
-    if (item.key !== 'contacts') return <button key={item.key} type="button" className={`app-nav-item ${page === item.key || (item.key === 'services' && page === 'price-lists') ? 'active' : ''}`} onClick={() => item.key === 'services' ? changeCatalogueView(catalogueKindFilter) : changePage(item.key)}><span className="nav-icon nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span>{item.key === 'quotes' && quotes.length > 0 && <small>{quotes.length}</small>}{item.key === 'inbox' && inboxUnreadCount > 0 && <small className="nav-count-new">{inboxUnreadCount > 99 ? '99+' : inboxUnreadCount}</small>}</button>
+    if (item.key === 'inbox') {
+      return <div className="sidebar-nested-group" key={item.key}>
+        <button type="button" className={`app-nav-item ${isInboxPage(page) ? 'active' : ''}`} onClick={() => changePage('inbox')}><span className="nav-icon nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span>{inboxUnreadCount > 0 && <small className="nav-count-new">{inboxUnreadCount > 99 ? '99+' : inboxUnreadCount}</small>}</button>
+        {isInboxPage(page) && INBOX_NAV_ITEMS.slice(1).map((section) => {
+          const disconnected = (section.channel === 'FACEBOOK' || section.channel === 'INSTAGRAM') && inboxChannelStatuses[section.channel] !== 'CONNECTED'
+          return <button key={section.key} type="button" className={`app-nav-item sidebar-nested-item ${page === section.key ? 'active' : ''}`} aria-current={page === section.key ? 'page' : undefined} onClick={() => changePage(section.key)}>
+            <span>{section.label}</span>
+            {disconnected && <span className="inbox-sidebar-status" title="Not connected" aria-label="Not connected" />}
+          </button>
+        })}
+      </div>
+    }
+    if (item.key !== 'contacts') return <button key={item.key} type="button" className={`app-nav-item ${page === item.key || (item.key === 'services' && page === 'price-lists') ? 'active' : ''}`} onClick={() => item.key === 'services' ? changeCatalogueView(catalogueKindFilter) : changePage(item.key)}><span className="nav-icon nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span>{item.key === 'quotes' && quotes.length > 0 && <small>{quotes.length}</small>}</button>
     return <div className="sidebar-nested-group" key={item.key}>
       <button type="button" className={`app-nav-item ${page === 'contacts' && contactsRoleFilter === 'ALL' ? 'active' : ''}`} onClick={() => { setContactsRoleFilter('ALL'); changePage('contacts') }}><span className="nav-icon nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span></button>
       <button type="button" className={`app-nav-item sidebar-nested-item ${page === 'contacts' && contactsRoleFilter === 'CUSTOMER' ? 'active' : ''}`} onClick={() => { setContactsRoleFilter('CUSTOMER'); changePage('contacts') }}><span>Customers</span></button>
@@ -2334,6 +2337,13 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
         open={moreSheetOpen}
         page={page}
         groups={visibleNavGroups}
+        subgroups={[
+          { title: 'Inbox', items: INBOX_NAV_ITEMS.slice(1).map((section) => ({ key: section.key, label: section.label, glyph: section.glyph })) },
+          ...(modules.includes('marketplace') && marketplaceProfile ? [{
+            title: 'Marketplace',
+            items: marketplaceSectionsForRole(marketplaceProfile.role).map((section) => ({ ...section, glyph: '↳' })),
+          }] : []),
+        ]}
         extras={[{ ...requestNavItem, glyph: '✉' }, { key: 'team' as const, label: 'Team', glyph: '♚' }, ...(modules.includes('suppliers') ? [{ key: 'suppliers' as const, label: 'Suppliers', glyph: '⊞' }] : [])]}
         userName={user.name || ''}
         businessName={business?.name || 'Your business'}
@@ -2353,7 +2363,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
             {business?.subdomain && <a className="topbar-domain-link" href={`https://${business.subdomain}.trendscore.co.ke`} target="_blank" rel="noreferrer">{business.subdomain}.trendscore.co.ke</a>}
             <PwaControls />
             {user.teamRole === 'OWNER' && <ProductUpdates />}
-            <NotificationCenter onOpenQuote={(id) => void openConversation(id)} onLiveNotification={(notification) => pushLiveToast(toastFromNotification(notification))} onLiveMessage={onLiveMessage} />
+            <NotificationCenter onOpenInbox={(quoteId) => openInbox(quoteId ? { kind: 'quote', quoteId } : null)} onLiveNotification={(notification) => pushLiveToast(toastFromNotification(notification))} onLiveMessage={onLiveMessage} />
             {page !== 'editor' && <button type="button" className="button button-primary" onClick={startNewQuote}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
               New Quote
@@ -2369,38 +2379,18 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
 
         {page === 'scope-requests' && !isBookshop && <div className="workspace-content"><ScopeEnquiriesPanel scope={currentScope} onCreateQuote={(enquiry) => { void startQuoteFromScopeEnquiry(enquiry) }} onOpenInInbox={openEnquiryInInbox} /></div>}
 
-        {page === 'marketplace' && (
+        {isMarketplacePage(page) && (
           <section className="workspace-content marketplace-page">
             {marketplaceLoading ? <div className="workspace-loading">Loading your marketplace profile…</div> : marketplaceProfile ? (
               <>
-                <div className="list-toolbar">
-                  <div><h2>{marketplaceProfile.displayName || business?.name || 'Marketplace profile'}</h2><p>{marketplaceProfile.description || 'Your organisation profile for marketplace participation.'}</p></div>
-                  <button type="button" className="button button-secondary" onClick={() => setMarketplaceSetupOpen(true)}>Edit profile</button>
-                </div>
-                <section className={`workspace-panel marketplace-profile-summary ${marketplaceProfile.role !== 'BUYER' ? 'supplier-profile-summary' : ''}`}>
-                  <div className="marketplace-profile-status">
-                    <span className={`status-badge marketplace-status status-${marketplaceProfile.verificationStatus.toLowerCase()}`}>{marketplaceProfile.verificationStatus.replaceAll('_', ' ')}</span>
-                    <strong>{marketplaceProfile.role === 'BOTH' ? 'Buyer and supplier' : marketplaceProfile.role === 'BUYER' ? 'Buyer' : 'Supplier'}</strong>
-                  </div>
-                  {marketplaceProfile.role !== 'BUYER' && (
-                    <div className="marketplace-verification-note" role="status">
-                      <strong>{marketplaceProfile.verificationStatus === 'VERIFIED' ? 'Supplier profile verified' : marketplaceProfile.verificationStatus === 'REJECTED' ? 'Verification needs attention' : marketplaceProfile.verificationStatus === 'SUSPENDED' ? 'Supplier profile suspended' : 'Verification in progress'}</strong>
-                      <span>{marketplaceProfile.verificationStatus === 'VERIFIED'
-                        ? 'Your supplier profile is approved for marketplace participation.'
-                        : marketplaceProfile.verificationStatus === 'REJECTED'
-                          ? marketplaceProfile.rejectionReason || 'Please contact support for next steps.'
-                          : marketplaceProfile.verificationStatus === 'SUSPENDED'
-                            ? 'Marketplace access is currently paused. Contact support for details.'
-                            : 'Your profile is pending verification. We’ll notify you when it has been reviewed.'}</span>
-                    </div>
-                  )}
-                  {marketplaceProfile.serviceCategories.length > 0 && <div><h3>Service categories</h3><div className="marketplace-chip-list">{marketplaceProfile.serviceCategories.map((category) => <span className="marketplace-chip" key={category}>{category}</span>)}</div></div>}
-                  {marketplaceProfile.coverageAreas.length > 0 && <div><h3>Coverage areas</h3><div className="marketplace-chip-list">{marketplaceProfile.coverageAreas.map((area) => <span className="marketplace-chip" key={area}>{area}</span>)}</div></div>}
-                  {marketplaceProfile.role === 'BUYER' && <p className="marketplace-buyer-ready">Your buyer profile is active. You can now post RFQs.</p>}
-                </section>
-                {(marketplaceProfile.role === 'SUPPLIER' || marketplaceProfile.role === 'BOTH') && <CatalogueQrPanel verified={marketplaceProfile.verificationStatus === 'VERIFIED'} />}
-                {(marketplaceProfile.role === 'SUPPLIER' || marketplaceProfile.role === 'BOTH') && <BooklistEnquiryQrPanel verified={marketplaceProfile.verificationStatus === 'VERIFIED'} />}
-                {enterpriseSummary?.account && (
+                {page === 'marketplace' && <MarketplaceOverview
+                  profile={marketplaceProfile}
+                  businessName={business?.name}
+                  listedItemCount={serviceItems.filter((item) => item.marketplaceListed).length}
+                  onEditProfile={() => setMarketplaceSetupOpen(true)}
+                  onNavigate={selectMarketplacePage}
+                />}
+                {page === 'marketplace' && enterpriseSummary?.account && (
                   <section className={`workspace-panel enterprise-account-banner ${enterpriseSummary.active ? 'active' : 'inactive'}`} aria-label="Enterprise account">
                     <div className="enterprise-account-heading">
                       <div><h3>Enterprise procurement</h3><p>{enterpriseSummary.active ? 'Your organisation has priority marketplace support.' : 'This account is currently outside its active contract period.'}</p></div>
@@ -2416,31 +2406,14 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                     </div>
                   </section>
                 )}
-                <div className="filter-row rfq-filter-row marketplace-section-tabs">
-                  {(marketplaceProfile.role === 'BUYER' || marketplaceProfile.role === 'BOTH') && (
-                    <button type="button" className={`quiet-button${marketplaceTab === 'rfqs' ? ' active' : ''}`} onClick={() => selectMarketplaceTab('rfqs')}>RFQs</button>
-                  )}
-                  {(marketplaceProfile.role === 'SUPPLIER' || marketplaceProfile.role === 'BOTH') && (
-                    <button type="button" className={`quiet-button${marketplaceTab === 'applications' ? ' active' : ''}`} onClick={() => selectMarketplaceTab('applications')}>My applications</button>
-                  )}
-                  {(marketplaceProfile.role === 'SUPPLIER' || marketplaceProfile.role === 'BOTH') && (
-                    <button type="button" className={`quiet-button${marketplaceTab === 'inbox' ? ' active' : ''}`} onClick={() => selectMarketplaceTab('inbox')}>RFQ invitations</button>
-                  )}
-                  {(marketplaceProfile.role === 'SUPPLIER' || marketplaceProfile.role === 'BOTH') && (
-                    <button type="button" className={`quiet-button${marketplaceTab === 'listings' ? ' active' : ''}`} onClick={() => selectMarketplaceTab('listings')}>My listings</button>
-                  )}
-                  {(marketplaceProfile.role === 'BUYER' || marketplaceProfile.role === 'SUPPLIER' || marketplaceProfile.role === 'BOTH') && (
-                    <button type="button" className={`quiet-button${marketplaceTab === 'purchase-orders' ? ' active' : ''}`} onClick={() => selectMarketplaceTab('purchase-orders')}>Purchase Orders</button>
-                  )}
-                </div>
-                {marketplaceTab === 'rfqs' && (marketplaceProfile.role === 'BUYER' || marketplaceProfile.role === 'BOTH') && (
-                  <RFQPanel canCreate defaultCurrency={business?.currency ?? 'KES'} onOpenPurchaseOrders={() => setMarketplaceTab('purchase-orders')} />
+                {page === 'marketplace-rfqs' && (marketplaceProfile.role === 'BUYER' || marketplaceProfile.role === 'BOTH') && (
+                  <RFQPanel canCreate defaultCurrency={business?.currency ?? 'KES'} onOpenPurchaseOrders={() => changePage('marketplace-purchase-orders')} />
                 )}
-                {marketplaceTab === 'applications' && (marketplaceProfile.role === 'SUPPLIER' || marketplaceProfile.role === 'BOTH') && (
-                  <SupplierApplications verified={marketplaceProfile.verificationStatus === 'VERIFIED'} onOpenInvitations={() => selectMarketplaceTab('inbox')} />
+                {page === 'marketplace-applications' && (marketplaceProfile.role === 'SUPPLIER' || marketplaceProfile.role === 'BOTH') && (
+                  <SupplierApplications verified={marketplaceProfile.verificationStatus === 'VERIFIED'} onOpenInvitations={() => selectMarketplacePage('marketplace-invitations')} />
                 )}
-                {marketplaceTab === 'inbox' && (marketplaceProfile.role === 'SUPPLIER' || marketplaceProfile.role === 'BOTH') && <SupplierInbox supplierVerified={marketplaceProfile.verificationStatus === 'VERIFIED'} />}
-                {marketplaceTab === 'listings' && (marketplaceProfile.role === 'SUPPLIER' || marketplaceProfile.role === 'BOTH') && (
+                {page === 'marketplace-invitations' && (marketplaceProfile.role === 'SUPPLIER' || marketplaceProfile.role === 'BOTH') && <SupplierInbox supplierVerified={marketplaceProfile.verificationStatus === 'VERIFIED'} />}
+                {page === 'marketplace-listings' && (marketplaceProfile.role === 'SUPPLIER' || marketplaceProfile.role === 'BOTH') && (
                   <section className="supplier-listings-page">
                     <div className="list-toolbar">
                       <div><h2>My listings</h2><p>Manage the products and services shown on your public supplier profile.</p></div>
@@ -2484,15 +2457,31 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                     </section>
                   </section>
                 )}
-                {marketplaceTab === 'purchase-orders' && <PurchaseOrdersPanel role={marketplaceProfile.role} />}
+                {page === 'marketplace-purchase-orders' && <PurchaseOrdersPanel role={marketplaceProfile.role} />}
+                {page === 'marketplace-settings' && <MarketplaceSettings
+                  profile={marketplaceProfile}
+                  onEditProfile={() => setMarketplaceSetupOpen(true)}
+                  onNavigate={selectMarketplacePage}
+                />}
+                {page !== 'marketplace' && !marketplacePageAvailableForRole(page, marketplaceProfile.role) && (
+                  <section className="workspace-panel marketplace-join-panel">
+                    <div><h2>This section is not available for your Marketplace role</h2><p>Update your profile role to use this part of the Marketplace.</p></div>
+                    <button type="button" className="button button-secondary" onClick={() => setMarketplaceSetupOpen(true)}>Edit profile</button>
+                  </section>
+                )}
               </>
-            ) : (
+            ) : page === 'marketplace' ? (
               <section className="workspace-panel marketplace-join-panel">
                 <div>
                   <h2>Join the marketplace</h2>
                   <p>Find providers for work your business needs, offer your services, or do both.</p>
                 </div>
                 <button type="button" className="button button-primary" onClick={() => setMarketplaceSetupOpen(true)}>Join Marketplace</button>
+              </section>
+            ) : (
+              <section className="workspace-panel marketplace-join-panel">
+                <div><h2>Set up your Marketplace profile</h2><p>Join as a buyer, supplier, or both to access these pages.</p></div>
+                <button type="button" className="button button-primary" onClick={() => setMarketplaceSetupOpen(true)}>Set up Marketplace</button>
               </section>
             )}
           </section>
@@ -2508,9 +2497,16 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
           </section>
         )}
 
-        {(page === 'contacts' || page === 'inbox') && <section className="workspace-content operations-desk-nav"><nav className="operations-desk-tabs" aria-label="Operations Desk sections"><button type="button" className={page === 'inbox' ? 'active' : ''} aria-current={page === 'inbox' ? 'page' : undefined} onClick={() => changePage('inbox')}>Inbox &amp; conversations</button><button type="button" className={page === 'contacts' ? 'active' : ''} aria-current={page === 'contacts' ? 'page' : undefined} onClick={() => changePage('contacts')}>People &amp; organisations</button></nav></section>}
         {page === 'contacts' && <ContactsModule user={user} roleFilter={contactsRoleFilter} onCustomersChanged={() => void loadCustomers()} />}
-        {page === 'inbox' && <InboxModule user={user} onOpenQuote={(quoteId) => void openConversation(quoteId)} openEnquiryId={inboxEnquiryId} />}
+        {isInboxPage(page) && <InboxModule
+          user={user}
+          onOpenQuote={(quoteId) => void openConversation(quoteId)}
+          channel={inboxChannelForPage(page)}
+          openTarget={inboxOpenTarget}
+          onTargetHandled={clearInboxOpenTarget}
+          onOpenChannelSettings={() => { setSettingsGroup('communications'); changePage('settings') }}
+          onChannelStatusesChange={setInboxChannelStatuses}
+        />}
         {page === 'services' && (
           <section className="workspace-content">
             <div className="list-toolbar"><div><p className="workspace-eyebrow">Catalogue & pricing</p><h2>{catalogueKindFilter === 'PRODUCT' ? 'Products' : catalogueKindFilter === 'SERVICE' ? 'Services' : 'Products & services'}</h2><p>Manage the items you sell and the prices customers see on quotes.</p></div><div className="catalogue-toolbar-actions"><label className="catalogue-view-control"><span>Inside this module</span><select className="input-control" value={catalogueKindFilter} onChange={(event) => changeCatalogueView(event.target.value as 'ALL' | 'PRODUCT' | 'SERVICE' | 'price-lists')}><option value="ALL">All products &amp; services</option><option value="PRODUCT">Products</option><option value="SERVICE">Services</option><option value="price-lists">Price lists</option></select></label><DataTransferPanel kind="catalogue" search={search} enabled={user.teamRole === 'OWNER' || user.teamRole === 'ADMIN'} onImported={() => { setSearch(''); void loadWorkspace().then(() => pushLiveToast({ id: `catalogue-import-${Date.now()}`, title: 'Catalogue imported', body: 'New items are now listed under Products & services.', kind: 'notification' })).catch((requestError) => setError(requestError instanceof Error ? requestError.message : 'Unable to refresh the catalogue.')) }} /><button className="button button-primary" type="button" onClick={() => openServiceForm(undefined, catalogueKindFilter === 'PRODUCT' ? 'PRODUCT' : 'SERVICE')}>Add {catalogueKindFilter === 'PRODUCT' ? 'product' : catalogueKindFilter === 'SERVICE' ? 'service' : 'item'}</button></div></div>
@@ -2530,7 +2526,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
                 {([
                   ['business', 'Business profile', 'Details and quote defaults'],
                   ['documents', 'Documents & branding', 'Logo and document design'],
-                  ['communications', 'Customer channels', 'Email and WhatsApp'],
+                  ['communications', 'Customer channels', 'Email, WhatsApp and social messaging'],
                   ['payments', 'Payments', 'Customer M-Pesa collection'],
                   ['plan', 'Plan & billing', 'Subscription and usage'],
                   ['data', 'Data & privacy', 'Workspace data export'],
@@ -2598,6 +2594,22 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
               {(user.teamRole === 'OWNER' || user.teamRole === 'ADMIN') && whatsAppSettings?.status === 'CONNECTED' && <label className="checkbox-field-label whatsapp-assistant-toggle"><input type="checkbox" checked={whatsAppSettings.assistantEnabled} disabled={whatsAppBusy} onChange={(event) => void setWhatsAppAssistantEnabled(event.target.checked)} /><span><strong>Suggest WhatsApp replies with AI</strong><small>AI can read supported photos and documents and draft a response in Operations Desk. A shop owner or admin must review and send every reply; customers never receive an automatic AI reply.</small></span></label>}
               {whatsAppMessage && <p className="save-feedback" role="status">{whatsAppMessage}</p>}
               {(user.teamRole === 'OWNER' || user.teamRole === 'ADMIN') && <div className="settings-footer"><span className="save-feedback" />{whatsAppSettings?.status === 'CONNECTED' ? <button className="button button-secondary" type="button" onClick={() => void disconnectWhatsApp()} disabled={whatsAppBusy}>Disconnect this shop’s WhatsApp</button> : <button className="button button-primary" type="button" onClick={() => void connectWhatsApp()} disabled={whatsAppBusy || !whatsAppSettings?.encryptionReady || whatsAppSettings?.status === 'CONNECTING'}>{whatsAppBusy ? 'Starting…' : whatsAppSettings?.status === 'CONNECTING' ? 'Waiting for scan…' : 'Connect this shop’s WhatsApp'}</button>}</div>}
+            </div></section>
+            <section className="workspace-panel settings-form social-channel-settings"><div className="settings-section"><h3>Facebook &amp; Instagram</h3><p>Social messaging is not yet integrated with iQuote. These channels cannot receive or send messages until the platform connection is available.</p>
+              <div className="social-channel-list">
+                {([
+                  ['FACEBOOK', 'Facebook Messenger'],
+                  ['INSTAGRAM', 'Instagram messages'],
+                ] as const).map(([channel, label]) => {
+                  const connected = inboxChannelStatuses[channel] === 'CONNECTED'
+                  const subject = encodeURIComponent(`Enable ${label} for iQuote`)
+                  return <article className="social-channel-row" key={channel}>
+                    <div><strong>{label}</strong><small>{connected ? 'Connected to this workspace' : 'Not connected'}</small></div>
+                    <span className={`social-channel-status ${connected ? 'connected' : ''}`}>{connected ? 'Connected' : 'Not connected'}</span>
+                    {!connected && <a className="button button-secondary" href={`mailto:hello@trendscore.co.ke?subject=${subject}`}>Request setup</a>}
+                  </article>
+                })}
+              </div>
             </div></section>
             </>}
             {settingsGroup === 'payments' && user.teamRole === 'OWNER' && <>
@@ -3178,7 +3190,7 @@ function AuthenticatedWorkspace({ user, onLogout, onOpenBilling }: { user: User;
         onDismiss={(id) => setLiveToasts((current) => current.filter((entry) => entry.id !== id))}
         onOpen={(toast) => {
           setLiveToasts((current) => current.filter((entry) => entry.id !== toast.id))
-          changePage('inbox')
+          openInbox(toast.target ?? null)
         }}
       />
     </div>

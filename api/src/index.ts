@@ -9249,6 +9249,52 @@ app.get('/api/marketplace/profile', requireAuth, async (req, res) => {
   res.json({ profile })
 })
 
+type MarketplaceShortLinkKind = 'CATALOGUE' | 'BOOKLIST_REQUEST'
+
+async function getOrCreateMarketplaceShortLinkCode(organisationId: string, kind: MarketplaceShortLinkKind): Promise<string> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const shortLink = await prisma.marketplaceShortLink.upsert({
+        where: { organisationId_kind: { organisationId, kind } },
+        update: {},
+        create: { organisationId, kind, code: randomBytes(6).toString('base64url') },
+      })
+      return shortLink.code
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error
+      const existing = await prisma.marketplaceShortLink.findUnique({
+        where: { organisationId_kind: { organisationId, kind } },
+        select: { code: true },
+      })
+      if (existing) return existing.code
+    }
+  }
+  throw new Error('Could not allocate a unique marketplace short link.')
+}
+
+app.get('/api/s/:code', publicRateLimit, async (req, res) => {
+  const rawCode = req.params.code
+  const code = Array.isArray(rawCode) ? rawCode[0] : rawCode
+  if (!code || !/^[A-Za-z0-9_-]{8}$/.test(code)) return res.status(404).send('This iQuote link is unavailable.')
+
+  const shortLink = await prisma.marketplaceShortLink.findUnique({
+    where: { code },
+    include: { organisation: { select: { marketplaceProfile: { select: { role: true, verificationStatus: true } } } } },
+  })
+  const profile = shortLink?.organisation.marketplaceProfile
+  if (!shortLink || !profile || !['SUPPLIER', 'BOTH'].includes(profile.role) || profile.verificationStatus !== 'VERIFIED') {
+    return res.status(404).send('This iQuote link is unavailable.')
+  }
+
+  const baseUrl = (process.env.PLATFORM_URL ?? 'http://localhost:5174').replace(/\/$/, '')
+  const organisationPath = `/suppliers/${encodeURIComponent(shortLink.organisationId)}`
+  const destination = shortLink.kind === 'BOOKLIST_REQUEST'
+    ? `${organisationPath}/request?utm_source=shop-qr`
+    : `${organisationPath}?utm_source=shop-qr`
+  res.setHeader('Cache-Control', 'no-store')
+  return res.redirect(302, `${baseUrl}${destination}`)
+})
+
 app.get('/api/marketplace/profile/catalogue-qr', requireAuth, async (req, res) => {
   const user = getRequestUser(req)
   if (!user) return res.status(401).json({ message: 'Unauthorized' })
@@ -9262,7 +9308,8 @@ app.get('/api/marketplace/profile/catalogue-qr', requireAuth, async (req, res) =
   if (profile.verificationStatus !== 'VERIFIED') return res.status(409).json({ message: 'Your public catalogue QR will be available once your supplier profile is verified.' })
 
   const baseUrl = (process.env.PLATFORM_URL ?? 'http://localhost:5174').replace(/\/$/, '')
-  const catalogueUrl = `${baseUrl}/suppliers/${encodeURIComponent(organisationId)}?utm_source=shop-qr`
+  const code = await getOrCreateMarketplaceShortLinkCode(organisationId, 'CATALOGUE')
+  const catalogueUrl = `${baseUrl}/api/s/${code}`
   const svg = await QRCode.toString(catalogueUrl, {
     type: 'svg',
     errorCorrectionLevel: 'H',
@@ -9286,7 +9333,8 @@ app.get('/api/marketplace/profile/booklist-enquiry-qr', requireAuth, async (req,
   if (profile.verificationStatus !== 'VERIFIED') return res.status(409).json({ message: 'Your shareable booklist form will be available once your supplier profile is verified.' })
 
   const baseUrl = (process.env.PLATFORM_URL ?? 'http://localhost:5174').replace(/\/$/, '')
-  const formUrl = `${baseUrl}/suppliers/${encodeURIComponent(organisationId)}/request?utm_source=shop-qr`
+  const code = await getOrCreateMarketplaceShortLinkCode(organisationId, 'BOOKLIST_REQUEST')
+  const formUrl = `${baseUrl}/api/s/${code}`
   const svg = await QRCode.toString(formUrl, {
     type: 'svg',
     errorCorrectionLevel: 'H',

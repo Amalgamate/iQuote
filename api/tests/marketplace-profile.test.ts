@@ -208,10 +208,39 @@ describe('Marketplace profile registration', { skip: !TEST_DB && 'No DATABASE_UR
       .set('Origin', 'http://localhost:5173')
 
     expect(response.status).toBe(200)
-    expect(response.body.formUrl).toContain(`/suppliers/${encodeURIComponent(supplier.organisationId)}/request`)
-    expect(response.body.formUrl).toContain('utm_source=shop-qr')
+    expect(new URL(response.body.formUrl).pathname).toMatch(/^\/api\/s\/[A-Za-z0-9_-]{8}$/)
     expect(response.body.svg).toContain('<svg')
     expect(response.body.displayName).toBeTruthy()
+
+    const repeated = await request(app)
+      .get('/api/marketplace/profile/booklist-enquiry-qr')
+      .set('Cookie', supplier.cookie)
+      .set('Origin', 'http://localhost:5173')
+    expect(repeated.body.formUrl).toBe(response.body.formUrl)
+
+    const redirect = await request(app).get(new URL(response.body.formUrl).pathname)
+    expect(redirect.status).toBe(302)
+    expect(redirect.headers.location).toContain(`/suppliers/${encodeURIComponent(supplier.organisationId)}/request?utm_source=shop-qr`)
+  })
+
+  it('returns a short catalogue QR link that redirects to the verified supplier page', async () => {
+    const response = await request(app)
+      .get('/api/marketplace/profile/catalogue-qr')
+      .set('Cookie', supplier.cookie)
+      .set('Origin', 'http://localhost:5173')
+
+    expect(response.status).toBe(200)
+    expect(new URL(response.body.catalogueUrl).pathname).toMatch(/^\/api\/s\/[A-Za-z0-9_-]{8}$/)
+    expect(response.body.svg).toContain('<svg')
+
+    const redirect = await request(app).get(new URL(response.body.catalogueUrl).pathname)
+    expect(redirect.status).toBe(302)
+    expect(redirect.headers.location).toContain(`/suppliers/${encodeURIComponent(supplier.organisationId)}?utm_source=shop-qr`)
+  })
+
+  it('does not redirect unknown or malformed short-link codes', async () => {
+    expect((await request(app).get('/api/s/unknown1')).status).toBe(404)
+    expect((await request(app).get('/api/s/short')).status).toBe(404)
   })
 
   it('rejects a booklist enquiry QR before the supplier profile is verified', async () => {

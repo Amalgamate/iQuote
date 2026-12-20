@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { InboxConversationChannel } from './InboxNavigation'
 
 export type LiveNotification = {
   id: string
@@ -10,7 +11,7 @@ export type LiveNotification = {
 }
 
 export type LiveMessage = {
-  channel: string
+  channel: InboxConversationChannel
   externalKey: string
   subject: string | null
   preview: string
